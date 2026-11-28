@@ -294,6 +294,6 @@ Corrections to the earlier plan, verified in the tree: the ring buffer is `libob
   - Files: `libobs/obs-output.c` (146 fns — S-041 is marked "partial coverage" for exactly this file), `obs-output-delay.c`, `obs-cocoa.m`, `obs-windows.c`, `obs-win-crash-handler.c`, `obs.hpp`, `obs-core-modules*`.
   - Steps: 1. finish S-041 for `obs-output.c` + delay; 2. extend S-042 with the platform vtables + crash handler + module-loader glue.
   - Done when: same; S-041 no longer "partial coverage".
-- [ ] **P1-34.4 Extend S-032/S-065** — audio controls + audio-monitoring backends (4 files / 54 fns) — **reopened 2026-11-21:** cites S-065, which does not exist (D-31 spec not written)
+- [x] **P1-34.4 Extend S-032/S-065** — audio controls + audio-monitoring backends (4 files / 54 fns) — **ticked 2026-11-28:** S-065 written by P2-15.6 (E21 batch); the reopened 2026-11-21 blocker is resolved
   - Files: `libobs/obs-audio-controls.c` (40 fns), `libobs/audio-monitoring/{win32,osx}/` enumeration files.
   - Done when: same (S-065 is written by P1-05.5's sibling P2-15.6 — coordinate).

@@ -2,7 +2,7 @@
 
 |              |                                                                                                        |
 | ------------ | ------------------------------------------------------------------------------------------------------ |
-| Status       | Ready for review (vec2, matrix3, plane, bounds, `math-extra`, `half`, sRGB → S-009, not yet written)   |
+| Status       | Ready for review (vec2, matrix3, plane, bounds, `math-extra`, `half`, sRGB → S-009, Final)             |
 | Reference    | libobs 33.0.1 `graphics/vec3.*`, `vec4.*`, `quat.*`, `matrix4.*`, `axisang.*`, `srgb.h`, `math-defs.h` |
 | Target crate | `crates/obs-math`                                                                                      |
 | Depends on   | –                                                                                                      |

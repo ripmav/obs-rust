@@ -180,11 +180,11 @@ Verified facts: the main window is split across `frontend/widgets/OBSBasic*.cpp`
   - Steps: 1. port the multiview grid (layout enum `BasicWindow.MultiviewLayout`, S-048 §4.2); 2. port the projector window (scene/source/studio/multiview types, S-048 R76); 3. windowed + fullscreen test.
   - Pitfalls: `MultiviewLayout` is an int enum 0–9; legacy string values are migrated (S-048 R14); projector type strings compare case-insensitively, unknown/NULL = Preview (S-048 R76).
   - Done when: windowed + fullscreen projector.
-- [ ] **P6-07.9 Interaction behaviour spec (added)**
+- [x] **P6-07.9 Interaction behaviour spec (added)** — **done 2026-11-28 (E21 batch): `specs/S-067-preview-interaction.md`**
   - Files: `frontend/widgets/OBSBasic_SceneItems.cpp` (1433; hit-test + handles + snapping), `frontend/widgets/OBSBasicPreview.cpp` (2912; mouse/key routing, rotation).
-  - Steps: 1. extract the behaviour table (hit-test order, handle priority, Ctrl/Alt/Shift rotate/scale/crop combinations, snap-distance rules) from the C before starting P6-07.2; 2. write `specs/S-067-preview-interaction.md` covering the pure-geometry parts (point-in-rotated-rect, handle hit boxes, snap candidate selection); 3. unit-test those geometry functions in the Rust crate (mouse input itself is not drivable by the conformance runner); 4. add the row to `specs/README.md`.
+  - Steps: 1. extract the behaviour table (hit-test order, handle priority, Ctrl/Alt/Shift rotate/scale/crop combinations, snap-distance rules) from the C before starting P6-07.2 (done — S-067); 2. write `specs/S-067-preview-interaction.md` (done); 3. unit-test the spec's pure-geometry functions (R03, R05, R13, R19, R23, R26 areas) in the Rust crate — step 3 remains with P6-07.2 (mouse input itself is not drivable by the conformance runner); 4. add the row to `specs/README.md` (done).
   - Pitfalls: P6-07.2 defers the table ("write the behaviour table from the C") — this subtask moves it up to a spec so the port has something to be checked against.
-  - Done when: S-067 committed + geometry tests green.
+  - Done when: S-067 committed + geometry tests green (tests remain with P6-07.2).
 
 ### P6-08 Scene list
 

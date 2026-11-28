@@ -727,7 +727,7 @@ Verified facts: `libobs/obs-internal.h` has 46 `pthread_mutex_t` fields (P4-04 m
 - [ ] **P4-32.2 Wayland**
   - Files: `libobs/obs-nix-wayland.c` (1630; `wl_keyboard` + xkbcommon keymaps for hotkey translation, seat capabilities, `obs_nix_wayland_log_info`; no portal protocols in 33.0.1), `libobs/obs-nix-wayland.h` (24).
   - Steps: port the Wayland hotkey backend via `wayland-client` + xkbcommon.
-  - Note: no spec — S-064 is a declared gap (DECISIONS-NEEDED D-30) and S-058 excludes Wayland; read the C.
+  - Spec: S-064 (Wayland hotkey platform; decision D-30, written in the E21 batch 2026-11-28), S-034 §3.5 (abstract backend contract).
   - Done when: connect and log compositor.
 - [ ] **P4-32.3 Windows**
   - Files: `libobs/obs-windows.c` (1233), `libobs/obs-win-crash-handler.c` (534).
@@ -744,7 +744,7 @@ Verified facts: `libobs/obs-internal.h` has 46 `pthread_mutex_t` fields (P4-04 m
   - Steps: port each platform's `log_system_info` (CPU/memory/etc.); diff the Rust log against the C log.
   - Spec: S-058 Part B (the nix system-information logging).
   - Done when: log diff reviewed.
-- [ ] **P4-32.6 Write S-064 (added)** — Wayland hotkey-platform spec (D-30)
+- [x] **P4-32.6 Write S-064 (added)** — Wayland hotkey-platform spec (D-30) — **done 2026-11-28 (E21 batch)**
   - Files: `libobs/obs-nix-wayland.c` (1630; `wl_keyboard` + xkbcommon keymaps, seat capabilities, `obs_nix_wayland_log_info`).
   - Steps: 1. read the C: keymap translation, hotkey registration/release, log fields. 2. write `specs/S-064-wayland-hotkeys.md` (public Wayland + xkbcommon protocols; S-058 explicitly excludes Wayland). 3. add the row to `specs/README.md`.
   - Pitfalls: D-30 allows extending S-058 instead — default is a new S-064 since S-058 is already in review.
