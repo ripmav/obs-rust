@@ -2,7 +2,7 @@
 
 |              |                                                                                                                                                                                                                                   |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status       | Draft (needs second-author review)                                                                                                                                                                                                |
+| Status       | Final (second-author check 2026-11-28: all rules re-derived from the libobs 33.0.1 C; one wording fix in R01, no rule changes)                                                                                                    |
 | Reference    | libobs 33.0.1 `graphics/vec2.*`, `matrix3.*`, `plane.*`, `bounds.*`, `math-extra.*`, `half.h`, `srgb.h`, `math-defs.h`, plus the `vec3_*` functions of `vec3.c` that use these types, `quat_from_matrix3`, `matrix4_from_matrix3` |
 | Target crate | `crates/obs-math` (same crate as S-008)                                                                                                                                                                                           |
 | Depends on   | S-008 (`vec3`, `quat`, `matrix4`, `axisang`, lane rules, tolerance rule)                                                                                                                                                          |
@@ -73,10 +73,11 @@ are worked in section 5.6; vectors `22-half`, `23-half-rounding`, `24-half-overf
 ### 5.1 `math-defs.h`
 
 - **S-009-R01** Constants (as `f32`): `EPSILON = 1e-4`, `LARGE_EPSILON = 1e-2`, `TINY_EPSILON = 1e-5`,
-  `M_INFINITE = 3.4e38` (a finite sentinel, not +inf). `RAD(v) = v * 0.017453292f32` (the product with the
-  `f32` constant `0.0174532924`), `DEG(v) = v * 57.2957802f32`. `RAD(180) = 3.14159274`, `DEG(1) = 57.2957802`
-  (vector `01`). `M_PI` is only defined by the header when the platform lacks it (then as the `f32`
-  literal 3.14159274); on Linux it is the C library's `double`. Rust should expose `f32` and `f64` constants.
+  `M_INFINITE = 3.4e38` (a finite sentinel, not +inf). `RAD(v) = v * f32(0.0174532925199432957692369076848)`
+  (= `0.0174532924` in `f32`), `DEG(v) = v * f32(57.295779513082320876798154814105)` (= `57.2957802` in
+  `f32`). `RAD(180) = 3.14159274`, `DEG(1) = 57.2957802` (vector `01`). `M_PI` is only defined by the header
+  when the platform lacks it (then as the `f32` literal 3.14159274); on Linux it is the C library's
+  `double`. Rust should expose `f32` and `f64` constants.
 - **S-009-R02** `close_float(a, b, p) = abs(a - b) <= p` (inclusive). It is false when the difference is NaN,
   including **equal infinities** (`inf - inf = NaN`): `close_float(inf, inf, 1) = false`, `close_float(1e20, -1e20, inf) = true`.
 - **S-009-R03** (informative) `RAD`/`DEG` are macros and evaluate in `f32` when the argument is `f32`

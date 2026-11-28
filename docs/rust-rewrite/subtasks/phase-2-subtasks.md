@@ -338,15 +338,15 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Done when: monitor plays a test tone.
 - [ ] **P2-15.3 WASAPI**
   - Files: `libobs/audio-monitoring/win32/`: `wasapi-enum-devices.c` (174), `wasapi-monitoring-available.c` (6), `wasapi-output.c` (463), `wasapi-output.h` (22).
-  - Note: no spec — gap S-065 (decision D-31); port by reading the C (thin platform glue).
+  - Spec: S-065 (audio-monitoring win32/osx/null; decision D-31, written in the E21 batch 2026-11-28).
   - Done when: same on Windows.
 - [ ] **P2-15.4 CoreAudio + null**
   - Files: `libobs/audio-monitoring/osx/`: `coreaudio-enum-devices.c` (226), `coreaudio-monitoring-available.c` (6), `coreaudio-output.c` (322), `mac-helpers.h` (13); `libobs/audio-monitoring/null/null-audio-monitoring.c` (35).
-  - Note: no spec — gap S-065 (decision D-31); port by reading the C.
+  - Spec: S-065 (CoreAudio + null backends; decision D-31).
   - Done when: compile and play on macOS.
 - [ ] **P2-15.5 Device switch** — manual test per OS.
   - Done when: device switch verified manually on each OS.
-- [ ] **P2-15.6 Write S-065 (added)** — audio-monitoring win32/osx/null spec (D-31)
+- [x] **P2-15.6 Write S-065 (added)** — audio-monitoring win32/osx/null spec (D-31) — **done 2026-11-28 (E21 batch)**
   - Files: `libobs/audio-monitoring/win32/wasapi-output.c` (463), `libobs/audio-monitoring/osx/coreaudio-output.c` (322), `libobs/audio-monitoring/null/null-audio-monitoring.c` (35).
   - Steps: 1. read the three C backends (thin platform glue) and enumerate the contract: device matching, stream creation, format handling, error paths. 2. write `specs/S-065-audio-monitoring-platforms.md` mirroring S-055 (PulseAudio). 3. add the row to `specs/README.md`.
   - Done when: S-065 committed; P2-15.3/.4 cite it.
