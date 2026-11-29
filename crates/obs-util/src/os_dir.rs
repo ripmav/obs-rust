@@ -6,9 +6,9 @@
 //! *caller's* `path` pointer in the handle and re-reads it in every
 //! `os_readdir` until `os_closedir` — passing a temporary string that
 //! is freed in between is a use-after-free. The port **copies** the
-//! path into the handle (R76); the regression proof is the C-ABI test
-//! `d5_opendir_copies_path` in `obs-ffi` (the source buffer is freed
-//! before `os_readdir`), which the reference cannot pass.
+//! path into the handle (R76); the regression proof is the Rust-side
+//! test `d5_path_is_copied` in this module (the source buffer is freed
+//! before the first `os_readdir`), which the reference cannot pass.
 //!
 //! `OsDirent` / `OsGlobEnt` / `OsGlobInfo` are `#[repr(C)]` mirrors of
 //! `struct os_dirent` / `os_globent` / `os_glob_info` (the conformance

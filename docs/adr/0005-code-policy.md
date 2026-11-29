@@ -86,19 +86,19 @@ The ADR was also internally inconsistent: the `libc` admission below already con
 
 1. **Platform-tier exception.** Modules whose sole purpose is platform syscalls and platform intrinsics may use `unsafe` exclusively for those platform calls (`libc::`, Win32 `extern "system"`, `std::arch` SIMD intrinsics) and the `MaybeUninit` storage they require, each block with a `// SAFETY:` comment:
 
-   | Module                 | Syscalls                                                                                                           | Added      |
-   | ---------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------- |
-   | `obs-util::threading`  | sem\_*, pthread\_*, (S-023 R095–R106)                                                                              | 2026-11-22 |
-   | `obs-util::pipe`       | pipe/fork/exec/waitpid/fcntl/close/access (S-055 U2)                                                               | 2026-11-22 |
-   | `obs-util::dl`         | dlopen/dlsym/dlclose/dlerror (S-023 R107)                                                                          | 2026-11-22 |
-   | `obs-util::os_time`    | clock_gettime/nanosleep/usleep (S-023 R100–R102)                                                                   | 2026-11-22 |
-   | `obs-util::os_proc`    | (reserved for S-024 M3 process args)                                                                               | 2026-11-22 |
-   | `obs-util::os_fs`      | fopen/fclose/fread/fwrite/feof/mkdir/rename/unlink (P1-07.1, S-023 §5.6)                                           | 2026-11-29 |
-   | `obs-util::os_dir`     | opendir/readdir/closedir/stat/glob/globfree (P1-07.2, S-023 §5.6)                                                  | 2026-11-29 |
-   | `obs-util::os_paths`   | realpath/statvfs (P1-07.3, S-023 §5.6)                                                                             | 2026-11-29 |
-   | `obs-util::os_inhibit` | dlopen/dlsym of libgio-2.0 (GLib/D-Bus + xdg-desktop-portal sleep inhibition, S-055 U4/U5) + `GError.message` read | 2026-11-29 |
-   | `obs-util::winapi`     | the kernel32/kernelbase `extern "system"` surface (the Windows side of threading/pipe/dl/os_proc, WP-38)           | 2026-11-29 |
-   | `obs-math::simd`       | `std::arch` SSE2/AVX2 (x86_64) + NEON (aarch64) intrinsics — the `sse-intrin.h` port (P1-19)                       | 2026-11-29 |
+   | Module                 | Syscalls                                                                                                                                                                                                                                | Added      |
+   | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+   | `obs-util::threading`  | sem\_*, pthread\_*, (S-023 R095–R106)                                                                                                                                                                                                   | 2026-11-22 |
+   | `obs-util::pipe`       | pipe/fork/exec/waitpid/fcntl/close/access (S-055 U2)                                                                                                                                                                                    | 2026-11-22 |
+   | `obs-util::dl`         | dlopen/dlsym/dlclose/dlerror (S-023 R107)                                                                                                                                                                                               | 2026-11-22 |
+   | `obs-util::os_time`    | clock_gettime/nanosleep/usleep (S-023 R100–R102)                                                                                                                                                                                        | 2026-11-22 |
+   | `obs-util::os_proc`    | (reserved for S-024 M3 process args)                                                                                                                                                                                                    | 2026-11-22 |
+   | `obs-util::os_fs`      | fopen/fclose/fread/fwrite/feof/mkdir/rename/unlink (P1-07.1, S-023 §5.6)                                                                                                                                                                | 2026-11-29 |
+   | `obs-util::os_dir`     | opendir/readdir/closedir/stat/glob/globfree (P1-07.2, S-023 §5.6)                                                                                                                                                                       | 2026-11-29 |
+   | `obs-util::os_paths`   | realpath/statvfs (P1-07.3, S-023 §5.6)                                                                                                                                                                                                  | 2026-11-29 |
+   | `obs-util::os_inhibit` | dlopen/dlsym of libgio-2.0 (GLib/D-Bus + xdg-desktop-portal sleep inhibition, S-055 U4/U5) + `GError.message` read                                                                                                                      | 2026-11-29 |
+   | `obs-util::winapi`     | the kernel32/kernelbase/ucrtbase `extern "system"` surface (the Windows side of threading/pipe/dl/os_proc, WP-38; the os_fs fs calls — `_wfopen`/`CreateDirectoryW`/`DeleteFileW`/`MoveFileExW`/`CopyFileW` — WP-30 completion round 2) | 2026-11-29 |
+   | `obs-math::simd`       | `std::arch` SSE2/AVX2 (x86_64) + NEON (aarch64) intrinsics — the `sse-intrin.h` port (P1-19)                                                                                                                                            | 2026-11-29 |
 
 1. **Narrow allowances (no module list):** opaque C handle wrappers that never dereference their pointer (e.g. `obs-properties::model::from_ptr`); test-only `std::env` mutation (`obs-golden`).
 
