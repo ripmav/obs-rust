@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Win Extras",
-            "uuid": "c0ffe000-0000-4000-8000-00000000006e",
+            "uuid": "c0ffe000-0000-4000-8000-000000000076",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "GDI+ Text",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000006b",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000073",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -68,7 +68,7 @@
                     },
                     {
                         "name": "VLC Clip",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000006c",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000074",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -144,7 +144,7 @@
         {
             "prev_ver": 553648129,
             "name": "GDI+ Text",
-            "uuid": "c0ffe000-0000-4000-8000-00000000006b",
+            "uuid": "c0ffe000-0000-4000-8000-000000000073",
             "id": "text_gdiplus",
             "versioned_id": "text_gdiplus",
             "settings": {
@@ -178,7 +178,7 @@
         {
             "prev_ver": 553648129,
             "name": "VLC Clip",
-            "uuid": "c0ffe000-0000-4000-8000-00000000006c",
+            "uuid": "c0ffe000-0000-4000-8000-000000000074",
             "id": "vlc_source",
             "versioned_id": "vlc_source",
             "settings": {
@@ -206,7 +206,7 @@
         {
             "prev_ver": 553648129,
             "name": "Virtual Cam",
-            "uuid": "c0ffe000-0000-4000-8000-00000000006d",
+            "uuid": "c0ffe000-0000-4000-8000-000000000075",
             "id": "virtualcam_output",
             "versioned_id": "virtualcam_output",
             "settings": {

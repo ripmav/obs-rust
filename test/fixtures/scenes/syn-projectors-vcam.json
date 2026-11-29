@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Studio",
-            "uuid": "c0ffe000-0000-4000-8000-00000000004e",
+            "uuid": "c0ffe000-0000-4000-8000-000000000056",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "Stream Deck",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000004d",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000055",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -89,7 +89,7 @@
         {
             "prev_ver": 553648129,
             "name": "Stream Deck",
-            "uuid": "c0ffe000-0000-4000-8000-00000000004d",
+            "uuid": "c0ffe000-0000-4000-8000-000000000055",
             "id": "browser_source",
             "versioned_id": "browser_source",
             "settings": {

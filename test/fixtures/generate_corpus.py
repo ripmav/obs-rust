@@ -420,7 +420,37 @@ def s07_capture_devices():
     pw_window = source("pipewire-window-capture-source", "PipeWire Window",
                        {"device": "fake-pipewire-node-window"})
     syphon = source("syphon-input", "Syphon", {})
-    dev = [dshow, av, v4l2, xshm, xcomp, pw, pw_screen, pw_window, syphon, dl]
+    mac_disp = source("display_capture", "Display (macOS)", {
+        "display_uuid": "fake-mac-display-uuid",
+        "show_cursor": True,
+        "crop_mode": 0,
+    })
+    sck = source("screen_capture", "SCK Screen (macOS)", {
+        "display_uuid": "fake-mac-display-uuid",
+        "type": 0,  # ScreenCaptureDisplayStream
+        "window": 0,
+        "show_cursor": True,
+        "hide_obs": False,
+    })
+    mac_av = source("macos-avcapture", "AVCapture (macOS)", {
+        "device": "fake-av-capture-device",
+        "use_preset": True,
+        "preset": "AVCaptureSessionPresetHigh",
+        "enable_audio": True,
+    })
+    mac_av_fast = source("macos-avcapture-fast", "AVCapture Fast (macOS)", {
+        "device": "fake-av-capture-device",
+        "use_preset": False,
+        "enable_audio": True,
+    })
+    aja = source("aja_source", "AJA", {
+        "ui_prop_device": "fake-aja-card-0",
+        "ui_prop_input": 0,
+        "ui_prop_vid_fmt": 0,
+        "ui_prop_pix_fmt": 0,
+    })
+    dev = [dshow, av, v4l2, xshm, xcomp, pw, pw_screen, pw_window, syphon, dl,
+           mac_disp, sck, mac_av, mac_av_fast, aja]
     sc = scene("Devices", [item(s["name"], s, item_id=i + 1)
                            for i, s in enumerate(dev)])
     return collection("syn-capture-devices", [sc] + dev, ["Devices"])
@@ -446,6 +476,16 @@ def s08_audio_devices():
         "AuxAudioDevice4":
             source("oss_input_capture", "OSS Mic", {"device_id": "/dev/dsp"},
                    mixers=255, push_to_talk=True, ptt_delay=500),
+        "DesktopAudioDevice3":
+            source("pulse_output_capture", "Desktop Audio (Pulse)",
+                   {"device_id": "default"}, mixers=255),
+        "DesktopAudioDevice4":
+            source("sck_audio_capture", "Desktop Audio (SCK)",
+                   {"application": "", "type": 0}, mixers=255),
+        "AuxAudioDevice5":
+            source("coreaudio_input_capture", "Mic (CoreAudio)",
+                   {"device_id": "default", "enable_downmix": True},
+                   mixers=255),
     }
     sndio = source("sndio_output_capture", "SndIO Out", {"device_id": "0"},
                    mixers=0)

@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Grouped Show",
-            "uuid": "c0ffe000-0000-4000-8000-000000000039",
+            "uuid": "c0ffe000-0000-4000-8000-000000000041",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "Main Cam",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000038",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000040",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -68,7 +68,7 @@
                     },
                     {
                         "name": "Lower Thirds",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000035",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003d",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -123,7 +123,7 @@
                     },
                     {
                         "name": "Lower BG",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000034",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003c",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -178,7 +178,7 @@
                     },
                     {
                         "name": "Lower Image",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000033",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003b",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -233,7 +233,7 @@
                     },
                     {
                         "name": "Lower Text",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000032",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003a",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -288,7 +288,7 @@
                     },
                     {
                         "name": "Cam Overlay",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000037",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003f",
                         "visible": true,
                         "locked": true,
                         "rot": 0.0,
@@ -343,7 +343,7 @@
                     },
                     {
                         "name": "Overlay Cam",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000036",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003e",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -419,7 +419,7 @@
         {
             "prev_ver": 553648129,
             "name": "Lower Thirds",
-            "uuid": "c0ffe000-0000-4000-8000-000000000035",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003d",
             "id": "group",
             "versioned_id": "group",
             "settings": {
@@ -428,7 +428,7 @@
                 "items": [
                     {
                         "name": "Lower BG",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000034",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003c",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -483,7 +483,7 @@
                     },
                     {
                         "name": "Lower Image",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000033",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003b",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -538,7 +538,7 @@
                     },
                     {
                         "name": "Lower Text",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000032",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003a",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -614,7 +614,7 @@
         {
             "prev_ver": 553648129,
             "name": "Cam Overlay",
-            "uuid": "c0ffe000-0000-4000-8000-000000000037",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003f",
             "id": "group",
             "versioned_id": "group",
             "settings": {
@@ -623,7 +623,7 @@
                 "items": [
                     {
                         "name": "Overlay Cam",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000036",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003e",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -699,7 +699,7 @@
         {
             "prev_ver": 553648129,
             "name": "Lower Text",
-            "uuid": "c0ffe000-0000-4000-8000-000000000032",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003a",
             "id": "text_ft2_source",
             "versioned_id": "text_ft2_source",
             "settings": {
@@ -734,7 +734,7 @@
         {
             "prev_ver": 553648129,
             "name": "Lower Image",
-            "uuid": "c0ffe000-0000-4000-8000-000000000033",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003b",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -761,7 +761,7 @@
         {
             "prev_ver": 553648129,
             "name": "Lower BG",
-            "uuid": "c0ffe000-0000-4000-8000-000000000034",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003c",
             "id": "color_source",
             "versioned_id": "color_source",
             "settings": {
@@ -790,7 +790,7 @@
         {
             "prev_ver": 553648129,
             "name": "Overlay Cam",
-            "uuid": "c0ffe000-0000-4000-8000-000000000036",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003e",
             "id": "dshow_input",
             "versioned_id": "dshow_input",
             "settings": {
@@ -821,7 +821,7 @@
         {
             "prev_ver": 553648129,
             "name": "Lower Thirds",
-            "uuid": "c0ffe000-0000-4000-8000-000000000035",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003d",
             "id": "group",
             "versioned_id": "group",
             "settings": {
@@ -830,7 +830,7 @@
                 "items": [
                     {
                         "name": "Lower BG",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000034",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003c",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -885,7 +885,7 @@
                     },
                     {
                         "name": "Lower Image",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000033",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003b",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -940,7 +940,7 @@
                     },
                     {
                         "name": "Lower Text",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000032",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003a",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -1016,7 +1016,7 @@
         {
             "prev_ver": 553648129,
             "name": "Cam Overlay",
-            "uuid": "c0ffe000-0000-4000-8000-000000000037",
+            "uuid": "c0ffe000-0000-4000-8000-00000000003f",
             "id": "group",
             "versioned_id": "group",
             "settings": {
@@ -1025,7 +1025,7 @@
                 "items": [
                     {
                         "name": "Overlay Cam",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000036",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003e",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,

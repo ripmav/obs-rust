@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Audio Lab",
-            "uuid": "c0ffe000-0000-4000-8000-00000000006a",
+            "uuid": "c0ffe000-0000-4000-8000-000000000072",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "Mic",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000069",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000071",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -89,7 +89,7 @@
         {
             "prev_ver": 553648129,
             "name": "Mic",
-            "uuid": "c0ffe000-0000-4000-8000-000000000069",
+            "uuid": "c0ffe000-0000-4000-8000-000000000071",
             "id": "pulse_input_capture",
             "versioned_id": "pulse_input_capture",
             "settings": {
@@ -116,7 +116,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Gain",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000060",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000068",
                     "id": "gain_filter",
                     "versioned_id": "gain_filter",
                     "settings": {
@@ -143,7 +143,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Compressor",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000061",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000069",
                     "id": "compressor_filter",
                     "versioned_id": "compressor_filter",
                     "settings": {
@@ -176,7 +176,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Expander",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000062",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000006a",
                     "id": "expander_filter",
                     "versioned_id": "expander_filter",
                     "settings": {
@@ -208,7 +208,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Upward",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000063",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000006b",
                     "id": "upward_compressor_filter",
                     "versioned_id": "upward_compressor_filter",
                     "settings": {
@@ -241,7 +241,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Gate",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000064",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000006c",
                     "id": "noise_gate_filter",
                     "versioned_id": "noise_gate_filter",
                     "settings": {
@@ -271,7 +271,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "NS",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000065",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000006d",
                     "id": "noise_suppress_filter",
                     "versioned_id": "noise_suppress_filter",
                     "settings": {
@@ -299,7 +299,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Limiter",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000066",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000006e",
                     "id": "limiter_filter",
                     "versioned_id": "limiter_filter",
                     "settings": {
@@ -329,7 +329,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "EQ",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000067",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000006f",
                     "id": "basic_eq_filter",
                     "versioned_id": "basic_eq_filter",
                     "settings": {
@@ -382,7 +382,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Invert",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000068",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000070",
                     "id": "invert_polarity_filter",
                     "versioned_id": "invert_polarity_filter",
                     "settings": {},
