@@ -10,7 +10,11 @@
 //!   paths work). C platform differences: Windows `os_rename` is
 //!   `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` (not `rename(2)`), and
 //!   Windows `os_copyfile` is `CopyFileW`, which OVERWRITES an existing
-//!   destination (the nix half refuses — Q-10).
+//!   destination (the nix half refuses — Q-10); Windows `os_rename` of a
+//!   directory onto a file target succeeds (the file is replaced by the
+//!   directory — nix `rename(2)` fails); a lone surrogate in an
+//!   `os_wfopen` name is accepted (NTFS allows unpaired surrogates in
+//!   names — nix converts to the empty string → NULL).
 //!
 //! Logging: the R76 `is_dir` debug line and the U4/U5 D-Bus/portal
 //! lines (os_inhibit) go through an injectable sink (the dl.rs error
@@ -840,12 +844,23 @@ mod tests {
             // SAFETY: `f` is a live C `FILE *` (created above).
             unsafe { crate::winapi::fclose(f) };
             assert!(d.join("w-ü-α-한-𐌠.txt").exists());
-            // a lone surrogate: the C reference's wide path carries it
-            // through to _wfopen, which fails
+            // a lone surrogate in a missing name still fails
             let f = os_wfopen(&[0x77, 0xd800, 0x2e, 0x74, 0x78, 0x74], &c("rb"));
             assert!(f.is_null());
+            // C platform difference (vs nix, where a surrogate converts to
+            // the empty string -> NULL): the lone surrogate passes the
+            // wide path through as is, and the WinAPI accepts it (NTFS
+            // allows unpaired surrogates in names) — the file is created
             let f = os_wfopen(&[0x77, 0xd800], &c("wb"));
-            assert!(f.is_null());
+            assert!(
+                !f.is_null(),
+                "the WinAPI accepts a lone surrogate in the name"
+            );
+            // SAFETY: `f` is a live C `FILE *` (created above).
+            unsafe { crate::winapi::fclose(f) };
+            use std::os::windows::ffi::OsStringExt;
+            let surr = std::ffi::OsString::from_wide(&[0x77, 0xd800]);
+            assert!(d.join(surr).exists(), "the surrogate-named file exists");
             fs::remove_dir_all(&d).unwrap();
         }
 
@@ -933,8 +948,8 @@ mod tests {
         }
 
         /// P1-07.1 (Windows, R72): `os_rename` = `MoveFileExW` with
-        /// `MOVEFILE_REPLACE_EXISTING` — same observable rules as the
-        /// nix test, different call.
+        /// `MOVEFILE_REPLACE_EXISTING` — the nix rules plus the platform
+        /// difference: a directory onto a FILE target succeeds.
         #[test]
         #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
         fn rename_windows() {
@@ -951,22 +966,34 @@ mod tests {
             assert_eq!(os_rename(&p("missing.txt"), &p("x.txt")), -1);
             assert_eq!(os_rename(&p("b.txt"), &p("nodir/b.txt")), -1);
             // directories: onto empty dir replaces, onto non-empty fails,
-            // file onto dir fails, dir onto file fails
+            // file onto dir fails; a dir onto a FILE target succeeds
+            // (C platform difference — see below)
             std::fs::create_dir(d.join("d1")).unwrap();
             std::fs::create_dir(d.join("d2")).unwrap();
             std::fs::write(d.join("d1/in"), "X").unwrap();
             assert_eq!(os_rename(&p("d1"), &p("d3")), 0);
-            assert_eq!(os_rename(&p("d3"), &p("b.txt")), -1, "dir onto file");
             assert_eq!(os_rename(&p("b.txt"), &p("d2")), -1, "file onto dir");
+            // C platform difference (vs nix `rename(2)`): a directory
+            // onto a FILE target succeeds — the file is replaced by the
+            // directory
+            assert_eq!(
+                os_rename(&p("d3"), &p("b.txt")),
+                0,
+                "dir onto file (Windows)"
+            );
+            assert!(d.join("b.txt").is_dir());
+            // dir onto non-empty dir fails
             std::fs::write(d.join("d2/x"), "x").unwrap();
-            assert_eq!(os_rename(&p("d3"), &p("d2")), -1, "dir onto non-empty dir");
+            assert_eq!(
+                os_rename(&p("b.txt"), &p("d2")),
+                -1,
+                "dir onto non-empty dir"
+            );
             // onto an empty directory replaces it
-            std::fs::create_dir(d.join("e1")).unwrap();
             std::fs::remove_file(d.join("d2/x")).unwrap();
-            std::fs::remove_dir(d.join("d2")).unwrap();
-            assert_eq!(os_rename(&p("e1"), &p("d2")), 0);
+            assert_eq!(os_rename(&p("b.txt"), &p("d2")), 0, "dir onto empty dir");
             // renaming onto itself succeeds
-            assert_eq!(os_rename(&p("b.txt"), &p("b.txt")), 0);
+            assert_eq!(os_rename(&p("d2"), &p("d2")), 0);
             fs::remove_dir_all(&d).unwrap();
         }
 
@@ -1015,7 +1042,15 @@ mod tests {
             }
             // C platform difference: an existing destination is OVERWRITTEN
             std::fs::write(d.join("keep.txt"), "precious").unwrap();
-            assert_eq!(os_copyfile(&p("s1"), &p("keep.txt")), 0);
+            assert_eq!(
+                os_copyfile(&p("s1"), &p("keep.txt")),
+                0,
+                "CopyFileW overwrite: last error {}",
+                // SAFETY: `GetLastError` reads the calling thread's TLS error
+                // code, just set by the `CopyFileW` inside `os_copyfile`
+                // above (no other Win32 call in between on this thread).
+                unsafe { crate::winapi::GetLastError() }
+            );
             assert_eq!(
                 std::fs::read_to_string(d.join("keep.txt")).unwrap(),
                 std::fs::read_to_string(d.join("s1")).unwrap()
