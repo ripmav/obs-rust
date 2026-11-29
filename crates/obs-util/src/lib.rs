@@ -3,10 +3,12 @@
 //! crc32), dl, os_fs, os_proc/process_args, os_str, os_time, pipe,
 //! text_lookup, threading, utf8. One module per C source group, spec-driven
 //! (S-001..S-011, S-023, S-024, S-055); the committed conformance vectors
-//! are the oracle. `dl`, `pipe`, `os_proc`, `threading` are cross-platform
-//! (P1-05.3 + finding 5 Windows parity delivered, WP-38); the remaining
-//! nix-only platform helpers (`os_dir`/`os_inhibit`/`os_paths`/`os_time`)
-//! stay unix until their P1-06/P1-07.2/.3 Windows subtasks.
+//! are the oracle. `dl`, `pipe`, `os_proc`, `os_fs`, `threading` are
+//! cross-platform (P1-05.3 + finding 5 Windows parity delivered, WP-38;
+//! the P1-07.1 `os_fs` Windows half landed with the WP-30 completion
+//! round 2); the remaining nix-only platform helpers
+//! (`os_dir`/`os_inhibit`/`os_paths`/`os_time`) stay unix until their
+//! P1-06/P1-07.2/.3 Windows subtasks.
 
 pub mod bitstream;
 pub mod bmem;

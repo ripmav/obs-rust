@@ -45,6 +45,11 @@ pub const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x0040;
 pub const FORMAT_MESSAGE_ALLOCATE_BUFFER: u32 = 0x0100;
 /// `MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)` (winnt.h).
 pub const LANG_ENGLISH_US: u32 = 0x0409;
+/// `ERROR_ALREADY_EXISTS` (winerror.h) — the Windows `EEXIST` (the C
+/// reference maps it to `MKDIR_EXISTS`, platform-windows.c).
+pub const ERROR_ALREADY_EXISTS: u32 = 183;
+/// `MOVEFILE_REPLACE_EXISTING` (winbase.h) — `os_rename` (the C reference).
+pub const MOVEFILE_REPLACE_EXISTING: u32 = 0x0001;
 
 /// C `struct SECURITY_ATTRIBUTES` (winbase.h) — inheritable pipe ends.
 #[repr(C)]
@@ -190,6 +195,26 @@ unsafe extern "system" {
 
     // platform-windows.c (os_proc)
     pub fn GetModuleFileNameW(module: *mut c_void, lp_filename: *mut u16, n_size: u32) -> u32;
+
+    // platform-windows.c / platform.c (os_fs, the P1-07.1 Windows half)
+    // MSVC CRT (ucrtbase): C `FILE *` is opaque — the pointer stays `c_void`
+    pub fn _wfopen(filename: *const u16, mode: *const u16) -> *mut c_void;
+    // closing a `FILE *` from `os_fopen` in the tests
+    #[cfg(test)]
+    pub fn fclose(stream: *mut c_void) -> i32;
+    pub fn CreateDirectoryW(lp_path_name: *const u16, lp_security_attributes: *const c_void)
+    -> i32;
+    pub fn DeleteFileW(lp_file_name: *const u16) -> i32;
+    pub fn MoveFileExW(
+        lp_existing_file_name: *const u16,
+        lp_new_file_name: *const u16,
+        dw_flags: u32,
+    ) -> i32;
+    pub fn CopyFileW(
+        lp_existing_file_name: *const u16,
+        lp_new_file_name: *const u16,
+        b_fail_if_exists: i32,
+    ) -> i32;
     // kernelbase (Win10 1607+); test read-back of SetThreadDescription
     #[cfg(test)]
     pub fn GetThreadDescription(h_thread: *mut c_void, ppsz_name: *mut *mut u16) -> i32;
