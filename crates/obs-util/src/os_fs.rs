@@ -831,9 +831,11 @@ mod tests {
 
         /// P1-07.1 (Windows, R51): `os_wfopen` round-trips unicode code
         /// points (BMP and astral — the astral goes through surrogate
-        /// pairs, which the C 2-byte `wchar_t` reference cannot make),
-        /// and a lone surrogate code point fails (as in C: the WinAPI
-        /// rejects the invalid path character).
+        /// pairs, which the C 2-byte `wchar_t` reference cannot make).
+        /// C platform difference (vs nix, where a surrogate converts to
+        /// the empty string -> NULL): a lone surrogate code point is
+        /// ACCEPTED by the WinAPI (NTFS allows unpaired surrogates in
+        /// names) — the file is created.
         #[test]
         #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
         fn wfopen_unicode_windows() {
@@ -851,14 +853,19 @@ mod tests {
             // SAFETY: `f` is a live C `FILE *` (created above).
             unsafe { crate::winapi::fclose(f) };
             assert!(d.join("w-ü-α-한-𐌠.txt").exists());
-            // a lone surrogate in a missing name still fails
-            let f = os_wfopen(&[0x77, 0xd800, 0x2e, 0x74, 0x78, 0x74], &c("rb"));
+            // the `d` prefix as code points, for the surrogate cases
+            let dprefix: Vec<u32> = d.to_str().unwrap().chars().map(u32::from).collect();
+            // a lone surrogate in a name that does not exist still fails
+            let mut wide_missing = dprefix.clone();
+            wide_missing.extend([0x5c, 0x77, 0xd800, 0x2e, 0x74, 0x78, 0x74]);
+            let f = os_wfopen(&wide_missing, &c("rb"));
             assert!(f.is_null());
-            // C platform difference (vs nix, where a surrogate converts to
-            // the empty string -> NULL): the lone surrogate passes the
-            // wide path through as is, and the WinAPI accepts it (NTFS
-            // allows unpaired surrogates in names) — the file is created
-            let f = os_wfopen(&[0x77, 0xd800], &c("wb"));
+            // the lone surrogate passes the wide path through as is, and
+            // the WinAPI accepts it (NTFS allows unpaired surrogates in
+            // names) — the file is created
+            let mut wide_surr = dprefix.clone();
+            wide_surr.extend([0x5c, 0x77, 0xd800]);
+            let f = os_wfopen(&wide_surr, &c("wb"));
             assert!(
                 !f.is_null(),
                 "the WinAPI accepts a lone surrogate in the name"
@@ -867,7 +874,10 @@ mod tests {
             unsafe { crate::winapi::fclose(f) };
             use std::os::windows::ffi::OsStringExt;
             let surr = std::ffi::OsString::from_wide(&[0x77, 0xd800]);
-            assert!(d.join(surr).exists(), "the surrogate-named file exists");
+            assert!(
+                d.join(&surr).exists(),
+                "the surrogate-named file exists in the test dir"
+            );
             fs::remove_dir_all(&d).unwrap();
         }
 
