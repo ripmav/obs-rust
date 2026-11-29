@@ -1,6 +1,6 @@
 # 0005. Code policy: unsafe, MSRV, dependencies
 
-- Status: Accepted (decisions confirmed 2026-11-05/06: D-07, D-24; rules from `docs/rust-rewrite-plan.md` §3.7 and P0-05 subtasks). Rule 1 amended 2026-11-22 (Amendment 1, decision D1).
+- Status: Accepted (decisions confirmed 2026-11-05/06: D-07, D-24; rules from `docs/rust-rewrite-plan.md` §3.7 and P0-05 subtasks). Rule 1 amended 2026-11-22 (Amendment 1, decision D1); the Amendment-1 tables were rescaned and extended 2026-11-29.
 - Date: 2026-11-10
 - Supersedes: —
 - Superseded by: —
@@ -31,56 +31,78 @@ Every `unsafe` block requires a `// SAFETY:` comment stating the invariant, enfo
 
 ### Amendment 1 (2026-11-22) — Rule 1: C-ABI layout and platform-tier exceptions (D1)
 
-**Trigger:** the 2026-11-21 status review (finding 1, blocker) measured ~737 `unsafe` lines in pure crates against the "any `unsafe` fails review" sentence. A per-module scan (2026-11-22; reproducible with `grep -rcE '\bunsafe\b' crates/*/src/*.rs`, comment lines excluded, `obs-ffi` removed) shows every one of them falls into a named category:
+**Trigger:** the 2026-11-21 status review (finding 1, blocker) measured ~737 `unsafe` lines in pure crates against the "any `unsafe` fails review" sentence. A per-module scan shows every one of them falls into a named category. The original scan (2026-11-22) counted 314 lines in 15 files; the 2026-11-29 rescan (after the post-WP-28 WPs WP-30…WP-46 landed) counts 577 `unsafe`-keyword lines in 25 files. Reproducible with `grep -rcE '\bunsafe\b' crates/*/src/*.rs` (`obs-ffi` removed; the rescan counts every line mentioning the keyword, comment lines included — the original 314 excluded them):
 
-| Category                                  | Module (pure crate)                                  | `unsafe` lines |
-| ----------------------------------------- | ---------------------------------------------------- | -------------- |
-| C-ABI layout / raw buffer state           | `obs-util::dstr`                                     | 73             |
-|                                           | `obs-signal::signal` (incl. 2 C callback type decls) | 48             |
-|                                           | `obs-util::bmem` (allocator core)                    | 43             |
-|                                           | `obs-util::darray`                                   | 35             |
-|                                           | `obs-util::deque`                                    | 29             |
-|                                           | `obs-signal::calldata`                               | 18             |
-|                                           | `obs-signal::decl`                                   | 5              |
-| Platform tier (`libc` syscall calls only) | `obs-util::threading`                                | 27             |
-|                                           | `obs-util::pipe`                                     | 18             |
-|                                           | `obs-util::dl`                                       | 5              |
-|                                           | `obs-util::os_time`                                  | 5              |
-|                                           | `obs-util::os_proc`                                  | 1              |
-| C function-pointer type declarations      | `obs-signal::signal`, `obs-signal::proc`             | 3              |
-| Opaque C handle, never dereferenced       | `obs-properties::model` (`from_ptr`)                 | 1              |
-| Test-only `env::set_var`/`remove_var`     | `obs-golden` (test code)                             | 2              |
-| **Total**                                 |                                                      | **314**        |
+| Category                                         | Module (pure crate)                                  | `unsafe` lines |
+| ------------------------------------------------ | ---------------------------------------------------- | -------------- |
+| C-ABI layout / raw buffer state                  | `obs-util::dstr`                                     | 77             |
+|                                                  | `obs-signal::signal` (incl. 2 C callback type decls) | 52             |
+|                                                  | `obs-util::bmem` (allocator core)                    | 43             |
+|                                                  | `obs-util::darray`                                   | 35             |
+|                                                  | `obs-util::deque`                                    | 29             |
+|                                                  | `obs-signal::calldata`                               | 18             |
+|                                                  | `obs-util::bitstream`                                | 13             |
+|                                                  | `obs-signal::typed`                                  | 6              |
+|                                                  | `obs-signal::decl`                                   | 5              |
+|                                                  | `obs-signal::log`                                    | 4              |
+|                                                  | `obs-signal::proc`                                   | 4              |
+|                                                  | `obs-util-small::source_profiler`                    | 4              |
+| Platform tier (platform syscalls and intrinsics) | `obs-util::os_inhibit`                               | 84             |
+|                                                  | `obs-util::threading`                                | 53             |
+|                                                  | `obs-math::simd`                                     | 40             |
+|                                                  | `obs-util::pipe`                                     | 30             |
+|                                                  | `obs-util::os_dir`                                   | 18             |
+|                                                  | `obs-util::os_fs`                                    | 17             |
+|                                                  | `obs-util::os_paths`                                 | 17             |
+|                                                  | `obs-util::dl`                                       | 16             |
+|                                                  | `obs-util::os_time`                                  | 6              |
+|                                                  | `obs-util::os_proc`                                  | 2              |
+|                                                  | `obs-util::winapi`                                   | 1              |
+| Opaque C handle, never dereferenced              | `obs-properties::model` (`from_ptr`)                 | 1              |
+| Test-only `env::set_var`/`remove_var`            | `obs-golden` (test code)                             | 2              |
+| **Total**                                        |                                                      | **577**        |
 
 The ADR was also internally inconsistent: the `libc` admission below already concedes that "only these two platform-helper modules in `obs-util` touch libc, each block with a `// SAFETY:` comment" while Rule 1 forbade any `unsafe` in pure crates.
 
 **Decision:** Rule 1 gains two named exception sets, plus two narrow allowances. Adding a module to an exception set requires a one-line note in the PR and a row in the tables below.
 
-1. **C-ABI layout exception.** A `#[repr(C)]` struct whose memory is allocated and/or passed across the FFI boundary by C code (not-yet-ported `libobs` during the strangler migration, ADR 0001, or ecosystem plugins, ADR 0002) must keep the C layout — raw pointer fields are the only representation. `unsafe` in these modules is restricted to accessing that raw state (alloc/free through the S-001 allocator, `from_raw_parts` views, pointer arithmetic within the buffer, the NUL terminator) and to the `unsafe extern "C" fn` type declarations mirroring C function pointers:
+1. **C-ABI layout exception.** A `#[repr(C)]` struct whose memory is allocated and/or passed across the FFI boundary by C code (not-yet-ported `libobs` during the strangler migration, ADR 0001, or ecosystem plugins, ADR 0002) must keep the C layout — raw pointer fields are the only representation. `unsafe` in these modules is restricted to accessing that raw state (alloc/free through the S-001 allocator, `from_raw_parts` views, pointer arithmetic within the buffer, the NUL terminator), to the `unsafe extern "C" fn` type declarations mirroring C function pointers (including word-sized copies of C function-pointer values, e.g. stored in a `usize`), and to the `Send`/`Sync` assertions over that raw state (the state is mutex-guarded or holds only pointer values):
 
-   | Module                 | C struct                                                                                                                        | Added      |
-   | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-   | `obs-util::bmem`       | S-001 allocator core: `bmalloc_raw`/`brealloc_raw`/`bfree_raw` are the source of every raw buffer above; raw `std::alloc` calls | 2026-11-22 |
-   | `obs-util::dstr`       | `struct dstr { char *array; size_t len, capacity; }` — plugins read the fields directly                                         | 2026-11-22 |
-   | `obs-util::darray`     | `DARRAY(T).da { T *array; size_t num, capacity; }`                                                                              | 2026-11-22 |
-   | `obs-util::deque`      | `struct deque { void *data; size_t start_pos, size, capacity; }`                                                                | 2026-11-22 |
-   | `obs-signal::signal`   | `struct signal { … callback array … }` + `signal_callback_t`                                                                    | 2026-11-22 |
-   | `obs-signal::calldata` | `calldata_t { uint8_t *stack; size_t size, capacity; }`                                                                         | 2026-11-22 |
-   | `obs-signal::decl`     | `decl_param_t.name` / `decl_t.name` (bmem-allocated C strings)                                                                  | 2026-11-22 |
+   | Module                            | C struct                                                                                                                        | Added      |
+   | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+   | `obs-util::bmem`                  | S-001 allocator core: `bmalloc_raw`/`brealloc_raw`/`bfree_raw` are the source of every raw buffer above; raw `std::alloc` calls | 2026-11-22 |
+   | `obs-util::dstr`                  | `struct dstr { char *array; size_t len, capacity; }` — plugins read the fields directly                                         | 2026-11-22 |
+   | `obs-util::darray`                | `DARRAY(T).da { T *array; size_t num, capacity; }`                                                                              | 2026-11-22 |
+   | `obs-util::deque`                 | `struct deque { void *data; size_t start_pos, size, capacity; }`                                                                | 2026-11-22 |
+   | `obs-signal::signal`              | `struct signal { … callback array … }` + `signal_callback_t`                                                                    | 2026-11-22 |
+   | `obs-signal::calldata`            | `calldata_t { uint8_t *stack; size_t size, capacity; }`                                                                         | 2026-11-22 |
+   | `obs-signal::decl`                | `decl_param_t.name` / `decl_t.name` (bmem-allocated C strings)                                                                  | 2026-11-22 |
+   | `obs-util::bitstream`             | C-owned `struct bitstream_reader` byte buffer (S-010 §3.3); pointer reads over C bytes                                          | 2026-11-29 |
+   | `obs-signal::typed`               | the S-004 handler + S-002 `calldata_t` stack view; the closure `Box` raw ownership (`Box::from_raw` on drop)                    | 2026-11-29 |
+   | `obs-signal::log`                 | the C `blog` sink: the `CLogFn` decl + the C function pointer stored word-sized in an `AtomicUsize`                             | 2026-11-29 |
+   | `obs-util-small::source_profiler` | S-055 U3 profiler: opaque `obs_source_t*` keys, the `profiler_result_t` mirror, the C task fn-pointer mirror (`task_delete`)    | 2026-11-29 |
 
    The fallback remains available: if a layout module grows beyond raw-state access, its raw layer moves to `obs-ffi` and the safe API stays in the pure crate (rejected now: it would change every caller and still leave the `extern "C"` boundary unsafe).
 
-1. **Platform-tier exception.** Modules whose sole purpose is platform syscalls may use `unsafe` exclusively for `libc::` calls and the `MaybeUninit` storage they require, each block with a `// SAFETY:` comment:
+1. **Platform-tier exception.** Modules whose sole purpose is platform syscalls and platform intrinsics may use `unsafe` exclusively for those platform calls (`libc::`, Win32 `extern "system"`, `std::arch` SIMD intrinsics) and the `MaybeUninit` storage they require, each block with a `// SAFETY:` comment:
 
-   | Module                | Syscalls                                             | Added      |
-   | --------------------- | ---------------------------------------------------- | ---------- |
-   | `obs-util::threading` | sem\_*, pthread\_*, (S-023 R095–R106)                | 2026-11-22 |
-   | `obs-util::pipe`      | pipe/fork/exec/waitpid/fcntl/close/access (S-055 U2) | 2026-11-22 |
-   | `obs-util::dl`        | dlopen/dlsym/dlclose/dlerror (S-023 R107)            | 2026-11-22 |
-   | `obs-util::os_time`   | clock_gettime/nanosleep/usleep (S-023 R100–R102)     | 2026-11-22 |
-   | `obs-util::os_proc`   | (reserved for S-024 M3 process args)                 | 2026-11-22 |
+   | Module                 | Syscalls                                                                                                           | Added      |
+   | ---------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------- |
+   | `obs-util::threading`  | sem\_*, pthread\_*, (S-023 R095–R106)                                                                              | 2026-11-22 |
+   | `obs-util::pipe`       | pipe/fork/exec/waitpid/fcntl/close/access (S-055 U2)                                                               | 2026-11-22 |
+   | `obs-util::dl`         | dlopen/dlsym/dlclose/dlerror (S-023 R107)                                                                          | 2026-11-22 |
+   | `obs-util::os_time`    | clock_gettime/nanosleep/usleep (S-023 R100–R102)                                                                   | 2026-11-22 |
+   | `obs-util::os_proc`    | (reserved for S-024 M3 process args)                                                                               | 2026-11-22 |
+   | `obs-util::os_fs`      | fopen/fclose/fread/fwrite/feof/mkdir/rename/unlink (P1-07.1, S-023 §5.6)                                           | 2026-11-29 |
+   | `obs-util::os_dir`     | opendir/readdir/closedir/stat/glob/globfree (P1-07.2, S-023 §5.6)                                                  | 2026-11-29 |
+   | `obs-util::os_paths`   | realpath/statvfs (P1-07.3, S-023 §5.6)                                                                             | 2026-11-29 |
+   | `obs-util::os_inhibit` | dlopen/dlsym of libgio-2.0 (GLib/D-Bus + xdg-desktop-portal sleep inhibition, S-055 U4/U5) + `GError.message` read | 2026-11-29 |
+   | `obs-util::winapi`     | the kernel32/kernelbase `extern "system"` surface (the Windows side of threading/pipe/dl/os_proc, WP-38)           | 2026-11-29 |
+   | `obs-math::simd`       | `std::arch` SSE2/AVX2 (x86_64) + NEON (aarch64) intrinsics — the `sse-intrin.h` port (P1-19)                       | 2026-11-29 |
 
 1. **Narrow allowances (no module list):** opaque C handle wrappers that never dereference their pointer (e.g. `obs-properties::model::from_ptr`); test-only `std::env` mutation (`obs-golden`).
+
+**transmute/asm (2026-11-29 rescan):** the original scan reported zero `transmute`/`asm`; that no longer holds. `transmute` is restricted to the named sites below — every one a same-size bitcast or a word-sized function-pointer copy, each behind a `// SAFETY:` comment: `obs-math::simd` (4: `M128F` ↔ `__m128`/`float32x4_t`, mirroring the C `m`-union member casts), `obs-signal::log` (1: the C log fn pointer, `usize` ↔ `CLogFn`), `obs-util::os_inhibit` (1: the `dlsym` pointer copy, `transmute_copy`), `obs-util::threading` (1: the Windows `GetProcAddress` → `SetThreadDescription` fn-pointer cast) — plus the `obs-ffi` C-ABI surface (`abi_source_profiler`, 2: the C fn-pointer and `profiler_result` pointer casts; `obs-ffi` is permitted wholesale by Rule 1). There is still no `asm!`/`global_asm!` anywhere in the workspace.
 
 **Consequence added:** the two exception tables are standing maintenance, like the dependency exceptions table — a new module needs the PR note and a row.
 
