@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "A",
-            "uuid": "c0ffe000-0000-4000-8000-000000000030",
+            "uuid": "c0ffe000-0000-4000-8000-000000000038",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "A",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000002f",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000037",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -89,7 +89,7 @@
         {
             "prev_ver": 553648129,
             "name": "B",
-            "uuid": "c0ffe000-0000-4000-8000-000000000031",
+            "uuid": "c0ffe000-0000-4000-8000-000000000039",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {

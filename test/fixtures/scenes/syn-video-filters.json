@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Filter Gallery",
-            "uuid": "c0ffe000-0000-4000-8000-00000000005f",
+            "uuid": "c0ffe000-0000-4000-8000-000000000067",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "Filtered Cam",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000005e",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000066",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -89,7 +89,7 @@
         {
             "prev_ver": 553648129,
             "name": "Filtered Cam",
-            "uuid": "c0ffe000-0000-4000-8000-00000000005e",
+            "uuid": "c0ffe000-0000-4000-8000-000000000066",
             "id": "dshow_input",
             "versioned_id": "dshow_input",
             "settings": {
@@ -118,7 +118,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Crop",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000050",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000058",
                     "id": "crop_filter",
                     "versioned_id": "crop_filter",
                     "settings": {
@@ -148,7 +148,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Scale",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000051",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000059",
                     "id": "scale_filter",
                     "versioned_id": "scale_filter",
                     "settings": {
@@ -178,7 +178,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Color",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000052",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000005a",
                     "id": "color_filter",
                     "versioned_id": "color_filter",
                     "settings": {
@@ -212,7 +212,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Key",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000053",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000005b",
                     "id": "color_key_filter",
                     "versioned_id": "color_key_filter",
                     "settings": {
@@ -243,7 +243,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Chroma",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000054",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000005c",
                     "id": "chroma_key_filter",
                     "versioned_id": "chroma_key_filter",
                     "settings": {
@@ -274,7 +274,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Luma",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000055",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000005d",
                     "id": "luma_key_filter",
                     "versioned_id": "luma_key_filter",
                     "settings": {
@@ -303,7 +303,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Sharp",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000056",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000005e",
                     "id": "sharpness_filter",
                     "versioned_id": "sharpness_filter",
                     "settings": {
@@ -330,7 +330,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Scroll",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000057",
+                    "uuid": "c0ffe000-0000-4000-8000-00000000005f",
                     "id": "scroll_filter",
                     "versioned_id": "scroll_filter",
                     "settings": {
@@ -359,7 +359,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Delay",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000058",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000060",
                     "id": "gpu_delay",
                     "versioned_id": "gpu_delay",
                     "settings": {
@@ -387,7 +387,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Async",
-                    "uuid": "c0ffe000-0000-4000-8000-000000000059",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000061",
                     "id": "async_delay_filter",
                     "versioned_id": "async_delay_filter",
                     "settings": {
@@ -416,7 +416,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "SDRonHDR",
-                    "uuid": "c0ffe000-0000-4000-8000-00000000005a",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000062",
                     "id": "sdr_on_hdr_filter",
                     "versioned_id": "sdr_on_hdr_filter",
                     "settings": {
@@ -443,7 +443,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Tonemap",
-                    "uuid": "c0ffe000-0000-4000-8000-00000000005b",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000063",
                     "id": "hdr_tonemap_filter",
                     "versioned_id": "hdr_tonemap_filter",
                     "settings": {
@@ -471,7 +471,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "CLUT",
-                    "uuid": "c0ffe000-0000-4000-8000-00000000005c",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000064",
                     "id": "clut_filter",
                     "versioned_id": "clut_filter",
                     "settings": {
@@ -499,7 +499,7 @@
                 {
                     "prev_ver": 553648129,
                     "name": "Mask",
-                    "uuid": "c0ffe000-0000-4000-8000-00000000005d",
+                    "uuid": "c0ffe000-0000-4000-8000-000000000065",
                     "id": "mask_filter",
                     "versioned_id": "mask_filter",
                     "settings": {
@@ -528,7 +528,7 @@
         {
             "prev_ver": 553648129,
             "name": "Mask Source",
-            "uuid": "c0ffe000-0000-4000-8000-00000000004f",
+            "uuid": "c0ffe000-0000-4000-8000-000000000057",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {

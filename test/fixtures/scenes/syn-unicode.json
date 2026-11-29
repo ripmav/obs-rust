@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Szène 日本語",
-            "uuid": "c0ffe000-0000-4000-8000-000000000046",
+            "uuid": "c0ffe000-0000-4000-8000-00000000004e",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "BG",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000045",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000004d",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -68,7 +68,7 @@
                     },
                     {
                         "name": "タイトル – 标题",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000042",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000004a",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -123,7 +123,7 @@
                     },
                     {
                         "name": "Веб",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000043",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000004b",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -178,7 +178,7 @@
                     },
                     {
                         "name": "カメラ",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000044",
+                        "source_uuid": "c0ffe000-0000-4000-8000-00000000004c",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -254,7 +254,7 @@
         {
             "prev_ver": 553648129,
             "name": "タイトル – 标题",
-            "uuid": "c0ffe000-0000-4000-8000-000000000042",
+            "uuid": "c0ffe000-0000-4000-8000-00000000004a",
             "id": "text_ft2_source",
             "versioned_id": "text_ft2_source",
             "settings": {
@@ -289,7 +289,7 @@
         {
             "prev_ver": 553648129,
             "name": "Веб",
-            "uuid": "c0ffe000-0000-4000-8000-000000000043",
+            "uuid": "c0ffe000-0000-4000-8000-00000000004b",
             "id": "browser_source",
             "versioned_id": "browser_source",
             "settings": {
@@ -320,7 +320,7 @@
         {
             "prev_ver": 553648129,
             "name": "カメラ",
-            "uuid": "c0ffe000-0000-4000-8000-000000000044",
+            "uuid": "c0ffe000-0000-4000-8000-00000000004c",
             "id": "dshow_input",
             "versioned_id": "dshow_input",
             "settings": {

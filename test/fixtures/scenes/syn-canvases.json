@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Main Scene",
-            "uuid": "c0ffe000-0000-4000-8000-00000000004b",
+            "uuid": "c0ffe000-0000-4000-8000-000000000053",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "Browser (Main)",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000049",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000051",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -85,12 +85,12 @@
             "monitoring_type": 0,
             "monitoring_enabled": false,
             "private_settings": {},
-            "canvas_uuid": "c0ffe000-0000-4000-8000-000000000047"
+            "canvas_uuid": "c0ffe000-0000-4000-8000-00000000004f"
         },
         {
             "prev_ver": 553648129,
             "name": "Side Scene",
-            "uuid": "c0ffe000-0000-4000-8000-00000000004c",
+            "uuid": "c0ffe000-0000-4000-8000-000000000054",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -99,7 +99,7 @@
                 "items": [
                     {
                         "name": "Media (Side)",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000004a",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000052",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -171,12 +171,12 @@
             "monitoring_type": 0,
             "monitoring_enabled": false,
             "private_settings": {},
-            "canvas_uuid": "c0ffe000-0000-4000-8000-000000000048"
+            "canvas_uuid": "c0ffe000-0000-4000-8000-000000000050"
         },
         {
             "prev_ver": 553648129,
             "name": "Browser (Main)",
-            "uuid": "c0ffe000-0000-4000-8000-000000000049",
+            "uuid": "c0ffe000-0000-4000-8000-000000000051",
             "id": "browser_source",
             "versioned_id": "browser_source",
             "settings": {
@@ -203,12 +203,12 @@
             "monitoring_type": 0,
             "monitoring_enabled": false,
             "private_settings": {},
-            "canvas_uuid": "c0ffe000-0000-4000-8000-000000000047"
+            "canvas_uuid": "c0ffe000-0000-4000-8000-00000000004f"
         },
         {
             "prev_ver": 553648129,
             "name": "Media (Side)",
-            "uuid": "c0ffe000-0000-4000-8000-00000000004a",
+            "uuid": "c0ffe000-0000-4000-8000-000000000052",
             "id": "ffmpeg_source",
             "versioned_id": "ffmpeg_source",
             "settings": {
@@ -237,7 +237,7 @@
             "monitoring_type": 0,
             "monitoring_enabled": false,
             "private_settings": {},
-            "canvas_uuid": "c0ffe000-0000-4000-8000-000000000048"
+            "canvas_uuid": "c0ffe000-0000-4000-8000-000000000050"
         }
     ],
     "groups": [],
@@ -255,7 +255,7 @@
         {
             "info": {
                 "name": "Main Canvas",
-                "uuid": "c0ffe000-0000-4000-8000-000000000047",
+                "uuid": "c0ffe000-0000-4000-8000-00000000004f",
                 "private": false,
                 "flags": 0
             }
@@ -263,7 +263,7 @@
         {
             "info": {
                 "name": "Secondary Canvas",
-                "uuid": "c0ffe000-0000-4000-8000-000000000048",
+                "uuid": "c0ffe000-0000-4000-8000-000000000050",
                 "private": false,
                 "flags": 0
             }

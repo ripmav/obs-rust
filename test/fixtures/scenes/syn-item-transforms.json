@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Transforms",
-            "uuid": "c0ffe000-0000-4000-8000-000000000041",
+            "uuid": "c0ffe000-0000-4000-8000-000000000049",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -15,7 +15,7 @@
                 "items": [
                     {
                         "name": "BG Image",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003a",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000042",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -70,7 +70,7 @@
                     },
                     {
                         "name": "Alpha",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003b",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000043",
                         "visible": true,
                         "locked": false,
                         "rot": 90.0,
@@ -125,7 +125,7 @@
                     },
                     {
                         "name": "Beta",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003c",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000044",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -180,7 +180,7 @@
                     },
                     {
                         "name": "Gamma",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003d",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000045",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -235,7 +235,7 @@
                     },
                     {
                         "name": "Delta",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003e",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000046",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -290,7 +290,7 @@
                     },
                     {
                         "name": "Epsilon",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000003f",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000047",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -357,7 +357,7 @@
                     },
                     {
                         "name": "Fill",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000040",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000048",
                         "visible": false,
                         "locked": true,
                         "rot": 0.0,
@@ -433,7 +433,7 @@
         {
             "prev_ver": 553648129,
             "name": "BG Image",
-            "uuid": "c0ffe000-0000-4000-8000-00000000003a",
+            "uuid": "c0ffe000-0000-4000-8000-000000000042",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -460,7 +460,7 @@
         {
             "prev_ver": 553648129,
             "name": "Alpha",
-            "uuid": "c0ffe000-0000-4000-8000-00000000003b",
+            "uuid": "c0ffe000-0000-4000-8000-000000000043",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -487,7 +487,7 @@
         {
             "prev_ver": 553648129,
             "name": "Beta",
-            "uuid": "c0ffe000-0000-4000-8000-00000000003c",
+            "uuid": "c0ffe000-0000-4000-8000-000000000044",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -514,7 +514,7 @@
         {
             "prev_ver": 553648129,
             "name": "Gamma",
-            "uuid": "c0ffe000-0000-4000-8000-00000000003d",
+            "uuid": "c0ffe000-0000-4000-8000-000000000045",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -541,7 +541,7 @@
         {
             "prev_ver": 553648129,
             "name": "Delta",
-            "uuid": "c0ffe000-0000-4000-8000-00000000003e",
+            "uuid": "c0ffe000-0000-4000-8000-000000000046",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -568,7 +568,7 @@
         {
             "prev_ver": 553648129,
             "name": "Epsilon",
-            "uuid": "c0ffe000-0000-4000-8000-00000000003f",
+            "uuid": "c0ffe000-0000-4000-8000-000000000047",
             "id": "image_source",
             "versioned_id": "image_source",
             "settings": {
@@ -595,7 +595,7 @@
         {
             "prev_ver": 553648129,
             "name": "Fill",
-            "uuid": "c0ffe000-0000-4000-8000-000000000040",
+            "uuid": "c0ffe000-0000-4000-8000-000000000048",
             "id": "color_source",
             "versioned_id": "color_source",
             "settings": {

@@ -4,7 +4,7 @@
         {
             "prev_ver": 553648129,
             "name": "Absolute Scene",
-            "uuid": "c0ffe000-0000-4000-8000-000000000071",
+            "uuid": "c0ffe000-0000-4000-8000-000000000079",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -13,7 +13,7 @@
                 "items": [
                     {
                         "name": "Cam",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000006f",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000077",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -51,7 +51,7 @@
                     },
                     {
                         "name": "Title",
-                        "source_uuid": "c0ffe000-0000-4000-8000-000000000070",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000078",
                         "visible": true,
                         "locked": false,
                         "rot": 0.5,
@@ -110,7 +110,7 @@
         {
             "prev_ver": 553648129,
             "name": "Cam",
-            "uuid": "c0ffe000-0000-4000-8000-00000000006f",
+            "uuid": "c0ffe000-0000-4000-8000-000000000077",
             "id": "dshow_input",
             "versioned_id": "dshow_input",
             "settings": {
@@ -139,7 +139,7 @@
         {
             "prev_ver": 553648129,
             "name": "Title",
-            "uuid": "c0ffe000-0000-4000-8000-000000000070",
+            "uuid": "c0ffe000-0000-4000-8000-000000000078",
             "id": "text_ft2_source",
             "versioned_id": "text_ft2_source",
             "settings": {

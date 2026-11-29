@@ -4,7 +4,7 @@
         "DesktopAudioDevice1": {
             "prev_ver": 553648129,
             "name": "Desktop Audio",
-            "uuid": "c0ffe000-0000-4000-8000-000000000026",
+            "uuid": "c0ffe000-0000-4000-8000-00000000002b",
             "id": "wasapi_output_capture",
             "versioned_id": "wasapi_output_capture",
             "settings": {
@@ -31,7 +31,7 @@
         "DesktopAudioDevice2": {
             "prev_ver": 553648129,
             "name": "Desktop Audio (2)",
-            "uuid": "c0ffe000-0000-4000-8000-000000000027",
+            "uuid": "c0ffe000-0000-4000-8000-00000000002c",
             "id": "coreaudio_output_capture",
             "versioned_id": "coreaudio_output_capture",
             "settings": {
@@ -58,7 +58,7 @@
         "AuxAudioDevice1": {
             "prev_ver": 553648129,
             "name": "Mic (Pulse)",
-            "uuid": "c0ffe000-0000-4000-8000-000000000028",
+            "uuid": "c0ffe000-0000-4000-8000-00000000002d",
             "id": "pulse_input_capture",
             "versioned_id": "pulse_input_capture",
             "settings": {
@@ -85,7 +85,7 @@
         "AuxAudioDevice2": {
             "prev_ver": 553648129,
             "name": "Mic (ALSA)",
-            "uuid": "c0ffe000-0000-4000-8000-000000000029",
+            "uuid": "c0ffe000-0000-4000-8000-00000000002e",
             "id": "alsa_input_capture",
             "versioned_id": "alsa_input_capture",
             "settings": {
@@ -112,7 +112,7 @@
         "AuxAudioDevice3": {
             "prev_ver": 553648129,
             "name": "Jack Bus",
-            "uuid": "c0ffe000-0000-4000-8000-00000000002a",
+            "uuid": "c0ffe000-0000-4000-8000-00000000002f",
             "id": "jack_output_capture",
             "versioned_id": "jack_output_capture",
             "settings": {
@@ -139,7 +139,7 @@
         "AuxAudioDevice4": {
             "prev_ver": 553648129,
             "name": "OSS Mic",
-            "uuid": "c0ffe000-0000-4000-8000-00000000002b",
+            "uuid": "c0ffe000-0000-4000-8000-000000000030",
             "id": "oss_input_capture",
             "versioned_id": "oss_input_capture",
             "settings": {
@@ -162,13 +162,96 @@
             "monitoring_type": 0,
             "monitoring_enabled": false,
             "private_settings": {}
+        },
+        "DesktopAudioDevice3": {
+            "prev_ver": 553648129,
+            "name": "Desktop Audio (Pulse)",
+            "uuid": "c0ffe000-0000-4000-8000-000000000031",
+            "id": "pulse_output_capture",
+            "versioned_id": "pulse_output_capture",
+            "settings": {
+                "device_id": "default"
+            },
+            "mixers": 255,
+            "sync": 0,
+            "flags": 0,
+            "volume": 1.0,
+            "balance": 0.5,
+            "enabled": true,
+            "muted": false,
+            "push-to-mute": false,
+            "push-to-mute-delay": 0,
+            "push-to-talk": false,
+            "push-to-talk-delay": 0,
+            "hotkeys": {},
+            "deinterlace_mode": 0,
+            "deinterlace_field_order": 0,
+            "monitoring_type": 0,
+            "monitoring_enabled": false,
+            "private_settings": {}
+        },
+        "DesktopAudioDevice4": {
+            "prev_ver": 553648129,
+            "name": "Desktop Audio (SCK)",
+            "uuid": "c0ffe000-0000-4000-8000-000000000032",
+            "id": "sck_audio_capture",
+            "versioned_id": "sck_audio_capture",
+            "settings": {
+                "application": "",
+                "type": 0
+            },
+            "mixers": 255,
+            "sync": 0,
+            "flags": 0,
+            "volume": 1.0,
+            "balance": 0.5,
+            "enabled": true,
+            "muted": false,
+            "push-to-mute": false,
+            "push-to-mute-delay": 0,
+            "push-to-talk": false,
+            "push-to-talk-delay": 0,
+            "hotkeys": {},
+            "deinterlace_mode": 0,
+            "deinterlace_field_order": 0,
+            "monitoring_type": 0,
+            "monitoring_enabled": false,
+            "private_settings": {}
+        },
+        "AuxAudioDevice5": {
+            "prev_ver": 553648129,
+            "name": "Mic (CoreAudio)",
+            "uuid": "c0ffe000-0000-4000-8000-000000000033",
+            "id": "coreaudio_input_capture",
+            "versioned_id": "coreaudio_input_capture",
+            "settings": {
+                "device_id": "default",
+                "enable_downmix": true
+            },
+            "mixers": 255,
+            "sync": 0,
+            "flags": 0,
+            "volume": 1.0,
+            "balance": 0.5,
+            "enabled": true,
+            "muted": false,
+            "push-to-mute": false,
+            "push-to-mute-delay": 0,
+            "push-to-talk": false,
+            "push-to-talk-delay": 0,
+            "hotkeys": {},
+            "deinterlace_mode": 0,
+            "deinterlace_field_order": 0,
+            "monitoring_type": 0,
+            "monitoring_enabled": false,
+            "private_settings": {}
         }
     },
     "sources": [
         {
             "prev_ver": 553648129,
             "name": "Audio Check",
-            "uuid": "c0ffe000-0000-4000-8000-00000000002e",
+            "uuid": "c0ffe000-0000-4000-8000-000000000036",
             "id": "scene",
             "versioned_id": "scene",
             "settings": {
@@ -177,7 +260,7 @@
                 "items": [
                     {
                         "name": "SndIO Out",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000002c",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000034",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -232,7 +315,7 @@
                     },
                     {
                         "name": "App Audio",
-                        "source_uuid": "c0ffe000-0000-4000-8000-00000000002d",
+                        "source_uuid": "c0ffe000-0000-4000-8000-000000000035",
                         "visible": true,
                         "locked": false,
                         "rot": 0.0,
@@ -308,7 +391,7 @@
         {
             "prev_ver": 553648129,
             "name": "SndIO Out",
-            "uuid": "c0ffe000-0000-4000-8000-00000000002c",
+            "uuid": "c0ffe000-0000-4000-8000-000000000034",
             "id": "sndio_output_capture",
             "versioned_id": "sndio_output_capture",
             "settings": {
@@ -335,7 +418,7 @@
         {
             "prev_ver": 553648129,
             "name": "App Audio",
-            "uuid": "c0ffe000-0000-4000-8000-00000000002d",
+            "uuid": "c0ffe000-0000-4000-8000-000000000035",
             "id": "wasapi_process_output_capture",
             "versioned_id": "wasapi_process_output_capture",
             "settings": {
