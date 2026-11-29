@@ -5,16 +5,23 @@
 //! - P1-07.1 (R50/R51, R70–R73): `os_fopen`, `os_wfopen`, `os_mkdir`,
 //!   `os_mkdirs`, `os_rename`, `os_unlink`, `os_copyfile` — cross-platform:
 //!   unix per `platform.c`/`platform-nix.c`, Windows per
-//!   `platform.c`/`platform-windows.c` (UTF-8→UTF-16 for every call; the
-//!   wide Win32 APIs have no `MAX_PATH` limit, so unicode and >260-char
-//!   paths work). C platform differences: Windows `os_rename` is
-//!   `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` (not `rename(2)`), and
-//!   Windows `os_copyfile` is `CopyFileW`, which OVERWRITES an existing
-//!   destination (the nix half refuses — Q-10); Windows `os_rename` of a
-//!   directory onto a file target succeeds (the file is replaced by the
-//!   directory — nix `rename(2)` fails); a lone surrogate in an
-//!   `os_wfopen` name is accepted (NTFS allows unpaired surrogates in
-//!   names — nix converts to the empty string → NULL).
+//!   `platform.c`/`platform-windows.c` (UTF-8→UTF-16 for every call).
+//!   C platform differences (pinned by the `wp30_windows` tests):
+//!   Windows `os_rename` is `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` — a
+//!   directory onto a FILE target succeeds (the file is replaced by the
+//!   directory; nix `rename(2)` fails) and a directory onto an existing
+//!   directory never replaces it (even when empty; nix replaces an empty
+//!   dir); a lone surrogate in an `os_wfopen` name is accepted (NTFS
+//!   allows unpaired surrogates in names — nix converts to the empty
+//!   string → NULL). `os_copyfile` is C-parity on both platforms: an
+//!   existing destination is REFUSED (Q-10 — nix checks
+//!   `os_file_exists`, Windows `CopyFileW` with `bFailIfExists` TRUE).
+//!   Beyond MAX_PATH (260 units): the un-converting calls
+//!   (fopen/rename/copyfile/unlink) work via the `\\?\` prefix without
+//!   per-process long-path awareness (neither the test process nor the
+//!   pinned obs-studio manifest declares awareness); `os_mkdir(s)`
+//!   converts backslash→slash per C and so cannot take a `\\?\` prefix —
+//!   plain >260 paths need a long-path-aware host.
 //!
 //! Logging: the R76 `is_dir` debug line and the U4/U5 D-Bus/portal
 //! lines (os_inhibit) go through an injectable sink (the dl.rs error
@@ -949,7 +956,8 @@ mod tests {
 
         /// P1-07.1 (Windows, R72): `os_rename` = `MoveFileExW` with
         /// `MOVEFILE_REPLACE_EXISTING` — the nix rules plus the platform
-        /// difference: a directory onto a FILE target succeeds.
+        /// differences: a directory onto a FILE target succeeds, and a
+        /// directory onto an existing directory never replaces it.
         #[test]
         #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
         fn rename_windows() {
@@ -965,9 +973,9 @@ mod tests {
             assert_eq!(std::fs::read_to_string(d.join("b.txt")).unwrap(), "A");
             assert_eq!(os_rename(&p("missing.txt"), &p("x.txt")), -1);
             assert_eq!(os_rename(&p("b.txt"), &p("nodir/b.txt")), -1);
-            // directories: onto empty dir replaces, onto non-empty fails,
-            // file onto dir fails; a dir onto a FILE target succeeds
-            // (C platform difference — see below)
+            // directories: file onto dir fails; a dir onto a FILE target
+            // succeeds (C platform difference — see below); a dir onto an
+            // existing dir never replaces it
             std::fs::create_dir(d.join("d1")).unwrap();
             std::fs::create_dir(d.join("d2")).unwrap();
             std::fs::write(d.join("d1/in"), "X").unwrap();
@@ -982,18 +990,23 @@ mod tests {
                 "dir onto file (Windows)"
             );
             assert!(d.join("b.txt").is_dir());
-            // dir onto non-empty dir fails
+            // dir onto an existing dir fails — even when the target is
+            // empty (the nix "empty dir replaces" rule does not apply)
             std::fs::write(d.join("d2/x"), "x").unwrap();
             assert_eq!(
                 os_rename(&p("b.txt"), &p("d2")),
                 -1,
                 "dir onto non-empty dir"
             );
-            // onto an empty directory replaces it
             std::fs::remove_file(d.join("d2/x")).unwrap();
-            assert_eq!(os_rename(&p("b.txt"), &p("d2")), 0, "dir onto empty dir");
+            assert_eq!(
+                os_rename(&p("b.txt"), &p("d2")),
+                -1,
+                "dir onto empty dir (Windows)"
+            );
             // renaming onto itself succeeds
-            assert_eq!(os_rename(&p("d2"), &p("d2")), 0);
+            std::fs::write(d.join("f1.txt"), "F").unwrap();
+            assert_eq!(os_rename(&p("f1.txt"), &p("f1.txt")), 0);
             fs::remove_dir_all(&d).unwrap();
         }
 
@@ -1013,10 +1026,11 @@ mod tests {
         }
 
         /// P1-07.1 (Windows, R73): `os_copyfile` = `CopyFileW` — byte
-        /// exact, and the C platform difference: an existing destination
-        /// is OVERWRITTEN (the nix half refuses, Q-10); a directory
-        /// source fails with NO destination created (the nix Q-10
-        /// empty-destination quirk does not apply).
+        /// exact; C parity with the nix half: an existing destination is
+        /// REFUSED (Q-10 — `CopyFileW` with `bFailIfExists` TRUE) and the
+        /// file is not modified; a directory source fails with NO
+        /// destination created (the nix Q-10 empty-destination quirk does
+        /// not apply).
         #[test]
         #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
         fn copyfile_windows() {
@@ -1040,12 +1054,13 @@ mod tests {
                     std::fs::read(&src).unwrap()
                 );
             }
-            // C platform difference: an existing destination is OVERWRITTEN
+            // C parity with the nix half (Q-10): an existing destination
+            // is REFUSED and the file is not modified
             std::fs::write(d.join("keep.txt"), "precious").unwrap();
             assert_eq!(
                 os_copyfile(&p("s1"), &p("keep.txt")),
-                0,
-                "CopyFileW overwrite: last error {}",
+                -1,
+                "existing destination refused, last error {}",
                 // SAFETY: `GetLastError` reads the calling thread's TLS error
                 // code, just set by the `CopyFileW` inside `os_copyfile`
                 // above (no other Win32 call in between on this thread).
@@ -1053,7 +1068,7 @@ mod tests {
             );
             assert_eq!(
                 std::fs::read_to_string(d.join("keep.txt")).unwrap(),
-                std::fs::read_to_string(d.join("s1")).unwrap()
+                "precious"
             );
             // source missing: -1, no destination created
             assert_eq!(os_copyfile(&p("nosuch.bin"), &p("out.bin")), -1);
@@ -1069,41 +1084,62 @@ mod tests {
         }
 
         /// P1-07.1 (Windows): unicode AND long (>260 UTF-16 units) paths
-        /// — the subtask's Done-when. The wide Win32 APIs have no
-        /// `MAX_PATH` limit; the assertion below keeps the test honest.
+        /// — the subtask's Done-when. Beyond MAX_PATH, the un-converting
+        /// calls (fopen/rename/copyfile/unlink) are exercised with the
+        /// `\\?\` prefix — it lifts the limit without per-process
+        /// long-path awareness (neither this test process nor the pinned
+        /// obs-studio manifest declares awareness). `os_mkdirs` runs just
+        /// below 260: its C-parity backslash→slash conversion mangles a
+        /// `\\?\` prefix (the C reference is equally limited), and a
+        /// plain >260 mkdir needs an aware host.
         #[test]
         #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
         fn long_and_unicode_paths_windows() {
             let d = dir("win_long");
-            // 99-unit unicode components + an astral file name; the total
-            // is asserted to exceed MAX_PATH (260 units)
-            let c1: String = "üα한".repeat(33);
-            let c2: String = "βγδ".repeat(33);
-            let fname: String = format!("long-{}.txt", "𐌠𐌰𐌱".repeat(5));
-            let deep = d.join(&c1).join(&c2).join(&fname);
-            let s = deep.to_str().unwrap();
-            let units = s.encode_utf16().count();
+            // 60-unit unicode components: the base stays under MAX_PATH
+            // (so `os_mkdirs` works), the file names push it over
+            let c1: String = "üα한".repeat(20);
+            let c2: String = "βγδ".repeat(20);
+            let base = d.join(&c1).join(&c2);
+            let base_s = base.to_str().unwrap();
+            let base_units = base_s.encode_utf16().count();
+            assert!(
+                base_units < 260,
+                "the mkdirs base must stay under MAX_PATH, got {base_units}"
+            );
+            assert_eq!(os_mkdirs(&c(base_s)), MKDIR_SUCCESS);
+            // the `\\?\` prefix lifts MAX_PATH for the un-converting APIs
+            let q = |s: &str| {
+                let prefixed = format!("\\\\?\\{s}");
+                c(&prefixed)
+            };
+            // astral file name: 75 astral chars = 150 UTF-16 units
+            let fname: String = format!("long-{}.txt", "𐌠𐌰𐌱".repeat(25));
+            let deep = format!("{base_s}\\{fname}");
+            let units = deep.encode_utf16().count();
             assert!(
                 units > 260,
                 "the test must exercise >260-unit paths, got {units}"
             );
-            assert_eq!(os_mkdirs(&c(s)), MKDIR_SUCCESS);
-            let f = os_fopen(&c(s), &c("wb"));
+            let f = os_fopen(&q(&deep), &c("wb"));
             assert!(!f.is_null(), "wb creates at >260 units");
             // SAFETY: `f` is a live C `FILE *` (created above).
             unsafe { crate::winapi::fclose(f) };
-            assert!(os_file_exists(deep.as_path()));
+            // `os_file_exists` (std) adds the prefix itself — plain path
+            let deep_path = d.join(&c1).join(&c2).join(&fname);
+            assert!(os_file_exists(deep_path.as_path()));
             // rename + copyfile + unlink at length
-            let moved = d.join(&c1).join(&c2).join("moved.txt");
-            let copy = d.join(&c1).join(&c2).join("copy.txt");
-            assert_eq!(os_rename(&c(s), &c(moved.to_str().unwrap())), 0);
-            assert!(os_file_exists(moved.as_path()));
-            assert_eq!(
-                os_copyfile(&c(moved.to_str().unwrap()), &c(copy.to_str().unwrap())),
-                0
-            );
-            assert_eq!(os_unlink(&c(copy.to_str().unwrap())), 0);
-            assert!(!os_file_exists(copy.as_path()));
+            let moved = format!("{base_s}\\moved.txt");
+            let copy = format!("{base_s}\\copy.txt");
+            assert_eq!(os_rename(&q(&deep), &q(&moved)), 0);
+            assert!(os_file_exists(
+                d.join(&c1).join(&c2).join("moved.txt").as_path()
+            ));
+            assert_eq!(os_copyfile(&q(&moved), &q(&copy)), 0);
+            assert_eq!(os_unlink(&q(&copy)), 0);
+            assert!(!os_file_exists(
+                d.join(&c1).join(&c2).join("copy.txt").as_path()
+            ));
             fs::remove_dir_all(&d).unwrap();
         }
     }
