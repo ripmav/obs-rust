@@ -1242,6 +1242,7 @@ mod tests {
                     b'.' as u16,
                     b'i' as u16,
                     b'n' as u16,
+                    b'i' as u16,
                     0
                 ]
             );
