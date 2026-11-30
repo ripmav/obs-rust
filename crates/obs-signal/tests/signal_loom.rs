@@ -16,20 +16,21 @@
 //!
 //! - `connect` / `disconnect`: `handler_lock` (signal lookup,
 //!   released before the list mutation) → `sig_lock` (list mutation).
-//! - `emit`: `handler_lock` (lookup, released) → per-op `sig_lock`
-//!   (set signalling / count / read entry / erase pass / clear
-//!   signalling) with callbacks invoked **without the lock** (S-004
-//!   §7 — the Rust port takes the per-signal lock per op; the C
-//!   reference holds it over the whole emit, so the port's one
-//!   genuinely recursive lock is the global one) → the global pass
-//!   **holds** `global_lock` for the whole pass (the production `g_*`
-//!   helpers re-take it recursively on the same thread; a reentrant
-//!   lock re-taken by its holder is the holder keeping it, so the
-//!   model does not re-acquire) → the epilogue's free of a dead
-//!   handler clears the handler list under `handler_lock`, **then**
-//!   the global list under `global_lock` — never held together (see
-//!   the lock-order note below), and only when this emit was the last
-//!   one (`emitting` counter) and the handler is dead.
+//! - `emit`: `handler_lock` (lookup, released) → `sig_lock` **held
+//!   across the whole signal callback pass** (set signalling, run the
+//!   callbacks under it, erase pass, clear signalling — C
+//!   signal.c:298-321; the WP-33-B1 fix brought the Rust port in line
+//!   with C, so a cross-thread `disconnect` blocks on `sig_lock` until
+//!   the pass ends) → `sig_lock` released **before** the global pass
+//!   (C :321 → :323) → the global pass **holds** `global_lock` for the
+//!   whole pass (the production `g_*` helpers re-take it recursively on
+//!   the same thread; a reentrant lock re-taken by its holder is the
+//!   holder keeping it, so the model does not re-acquire) → the
+//!   epilogue's free of a dead handler clears the handler list under
+//!   `handler_lock`, **then** the global list under `global_lock` —
+//!   never held together (see the lock-order note below), and only
+//!   when this emit was the last one (`emitting` counter) and the
+//!   handler is dead.
 //! - `destroy` (refs 1 → 0): the same non-nested list clear only when
 //!   no emit is in progress, then the dead flag (production order: the
 //!   emit check precedes the dead store).
@@ -88,8 +89,9 @@ struct Model {
     /// The production `handler_lock` (non-recursive; guards the
     /// signal-list lookup).
     handler_lock: Mutex<()>,
-    /// The production per-signal `lock` (recursive in C; the Rust
-    /// port takes it per op, which is what is modeled here).
+    /// The production per-signal `lock` (recursive; held across the
+    /// whole signal callback pass in C and — since the WP-33-B1 fix —
+    /// in the Rust port too; that holding is what is modeled here).
     sig_lock: Mutex<SigState>,
     /// The production `global_lock` (recursive; held across the whole
     /// global pass) and the global list, `true` = marked `remove`.
@@ -194,47 +196,41 @@ fn emit(h: &Model, gcb: impl Fn(&Model)) {
     }
     find_signal(h);
     h.emitting.fetch_add(1, SeqCst);
+    // The per-signal lock is held across the **whole** signal callback
+    // pass (C signal.c:298-321; the WP-33-B1 fix). The (model) callback
+    // runs under it; a same-signal nested emit from a signal callback
+    // would be the recursive re-take (the holder keeps it — not
+    // re-acquired in the model), but the models' signal callback does
+    // not nest.
     {
         let mut s = lk(&h.sig_lock);
         s.signalling = true;
-    }
-    // R41.2/Q-1: index loop, length re-read every iteration (a
-    // concurrent connect is reached by this emit); entry read under
-    // the lock, callback invoked without it (S-004 §7).
-    let mut i = 0usize;
-    loop {
-        let n = {
-            let s = lk(&h.sig_lock);
-            s.cbs.len()
-        };
-        if i >= n {
-            break;
+        // R41.2/Q-1: index loop, length re-read every iteration (a
+        // concurrent connect is reached by this emit); the callback
+        // runs under the held lock.
+        let mut i = 0usize;
+        loop {
+            let n = s.cbs.len();
+            if i >= n {
+                break;
+            }
+            if i < s.cbs.len() && !s.cbs[i] {
+                h.ran.fetch_add(1, SeqCst);
+            }
+            i += 1;
         }
-        let run = {
-            let s = lk(&h.sig_lock);
-            i < s.cbs.len() && !s.cbs[i]
-        };
-        if run {
-            h.ran.fetch_add(1, SeqCst);
+        // R41.3: erase pass, back to front, still under the held lock.
+        let mut j = s.cbs.len();
+        while j > 0 {
+            j -= 1;
+            if j < s.cbs.len() && s.cbs[j] {
+                s.cbs.remove(j);
+            }
         }
-        i += 1;
-    }
-    // R41.3: erase pass, one per-op lock per entry, back to front.
-    let mut j = {
-        let s = lk(&h.sig_lock);
-        s.cbs.len()
-    };
-    while j > 0 {
-        j -= 1;
-        let mut s = lk(&h.sig_lock);
-        if j < s.cbs.len() && s.cbs[j] {
-            s.cbs.remove(j);
-        }
-    }
-    {
-        let mut s = lk(&h.sig_lock);
         s.signalling = false;
     }
+    // `sig_lock` released here, **before** the global pass (C :321 →
+    // :323) — the two locks are never held together on the emit path.
     // R41.5: the global pass — the recursive `global_lock` held for
     // the whole pass; the `g_*` helpers' recursive re-take is the
     // holder keeping it, so it is not re-acquired here. A global
@@ -274,16 +270,15 @@ fn emit(h: &Model, gcb: impl Fn(&Model)) {
 fn nested_emit(h: &Model) {
     h.emitting.fetch_add(1, SeqCst);
     find_signal(h);
+    // Hold `sig_lock` across the (empty) signal pass, as in the
+    // production fix (C signal.c:298-321). `sig_lock` is free here
+    // (the outer emit released it before its global pass, where this
+    // nested emit runs), so this is a fresh acquisition, not the
+    // recursive re-take.
     {
         let mut s = lk(&h.sig_lock);
         s.signalling = true;
-    }
-    {
-        let s = lk(&h.sig_lock);
         let _n = s.cbs.len(); // count + entry read, as in the pass
-    }
-    {
-        let mut s = lk(&h.sig_lock);
         s.signalling = false;
     }
     // (nested global pass: recursive re-take = the holder keeps it)
@@ -336,6 +331,7 @@ fn run(name: &str, f: impl Fn() + Send + Sync + 'static) -> usize {
 /// emit. No deadlock over every interleaving; the connected entry
 /// survives the emit (Q-1: it is reached by it).
 #[test]
+#[cfg_attr(miri, ignore)] // loom calls the foreign fn `getrlimit` (thread-pool sizing), which Miri cannot execute; the model is verified by plain `cargo test`
 fn loom_connect_during_emit() {
     let n = run("connect-during-emit", || {
         let h = loom::sync::Arc::new(Model::new());
@@ -354,14 +350,16 @@ fn loom_connect_during_emit() {
     assert!(n > 1, "the model explored more than one interleaving");
 }
 
-/// The related case: disconnect from another thread during an emit —
-/// mark-while-emitting (erased at the end of the emit) or erase
-/// outside it. A mark that lands after this emit's erase pass stays
-/// marked until the next emit (the port's per-op locking exposes the
-/// interleaving; C's whole-emit lock cannot get there) — so the model
-/// normalizes with one more emit and then checks the list is empty.
+/// The related case: disconnect from another thread during an emit.
+/// Post-fix (whole-pass `sig_lock`, C signal.c:298-321) the
+/// cross-thread disconnect **blocks** on `sig_lock` until the emit's
+/// signal pass ends, then erases the entry (`signalling` is false by
+/// then) — so the disconnect always takes effect within the model
+/// (no lingering mark, unlike the old per-op locking). An extra emit
+/// is kept to normalize any mark a future model variant might leave.
 /// No deadlock in any of it.
 #[test]
+#[cfg_attr(miri, ignore)] // loom calls the foreign fn `getrlimit` (thread-pool sizing), which Miri cannot execute; the model is verified by plain `cargo test`
 fn loom_disconnect_during_emit() {
     let n = run("disconnect-during-emit", || {
         let h = loom::sync::Arc::new(Model::new());
@@ -388,6 +386,7 @@ fn loom_disconnect_during_emit() {
 /// `emitting` counter keeps the two order edges from ever meeting —
 /// loom checks that over every interleaving.
 #[test]
+#[cfg_attr(miri, ignore)] // loom calls the foreign fn `getrlimit` (thread-pool sizing), which Miri cannot execute; the model is verified by plain `cargo test`
 fn loom_destroy_while_emitting() {
     let n = run("destroy-while-emitting", || {
         let h = loom::sync::Arc::new(Model::new());

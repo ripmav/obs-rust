@@ -42,6 +42,20 @@ Notes / findings:
   contract now forbids that (use `signal_handler_remove_current()` or
   defer the drop — `Connection` docs, ADR 0002 A1) and the test pins the
   sound variant above.
+- **Drop-ordering proof corrected (WP-33-B1, 2026-11-30):** the original
+  proof (module docs + ADR 0002 A1) claimed a cross-thread `Connection::drop`
+  is safe because the erase "sees `signalling == true` and marks instead of
+  erasing" — false: the Rust emit did not hold the per-signal lock across the
+  callback pass (C does — signal.c:298-321), so a cross-thread
+  `disconnect_gen` could erase + free the closure box mid-pass (a Miri data
+  race). The emit now holds the per-signal `ReentrantMutex` across the whole
+  pass, released before the global pass; a cross-thread drop blocks until the
+  pass ends, then erases. The `drop_other_connection_during_emit` row above
+  pins the same-thread (re-entrant) mark/erase case (R30/R45), which is
+  unchanged; the cross-thread case is pinned by
+  `drop_connection_cross_thread_mid_emit` in `signal_threads.rs` (see
+  `docs/tests/signal.md`). The proof in `typed.rs` and ADR 0002 A1 now state
+  the whole-pass-lock invariant.
 - **Not in this WP:** C-ABI exports for the typed API (no C surface —
   the typed API is Rust-only by design, ADR 0002 Amendment 1), a
   `Signal<()>` blanket impl for parameterless signals (deliberately
