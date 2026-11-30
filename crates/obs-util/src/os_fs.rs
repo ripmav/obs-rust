@@ -209,28 +209,33 @@ pub fn os_mkdirs(dir: &CStr) -> i32 {
     // The C recursion works on the NUL-terminated buffer, mutating the
     // last-slash position in place.
     bytes.push(0);
-    recursive_mkdir(&mut bytes)
+    recursive_mkdir(&mut bytes, os_mkdir)
 }
 
-fn recursive_mkdir(path: &mut [u8]) -> i32 {
-    // SAFETY: `path` is NUL-terminated for the whole recursion (invariant of this function and its caller); `.cast()` targets `c_char` portably (i8 on x86_64, u8 on aarch64).
-    let c = unsafe { CStr::from_ptr(path.as_ptr().cast()) };
-    let ret = os_mkdir(c);
+/// The C `recursive_mkdir` recursion (platform.c); the mkdir call is a
+/// parameter so the B1 regression test can run it under Miri with a stub
+/// (Miri cannot run `mkdir`).
+fn recursive_mkdir(path: &mut [u8], mkdir: fn(&CStr) -> i32) -> i32 {
+    // SAFETY: `path` is NUL-terminated for the whole recursion (invariant of this function and its caller); `.cast()` targets `c_char` portably (i8 on x86_64, u8 on aarch64). The `CStr` is derived per call and dropped before the buffer is mutated again — the WP-30 bug audit B1: the old code held one `CStr` across the recursive buffer rewrite and read it back at the final `mkdir` (Stacked Borrows UB, Miri-reproducible).
+    let ret = mkdir(unsafe { CStr::from_ptr(path.as_ptr().cast()) });
     if ret != MKDIR_ERROR {
         return ret;
     }
-    // `strrchr(path, '/')` over the NUL-terminated prefix.
-    match c.to_bytes().iter().rposition(|&b| b == b'/') {
+    // `strrchr(path, '/')` — the NUL terminator is the last buffer byte
+    // (invariant), so the scan over the whole buffer is the scan over the
+    // C string.
+    match path.iter().rposition(|&b| b == b'/') {
         None => MKDIR_ERROR,
         Some(i) => {
             let saved = path[i];
             path[i] = 0;
-            let ret = recursive_mkdir(path);
+            let ret = recursive_mkdir(path, mkdir);
             path[i] = saved;
             if ret == MKDIR_ERROR {
                 return MKDIR_ERROR;
             }
-            os_mkdir(c)
+            // SAFETY: the buffer is NUL-terminated again after the slash restore.
+            mkdir(unsafe { CStr::from_ptr(path.as_ptr().cast()) })
         }
     }
 }
@@ -494,6 +499,40 @@ mod tests {
         assert!(!os_file_exists(&target));
         assert!(!os_file_exists(&from));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// WP-30 bug audit B1 (Miri-runnable — no FS access): `recursive_mkdir`
+    /// must not hold a `CStr` across the recursive buffer mutation (the old
+    /// code read the first-call `CStr` back at the final `mkdir`, after the
+    /// recursion had rewritten the buffer — Stacked Borrows UB that Miri
+    /// reports on this exact sequence). The stubbed `mkdir` (Miri cannot
+    /// run `mkdir`) fails only a final component `c`, so `"a/b/c"` runs
+    /// mkdir(a/b/c) -> -1, mkdir(a/b) -> 0, retry mkdir(a/b/c) -> -1 — the
+    /// final retry is the old stale-`CStr` read.
+    #[test]
+    fn mkdirs_recursion_retries_final_path() {
+        static STUB_CALLS: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+        fn stub_mkdir(c: &CStr) -> i32 {
+            STUB_CALLS.lock().unwrap().push(c.to_bytes().to_vec());
+            if c.to_bytes().ends_with(b"c") {
+                MKDIR_ERROR
+            } else {
+                MKDIR_SUCCESS
+            }
+        }
+        let mut path = b"a/b/c".to_vec();
+        path.push(0);
+        assert_eq!(
+            recursive_mkdir(&mut path, stub_mkdir),
+            MKDIR_ERROR,
+            "the result describes the final component"
+        );
+        assert_eq!(
+            *STUB_CALLS.lock().unwrap(),
+            vec![b"a/b/c".to_vec(), b"a/b".to_vec(), b"a/b/c".to_vec()],
+            "the C recursion: truncate, recurse, restore, retry"
+        );
+        assert_eq!(path, b"a/b/c\0".to_vec(), "the buffer is restored");
     }
 
     #[cfg(unix)]
