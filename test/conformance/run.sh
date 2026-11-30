@@ -173,14 +173,29 @@ for area in "${!runner_sources[@]}"; do
 	[ -z "$only_area" ] || [ "$only_area" = "$area" ] || continue
 	commons=("${common[@]}")
 	[ -z "${no_common[$area]:-}" ] || commons=()
+	# Allowlist rule (the skip block below): 1 while the C reference still
+	# executes the area's under-test sources; the swap branch clears it when
+	# those sources are dropped.
+	c_ref_runs=1
 	if [ "$mode" = swap ]; then
 		# swap mode: drop the swapped C sources; the staticlib provides the
 		# replaced symbols (appended below before -lpthread -lm, like a -l flag).
 		srcs=(${runner_sources[$area]})
 		SWAPPED=0
 		apply_swap srcs
+		srcs_swapped=$SWAPPED
 		apply_swap commons
 		rustlib_link=""
+		# The C reference still executes the area's under-test sources only
+		# if they were not swapped out: the area's own sources — or, for
+		# runner-only areas with no libobs C source of their own (bmem, dstr,
+		# threading), the common sources that carry the under-test source
+		# (bmem.c / dstr.c / threading-posix.c).
+		if [ "$srcs_swapped" = 1 ]; then
+			c_ref_runs=0
+		elif ! printf '%s\n' "${srcs[@]}" | grep -q 'libobs/' && [ "$SWAPPED" = 1 ]; then
+			c_ref_runs=0
+		fi
 		if [ "$SWAPPED" = 1 ] || [ -n "${rustlib_area[$area]:-}" ]; then
 			rustlib_link="$rustlib"
 			# P1-12.3 (WP-37): the profiler bridge's graphics-context shim —
@@ -235,12 +250,19 @@ for area in "${!runner_sources[@]}"; do
 		else
 			# Allowlists (see the two files): scripts the C reference cannot run
 			# reliably are still built and run (a crash still fails) but their diff
-			# against the spec-ideal vector is skipped.
+			# against the spec-ideal vector is skipped — only while the C
+			# reference actually executes for the area (c_ref_runs). In swap mode
+			# with the area's under-test C sources dropped, the runner is the Rust
+			# staticlib and the committed spec-ideal vector must hold (WP-27 bug
+			# round: an unconditional skip let `swap signal` hide a
+			# non-NUL-terminated global-callback name, WP-27-B2).
 			skip=""
-			if grep -qxF "$area/$name" "$here/known-c-bugs.txt" 2>/dev/null; then
-				skip="known C reference bug"
-			elif [ -f "$here/known-racy.txt" ] && grep -qxF "$area/$name" "$here/known-racy.txt"; then
-				skip="racy C reference runner"
+			if [ "$c_ref_runs" = 1 ]; then
+				if grep -qxF "$area/$name" "$here/known-c-bugs.txt" 2>/dev/null; then
+					skip="known C reference bug"
+				elif [ -f "$here/known-racy.txt" ] && grep -qxF "$area/$name" "$here/known-racy.txt"; then
+					skip="racy C reference runner"
+				fi
 			fi
 			if [ -n "$skip" ]; then
 				"$build/$area-runner" "$script" >/dev/null

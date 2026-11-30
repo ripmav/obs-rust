@@ -96,13 +96,18 @@ line by line:
    padding; POSIX `a_realloc` does not preserve 32-byte alignment). The
    committed vector records the spec-ideal behaviour the port must meet.
    `run.sh check`/`swap` still builds and runs those runners (a crash still
-   fails) but skips the diff and reports `skip <area>/<name>`. Entries are
-   removed once the C bug is fixed upstream or the area's C sources are
-   fully replaced by the Rust staticlib in swap mode.
+   fails) but skips the diff and reports `skip <area>/<name>` — **only while
+   the C reference actually executes for the area** (check mode, or swap
+   mode where the area's under-test C sources were not swapped): once the
+   Rust staticlib replaces them in swap mode, the committed spec-ideal
+   vector must hold. Entries are removed once the C bug is fixed upstream
+   or the area's C sources are fully replaced by the Rust staticlib in
+   swap mode.
 1. **Racy C reference runner** (`known-racy.txt`): a script whose runner
    prints lines from a real io thread that can interleave with the driver
    thread's command echoes in a schedule-dependent order (a pure line-order
-   swap; every state line agrees). Same skip treatment as item 6. This is a
+   swap; every state line agrees). Same skip treatment as item 6, including
+   the same "only while the C reference executes" condition. This is a
    bug in the suite's runner, not in the C code: the proper fix is to gate
    the io thread's printing to the driver thread (lockstep) and regenerate
    the affected vectors, which lands with the owning porting WP.
