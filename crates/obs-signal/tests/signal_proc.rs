@@ -4,7 +4,7 @@
 //! fns with process-global counters, so the vectors run one by one in a
 //! single test function inside their own test process.
 
-use std::ffi::{CString, c_void};
+use std::ffi::{CStr, CString, c_void};
 use std::ptr::with_exposed_provenance;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
@@ -34,6 +34,23 @@ unsafe extern "C" fn global_count(_data: *mut c_void, _sig: *const u8, _p: *mut 
 }
 unsafe extern "C" fn global_count2(_data: *mut c_void, _sig: *const u8, _p: *mut Calldata) {
     GLOBAL_COUNTER.fetch_add(10, SeqCst);
+}
+static SAW_F: AtomicBool = AtomicBool::new(false);
+static SAW_G: AtomicBool = AtomicBool::new(false);
+
+/// Reads the `signal` argument exactly as a C caller would (a
+/// NUL-terminated C string per `global_signal_callback_t`) and records
+/// which name it saw. Regression for WP-27-B2: the emission pass handed
+/// the name's `String` buffer (not NUL-terminated) to C, so C readers
+/// (printf/strlen/strcmp) ran past its end.
+unsafe extern "C" fn global_name_cb(_d: *mut c_void, sig: *const u8, _p: *mut Calldata) {
+    // SAFETY: `global_signal_callback_t`'s contract — `sig` is a live, NUL-terminated C string.
+    let name = unsafe { CStr::from_ptr(sig) };
+    if name.to_bytes() == b"f" {
+        SAW_F.store(true, SeqCst);
+    } else if name.to_bytes() == b"g" {
+        SAW_G.store(true, SeqCst);
+    }
 }
 unsafe extern "C" fn disc_keep(data: *mut c_void, _p: *mut Calldata) {
     // SAFETY: test — `data` carries `handler.as_ptr()` (the test's own live handler, registered above).
@@ -513,6 +530,27 @@ fn vec17_nested_emit_with_disconnect() {
     assert_eq!(signal_handler_cb_count(&h, "f"), Some(1), "inner erased");
 }
 
+fn vec18_global_signal_name() {
+    SAW_F.store(false, SeqCst);
+    SAW_G.store(false, SeqCst);
+    let h = signal_handler_create();
+    assert!(signal_handler_add(&h, "void f()"));
+    assert!(signal_handler_add(&h, "void g()"));
+    signal_handler_connect_global(&h, global_name_cb, std::ptr::null_mut());
+    let mut cd = Calldata::init();
+    signal_handler_signal(&h, "f", &mut cd);
+    assert!(
+        SAW_F.load(SeqCst),
+        "global callback read the NUL-terminated name 'f'"
+    );
+    assert!(!SAW_G.load(SeqCst), "name is per-signal, not stale");
+    signal_handler_signal(&h, "g", &mut cd);
+    assert!(
+        SAW_G.load(SeqCst),
+        "global callback read the NUL-terminated name 'g'"
+    );
+}
+
 fn r44_cross_signal_reentry() {
     COUNTER.store(0, SeqCst);
     let h = signal_handler_create();
@@ -644,6 +682,7 @@ fn all_vectors() {
     vec16_remove_current_after_nested_emit();
     #[cfg(not(miri))]
     vec17_nested_emit_with_disconnect();
+    vec18_global_signal_name();
     r44_cross_signal_reentry();
     add_array_continues_after_failure();
     r60_create_empty();
