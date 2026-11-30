@@ -31,7 +31,7 @@ Every `unsafe` block requires a `// SAFETY:` comment stating the invariant, enfo
 
 ### Amendment 1 (2026-11-22) — Rule 1: C-ABI layout and platform-tier exceptions (D1)
 
-**Trigger:** the 2026-11-21 status review (finding 1, blocker) measured ~737 `unsafe` lines in pure crates against the "any `unsafe` fails review" sentence. A per-module scan shows every one of them falls into a named category. The original scan (2026-11-22) counted 314 lines in 15 files; the 2026-11-29 rescan (after the post-WP-28 WPs WP-30…WP-46 landed) counts 577 `unsafe`-keyword lines in 25 files. Reproducible with `grep -rcE '\bunsafe\b' crates/*/src/*.rs` (`obs-ffi` removed; the rescan counts every line mentioning the keyword, comment lines included — the original 314 excluded them):
+**Trigger:** the 2026-11-21 status review (finding 1, blocker) measured ~737 `unsafe` lines in pure crates against the "any `unsafe` fails review" sentence. A per-module scan shows every one of them falls into a named category. The original scan (2026-11-22) counted 314 lines in 15 files; the 2026-11-29 rescan (after the post-WP-28 WPs WP-30…WP-46 landed) counts 588 `unsafe`-keyword lines in 25 files (577 at the 2026-11-29 rescan; +11 from the WP-30 Windows os_fs half). Reproducible with `grep -rcE '\bunsafe\b' crates/*/src/*.rs` (`obs-ffi` removed; the rescan counts every line mentioning the keyword, comment lines included — the original 314 excluded them):
 
 | Category                                         | Module (pure crate)                                  | `unsafe` lines |
 | ------------------------------------------------ | ---------------------------------------------------- | -------------- |
@@ -52,7 +52,7 @@ Every `unsafe` block requires a `// SAFETY:` comment stating the invariant, enfo
 |                                                  | `obs-math::simd`                                     | 40             |
 |                                                  | `obs-util::pipe`                                     | 30             |
 |                                                  | `obs-util::os_dir`                                   | 18             |
-|                                                  | `obs-util::os_fs`                                    | 17             |
+|                                                  | `obs-util::os_fs`                                    | 28             |
 |                                                  | `obs-util::os_paths`                                 | 17             |
 |                                                  | `obs-util::dl`                                       | 16             |
 |                                                  | `obs-util::os_time`                                  | 6              |
@@ -60,7 +60,7 @@ Every `unsafe` block requires a `// SAFETY:` comment stating the invariant, enfo
 |                                                  | `obs-util::winapi`                                   | 1              |
 | Opaque C handle, never dereferenced              | `obs-properties::model` (`from_ptr`)                 | 1              |
 | Test-only `env::set_var`/`remove_var`            | `obs-golden` (test code)                             | 2              |
-| **Total**                                        |                                                      | **577**        |
+| **Total**                                        |                                                      | **588**        |
 
 The ADR was also internally inconsistent: the `libc` admission below already concedes that "only these two platform-helper modules in `obs-util` touch libc, each block with a `// SAFETY:` comment" while Rule 1 forbade any `unsafe` in pure crates.
 
