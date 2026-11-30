@@ -5,7 +5,9 @@
 //! - P1-07.1 (R50/R51, R70–R73): `os_fopen`, `os_wfopen`, `os_mkdir`,
 //!   `os_mkdirs`, `os_rename`, `os_unlink`, `os_copyfile` — cross-platform:
 //!   unix per `platform.c`/`platform-nix.c`, Windows per
-//!   `platform.c`/`platform-windows.c` (UTF-8→UTF-16 for every call).
+//!   `platform.c`/`platform-windows.c` (UTF-8→UTF-16 for every call; a
+//!   leading UTF-8 BOM is stripped first — the C Windows `utf8_to_wchar`
+//!   does, S-023-R23).
 //!   C platform differences (pinned by the `wp30_windows` tests):
 //!   Windows `os_rename` is `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` — a
 //!   directory onto a FILE target succeeds (the file is replaced by the
@@ -91,7 +93,7 @@ pub fn os_fopen(path: &CStr, mode: &CStr) -> *mut c_void {
     #[cfg(windows)]
     {
         // C (platform.c): os_utf8_to_wcs_ptr(path) -> os_wfopen(wpath, mode)
-        let cps = crate::utf8::os_utf8_to_wcs_ptr(path.to_bytes(), None);
+        let cps = crate::utf8::os_utf8_to_wcs_ptr(strip_utf8_bom(path.to_bytes()), None);
         // the converter's trailing 0 is the `wide` contract's terminator
         os_wfopen(&cps[..cps.len() - 1], mode)
     }
@@ -117,17 +119,23 @@ pub fn os_wfopen(wide: &[u32], mode: &CStr) -> *mut c_void {
         use crate::winapi;
         let mut wpath = to_wide(wide);
         wpath.push(0); // the `wide` contract excludes the terminating 0
-        let wmode = to_wide(&crate::utf8::os_utf8_to_wcs_ptr(mode.to_bytes(), None));
+        let wmode = to_wide(&crate::utf8::os_utf8_to_wcs_ptr(
+            strip_utf8_bom(mode.to_bytes()),
+            None,
+        ));
         // SAFETY: `wpath`/`wmode` are NUL-terminated UTF-16 strings for the call; `_wfopen` returns a valid `FILE *` or NULL (the opaque C FILE stays in the C shape for the caller).
         unsafe { winapi::_wfopen(wpath.as_ptr(), wmode.as_ptr()) }
     }
 }
 
 /// Code points (the converter's `u32` form) to UTF-16 code units (the
-/// Windows `wchar_t`). Code points the decoder accepts but Unicode
-/// rejects (lone surrogates, values > U+10FFFF — R07 has no upper bound)
-/// keep their low 16 bits: the 2-byte `wchar_t` truncation the C reference
-/// makes on Windows — a lone surrogate then fails in the WinAPI, as in C.
+/// Windows `wchar_t`). Code points Unicode rejects (a lone surrogate from
+/// a `wide` caller; a value > U+10FFFF from the decoder's 5/6-byte
+/// sequences — R07 has no upper bound) keep their low 16 bits, as the
+/// 2-byte `wchar_t` storage does — a lone surrogate then fails in the
+/// WinAPI, as in C. The C Windows reference's own handling of 5/6-byte
+/// input (`MultiByteToWideChar`, S-023-R23 "informative") is unverified
+/// here (no MSVC host, no vector pins it — WP-30 bug audit S1(b)).
 #[cfg(windows)]
 fn to_wide(cps: &[u32]) -> Vec<u16> {
     let mut out = Vec::with_capacity(cps.len() * 2);
@@ -143,12 +151,29 @@ fn to_wide(cps: &[u32]) -> Vec<u16> {
     out
 }
 
-/// C's `os_utf8_to_wcs_ptr` on a C path: NUL-terminated UTF-16 out.
-/// Invalid UTF-8 yields the empty string (the converter's C-parity), so
-/// the WinAPI call fails like the reference.
+/// C's `os_utf8_to_wcs_ptr` on a C path: NUL-terminated UTF-16 out
+/// (terminator included). Invalid UTF-8 yields the empty string (the
+/// converter's C-parity), so the WinAPI call fails like the reference.
+/// A leading UTF-8 BOM is stripped first: the C Windows `utf8_to_wchar`
+/// removes it (`has_utf8_bom`, utf8.c) while the shared S-023 nix
+/// converter does not (S-023-R23 parity, WP-30 bug audit S1(a)).
 #[cfg(windows)]
 fn cstr_to_wide(c: &CStr) -> Vec<u16> {
-    to_wide(&crate::utf8::os_utf8_to_wcs_ptr(c.to_bytes(), None))
+    to_wide(&crate::utf8::os_utf8_to_wcs_ptr(
+        strip_utf8_bom(c.to_bytes()),
+        None,
+    ))
+}
+
+/// Strip a leading UTF-8 BOM (`EF BB BF`) — the C Windows `utf8_to_wchar`
+/// semantics (`has_utf8_bom`, utf8.c) for the byte-level fs calls.
+#[cfg(windows)]
+fn strip_utf8_bom(b: &[u8]) -> &[u8] {
+    if b.len() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf {
+        &b[3..]
+    } else {
+        b
+    }
 }
 
 /// S-023-R70 `os_mkdir(path)`: unix — `mkdir(path, 0755)` (before umask).
@@ -1191,6 +1216,37 @@ mod tests {
                 d.join(&c1).join(&c2).join("copy.txt").as_path()
             ));
             fs::remove_dir_all(&d).unwrap();
+        }
+
+        /// P1-07.1 (Windows, S-023-R23 / bug audit S1(a)): a leading
+        /// UTF-8 BOM in a byte path is stripped before the wide
+        /// conversion (the C Windows `utf8_to_wchar` does, `has_utf8_bom`);
+        /// no BOM: unchanged; a BOM-only path -> the empty path. The
+        /// trailing 0 is the converter's terminator (the `wide` contract
+        /// of the other calls excludes it; the WinAPI calls include it).
+        #[test]
+        fn cstr_to_wide_strips_bom() {
+            use std::ffi::CString;
+            let b = CString::new([0xefu8, 0xbb, 0xbf, b'o', b'b', b's']).unwrap();
+            assert_eq!(
+                cstr_to_wide(&b),
+                vec![b'o' as u16, b'b' as u16, b's' as u16, 0]
+            );
+            let p = c("obs.ini");
+            assert_eq!(
+                cstr_to_wide(&p),
+                vec![
+                    b'o' as u16,
+                    b'b' as u16,
+                    b's' as u16,
+                    b'.' as u16,
+                    b'i' as u16,
+                    b'n' as u16,
+                    0
+                ]
+            );
+            let bom_only = CString::new([0xefu8, 0xbb, 0xbf]).unwrap();
+            assert_eq!(cstr_to_wide(&bom_only), vec![0]);
         }
     }
 }
