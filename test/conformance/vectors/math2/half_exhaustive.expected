@@ -10,7 +10,7 @@
 # The Rust test (obs-math, half) rebuilds the same 65536 lines and
 # compares digest + spots.
 #
-# Result recorded here: the round-trip is the identity for ALL 64512
+# Result recorded here: the round-trip is the identity for ALL 63490
 # finite patterns (subnormals included — C half_from_float is the exact
 # inverse on f16-representable f32 values; the R113 no-sticky quirk only
 # affects f32 values between f16 subnormals, which are not f16
