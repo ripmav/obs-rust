@@ -3,8 +3,11 @@
 //! the modeled lock order; these run the **production** handler under
 //! real threads for the Done-when case (connect from another thread
 //! during an emit), the Q-2 remove_current-during-nested-emit case,
-//! and the WP-33 ADR contract (a typed guard outliving the handler's
-//! destruction on another thread).
+//! the WP-33 ADR contract (a typed guard outliving the handler's
+//! destruction on another thread), and the WP-33 bug-fix round 2
+//! lock-order contract (the per-signal lock is released before the
+//! global pass — a global callback's nested emit of a second signal
+//! must not deadlock against another thread parked mid-emit of it).
 //!
 //! Like `signal_proc.rs` this is a dedicated binary: the callbacks
 //! are `extern "C"` fns with process-global counters, with distinct
@@ -13,15 +16,15 @@
 
 use std::ffi::c_void;
 use std::ptr::with_exposed_provenance;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, mpsc};
 
 use obs_signal::calldata::{Calldata, calldata_get_int, calldata_set_int};
 use obs_signal::signal::{
     SignalHandler, signal_handler_add, signal_handler_cb_count, signal_handler_connect,
-    signal_handler_connect_gen, signal_handler_create, signal_handler_destroy,
-    signal_handler_disconnect_gen, signal_handler_is_dead, signal_handler_remove_current,
-    signal_handler_signal,
+    signal_handler_connect_gen, signal_handler_connect_global, signal_handler_create,
+    signal_handler_destroy, signal_handler_disconnect_gen, signal_handler_is_dead,
+    signal_handler_remove_current, signal_handler_signal,
 };
 use obs_signal::typed::{Signal, SignalArgs};
 
@@ -350,4 +353,168 @@ fn drop_connection_cross_thread_mid_emit() {
         "B disconnected by the cross-thread drop"
     );
     assert!(!signal_handler_destroy(&h), "refs 1 → 0: destroyed");
+}
+
+// ── T5: global callback's nested emit of a second signal (WP-33-R2) ──
+
+/// Regression for the WP-33 over-hold (bug-fix round 2): the emit must
+/// release the per-signal lock **before** the global pass (C
+/// signal.c:321 → :323). Before the fix the guard was alive until
+/// function end, so this exact scenario deadlocked (C handles it):
+/// T_B's emit of `b1s` parks in its callback inside the per-signal
+/// pass (holding b1s's lock); T_A's emit of `a1s` reaches the global
+/// pass, whose callback nested-emits `b1s` — T_A holds the global lock
+/// and wants b1s's, while T_B holds b1s's and wants the global lock
+/// for its own global pass.
+///
+/// Deterministic (flags + condvar gates + mpsc, no sleeps-as-sync) and
+/// **bounded**: every hand-off waits with a deadline, so a regression
+/// panics (fails the test) instead of hanging CI. The handler is
+/// leaked into a static (T3's pattern) so an in-flight emit can never
+/// race a dropped handler if a wait times out.
+static T5_HANDLER: std::sync::Mutex<Option<&'static SignalHandler>> = std::sync::Mutex::new(None);
+static T5_B_PARKED: AtomicBool = AtomicBool::new(false);
+static T5_A_PARKED: AtomicBool = AtomicBool::new(false);
+static T5_GA_STARTED: AtomicBool = AtomicBool::new(false);
+static T5_GA_FIRED: AtomicBool = AtomicBool::new(false);
+static T5_A1_RAN: AtomicUsize = AtomicUsize::new(0);
+static T5_B1_RAN: AtomicUsize = AtomicUsize::new(0);
+static T5_GATE_A: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+static T5_GATE_B: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// Bounded wait for a flag: a regressing deadlock must fail the test,
+/// not hang CI.
+fn t5_wait_flag(f: &AtomicBool, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !f.load(SeqCst) {
+        if std::time::Instant::now() >= deadline {
+            panic!("T5: {what}: no progress within 10 s (deadlock?)");
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// Bounded wait for a channel message (`try_recv` polling, 10 s).
+fn t5_wait_msg(rx: &mut mpsc::Receiver<()>, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match rx.try_recv() {
+            Ok(()) => return,
+            Err(mpsc::TryRecvError::Disconnected) => panic!("T5: {what}: the sender thread died"),
+            Err(mpsc::TryRecvError::Empty) => {
+                if std::time::Instant::now() >= deadline {
+                    panic!("T5: {what}: no progress within 10 s (deadlock?)");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+}
+
+fn t5_wait_gate(g: &'static (std::sync::Mutex<bool>, std::sync::Condvar)) {
+    let (m, c) = g;
+    let r = m.lock().unwrap();
+    drop(c.wait_while(r, |&mut b| !b));
+}
+
+fn t5_release_gate(g: &'static (std::sync::Mutex<bool>, std::sync::Condvar)) {
+    *g.0.lock().unwrap() = true;
+    g.1.notify_all();
+}
+
+/// `a1s` callback: park until released (inside the per-signal pass).
+unsafe extern "C" fn t5_a1_cb(_d: *mut c_void, _p: *mut Calldata) {
+    T5_A1_RAN.fetch_add(1, SeqCst);
+    T5_A_PARKED.store(true, SeqCst);
+    t5_wait_gate(&T5_GATE_A);
+}
+
+/// `b1s` callback: only the first run parks; the nested emit's re-run
+/// does not (B1_RAN distinguishes them).
+unsafe extern "C" fn t5_b1_cb(_d: *mut c_void, _p: *mut Calldata) {
+    if T5_B1_RAN.fetch_add(1, SeqCst) == 0 {
+        T5_B_PARKED.store(true, SeqCst);
+        t5_wait_gate(&T5_GATE_B);
+    }
+}
+
+/// Global callback (runs on every emit, as in C): fires once, emitting
+/// `b1s` nested while its thread holds the global lock.
+unsafe extern "C" fn t5_ga_cb(d: *mut c_void, _sig: *const u8, p: *mut Calldata) {
+    if T5_GA_FIRED.swap(true, SeqCst) {
+        return;
+    }
+    T5_GA_STARTED.store(true, SeqCst);
+    // SAFETY: `d` is the handler pointer registered above; `p` is the
+    // live outer calldata (shared with the nested emit, as in C).
+    let h = unsafe { &*(d as *const SignalHandler) };
+    // SAFETY: `p` is the live outer calldata (the emit hands it to the
+    // global callback, as in C). Reused by the nested emit, as in C.
+    let params = unsafe { &mut *p };
+    signal_handler_signal(h, "b1s", params);
+}
+
+#[test]
+fn global_cb_nested_emit_two_signals() {
+    let h: &'static SignalHandler = Box::leak(signal_handler_create());
+    *T5_HANDLER.lock().unwrap() = Some(h);
+    assert!(signal_handler_add(h, "void a1s()"));
+    assert!(signal_handler_add(h, "void b1s()"));
+    let data = h as *const SignalHandler as *mut c_void;
+    signal_handler_connect(h, "a1s", t5_a1_cb, data_token(0x5100));
+    signal_handler_connect(h, "b1s", t5_b1_cb, data_token(0x5200));
+    signal_handler_connect_global(h, t5_ga_cb, data);
+
+    // Detached (not scoped): a regressing over-hold would deadlock the
+    // emit threads, and a scoped join would hang CI with it — the
+    // bounded waits below fail the test instead, and the leaked
+    // handler keeps the in-flight emits valid. T_A is spawned first
+    // but parks until T_B has parked (the waits below), so T_B always
+    // holds b1s's lock when T_A enters its global pass.
+    let (a_done_tx, mut a_done_rx) = mpsc::channel();
+    let t_a = std::thread::spawn(move || {
+        let mut cd = Calldata::init();
+        signal_handler_signal(h, "a1s", &mut cd);
+        let _ = a_done_tx.send(());
+    });
+    let (b_done_tx, mut b_done_rx) = mpsc::channel();
+    let t_b = std::thread::spawn(move || {
+        let mut cd = Calldata::init();
+        signal_handler_signal(h, "b1s", &mut cd);
+        let _ = b_done_tx.send(());
+    });
+
+    t5_wait_flag(
+        &T5_B_PARKED,
+        "T_B parked in b1s's callback (holding b1s's per-signal lock)",
+    );
+    t5_wait_flag(&T5_A_PARKED, "T_A parked in a1s's callback");
+    t5_release_gate(&T5_GATE_A);
+    // T_A: per-signal pass done, in the global pass (global lock
+    // held), running ga_cb's nested emit of b1s — it wants b1s's
+    // per-signal lock, which T_B holds in its parked callback.
+    t5_wait_flag(
+        &T5_GA_STARTED,
+        "ga_cb started the nested b1s emit (holding the global lock)",
+    );
+    // C parity: releasing GATE_B lets T_B finish its pass and free
+    // b1s's lock **before** it wants the global lock — T_A proceeds.
+    // An over-hold keeps the lock to T_B's function end: T_B needs the
+    // global lock (held by T_A) to finish → cycle → the waits below
+    // time out and the test fails.
+    t5_release_gate(&T5_GATE_B);
+    t5_wait_msg(&mut a_done_rx, "T_A's emit returned");
+    t5_wait_msg(&mut b_done_rx, "T_B's emit returned");
+    t_a.join().unwrap();
+    t_b.join().unwrap();
+
+    assert_eq!(T5_A1_RAN.load(SeqCst), 1, "a1s's callback ran once");
+    assert_eq!(
+        T5_B1_RAN.load(SeqCst),
+        2,
+        "b1s ran in T_B's emit and again in T_A's nested emit"
+    );
+    assert!(!signal_handler_destroy(h), "refs 1 → 0: destroyed");
 }
