@@ -37,16 +37,23 @@
 //! per-signal lock is held for the whole callback pass (C
 //! signal.c:298-321) and released before the global lock is acquired
 //! (C :321 → :323), so per-signal and global are never held together on
-//! the emit path. A signal callback's nested emit of a *different*
-//! signal nests per-signal locks in call order — the same exposure as C
-//! (a callback running at signal.c:305 under its signal's mutex may take
-//! another signal's mutex); the loom model below has one signal and
-//! cannot see a two-signal cycle, and C carries the same one.
+//! the emit path (an over-hold of the per-signal lock to function end
+//! deadlocks against a global callback's nested emit of another signal
+//! while a third emit of it is in progress — the WP-33 bug-fix round 2
+//! fix; the two-signal loom model and the
+//! `global_cb_nested_emit_two_signals` regression test pin it). A
+//! signal callback's nested emit of a *different* signal nests
+//! per-signal locks in call order — the same exposure as C (a callback
+//! running at signal.c:305 under its signal's mutex may take another
+//! signal's mutex); the loom model's signal callbacks do not nest, so
+//! that case stays unmodeled, and C carries the same one.
 //!
 //! Verification: `tests/signal_loom.rs` model-checks this exact lock
 //! structure with loom (connect / disconnect from another thread
 //! during an emit, destroy while an emit with a re-emitting global
-//! callback is in progress — no deadlock over every interleaving).
+//! callback is in progress, and the two-signal global-callback nested
+//! emit against a concurrent emit of the nested signal — no deadlock
+//! over every interleaving).
 //! **Documented deviation:** `parking_lot::ReentrantMutex` is
 //! invisible to loom (it models `std::sync`/`loom` primitives), so the
 //! model is a test double that mirrors the production lock points 1:1

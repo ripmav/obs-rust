@@ -25,7 +25,10 @@
 //!
 //! The emit holds the signal's re-entrant lock across the **whole**
 //! callback pass (C signal.c:298-321), and every callback invocation
-//! happens under that lock. So after
+//! happens under that lock — the lock is then released **before** the
+//! global pass (C :321 → :323; an over-hold of it to function end
+//! deadlocks against a global callback's nested emit of another signal,
+//! the WP-33 bug-fix round 2 fix). So after
 //! `signal_handler_disconnect_gen(h, sig, generation)` returns — the
 //! guard disconnects its exact entry, by the generation from
 //! [`signal_handler_connect_gen`] — no thread can invoke `(cb, data)`
