@@ -831,11 +831,14 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
                 }));
                 // NUL-terminated pointer into the signal's name (stable
                 // Box allocation); `global_signal_callback_t` receives a
-                // `const char *`. WP-27 bug round (B2):: a bare `String`
+                // `const char *`. WP-27 bug round (B2): a bare `String`
                 // buffer was handed out here — C readers (printf/strlen)
                 // ran past its end until the name was stored as a `CString`.
+                // `as_bytes_with_nul` (not `CString::as_ptr`, which is
+                // `*const c_char` — `u8` on aarch64, `i8` on x86_64) keeps
+                // the pointer `*const u8` across targets.
                 // SAFETY: `sp` is a live signal found above; `name` is a CString, so the buffer is NUL-terminated.
-                let sig_name = unsafe { (*sp).name.as_ptr() };
+                let sig_name = unsafe { (*sp).name.as_bytes_with_nul().as_ptr() };
                 // SAFETY: `f` is the stored C callback (live for the duration of the emission); `sig_name` is a live C string.
                 unsafe { (f)(data, sig_name, params as *mut Calldata) };
                 CURRENT_GLOBAL.set(None);
