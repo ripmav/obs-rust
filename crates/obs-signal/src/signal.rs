@@ -873,9 +873,14 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
     // is exclusive; a same-thread re-entrant emit re-takes the lock before
     // reading it again.
     unsafe { (*sp).signalling = false }; // boolean, Q-3
-    // `_sl` drops here: the per-signal lock is released **before** the
-    // global pass (C signal.c:321 → :323) — the two locks are never
-    // held together on the emit path.
+    // C signal.c:321: the per-signal lock is released here, **before** the
+    // global pass — the two locks are never held together on the emit
+    // path. An over-hold (guard alive until function end) deadlocks:
+    // a global callback's nested emit of another signal wants *that*
+    // signal's lock while the other thread's parked emit wants the
+    // global lock (WP-33 bug-fix round 2; regression test
+    // `global_cb_nested_emit_two_signals` in tests/signal_threads.rs).
+    drop(_sl);
 
     // R41.5: global pass under the recursive global lock. Copy every
     // callable field out of the record before the invocation — no
