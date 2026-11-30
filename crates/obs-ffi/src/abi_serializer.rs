@@ -320,7 +320,9 @@ unsafe extern "C" fn file_output_get_pos(data: *mut c_void) -> i64 {
 }
 
 /// `EXPORT bool file_output_serializer_init(struct serializer *s, const char
-/// *path)` (S-010-R30).
+/// *path)` (S-010-R30): a failed open returns false and leaves `s`
+/// untouched (C parity, `file-serializer.c:120-121` — the `if (!file)
+/// return false;` precedes `s->data = out`).
 ///
 /// # Safety
 /// `s` must be live; `path` a NUL-terminated string for the call.
@@ -349,8 +351,8 @@ pub unsafe extern "C" fn file_output_serializer_init(
             true
         }
         None => {
-            // SAFETY: caller contract — `s` is live; only `data` is touched (C form).
-            unsafe { (*s).data = ptr::null_mut() };
+            // C parity: the reference returns false before touching `s`
+            // (file-serializer.c:120-121).
             false
         }
     }
@@ -358,7 +360,7 @@ pub unsafe extern "C" fn file_output_serializer_init(
 
 /// `EXPORT bool file_output_serializer_init_safe(struct serializer *s,
 /// const char *path, const char *temp_ext)` (S-010-R33): NULL or empty
-/// `temp_ext` returns false and leaves `s` untouched.
+/// `temp_ext`, or a failed open, returns false and leaves `s` untouched.
 ///
 /// # Safety
 /// `s` must be live; `path` a NUL-terminated string for the call; `temp_ext`
@@ -396,8 +398,8 @@ pub unsafe extern "C" fn file_output_serializer_init_safe(
             true
         }
         None => {
-            // SAFETY: caller contract — `s` is live; only `data` is touched (C form).
-            unsafe { (*s).data = ptr::null_mut() };
+            // C parity: the reference returns false before touching `s`
+            // (file-serializer.c:149-151).
             false
         }
     }
@@ -464,7 +466,9 @@ unsafe extern "C" fn buffered_get_pos(data: *mut c_void) -> i64 {
 }
 
 /// `EXPORT bool buffered_file_serializer_init(struct serializer *s, const
-/// char *path, size_t max_bufsize, size_t chunk_size)` (S-010-R40).
+/// char *path, size_t max_bufsize, size_t chunk_size)` (S-010-R40): a
+/// failed open returns false and leaves `s` untouched (C parity,
+/// `buffered-file-serializer.c:335-339`).
 ///
 /// # Safety
 /// `s` must be live; `path` a NUL-terminated string for the call.
@@ -495,8 +499,8 @@ pub unsafe extern "C" fn buffered_file_serializer_init(
             true
         }
         None => {
-            // SAFETY: caller contract — `s` is live; only `data` is touched (C form).
-            unsafe { (*s).data = ptr::null_mut() };
+            // C parity: the reference returns false before touching `s`
+            // (buffered-file-serializer.c:335-339).
             false
         }
     }
@@ -658,5 +662,76 @@ mod tests {
         // SAFETY: `out.array` is C-allocated by this bridge (or NULL).
         unsafe { array_output_serializer_free(&mut out) };
         assert_eq!((out.array.is_null(), out.num, out.capacity), (true, 0, 0));
+    }
+
+    /// B1 (WP-32 bug audit): a failed output/buffered init must leave `s`
+    /// *completely* untouched — the C reference returns false before `s->data
+    /// = out` (file-serializer.c:120-121/:149-151,
+    /// buffered-file-serializer.c:335-339); the pre-fix port stored NULL. The
+    /// conformance harness cannot catch this (it memsets the slot after a
+    /// failed open), so the differential probes live here: a sentinel
+    /// `data` + sentinel callbacks must survive every failing init.
+    #[test]
+    fn failed_init_leaves_s_untouched() {
+        fn untouched(s: &serializer, before: &serializer) {
+            assert_eq!(
+                (s.data, s.read, s.write, s.seek, s.get_pos),
+                (
+                    before.data,
+                    before.read,
+                    before.write,
+                    before.seek,
+                    before.get_pos
+                ),
+            );
+        }
+        const SENTINEL: *mut c_void = 0x1_234usize as *mut c_void;
+        fn sentinel() -> serializer {
+            serializer {
+                data: SENTINEL,
+                read: Some(file_input_read),
+                write: Some(file_output_write),
+                seek: Some(file_output_seek),
+                get_pos: Some(file_output_get_pos),
+            }
+        }
+        let before = sentinel();
+        let bad = std::env::temp_dir()
+            .join("obs-serial-no-such-dir")
+            .join("x");
+        let bad_path = std::ffi::CString::new(bad.to_str().unwrap()).unwrap();
+        let empty_ext = std::ffi::CString::new("").unwrap();
+        let ext = std::ffi::CString::new("tmp").unwrap();
+
+        let mut s = sentinel();
+        // SAFETY: `s` is live; `bad_path` a live C string for the call.
+        assert!(!unsafe { file_output_serializer_init(&mut s, bad_path.as_ptr()) });
+        untouched(&s, &before);
+
+        // empty temp_ext — false before any open (file-serializer.c:143)
+        let mut s = sentinel();
+        // SAFETY: as above.
+        assert!(!unsafe {
+            file_output_serializer_init_safe(&mut s, bad_path.as_ptr(), empty_ext.as_ptr())
+        });
+        untouched(&s, &before);
+
+        // valid ext, unopenable path — open fails
+        let mut s = sentinel();
+        // SAFETY: as above.
+        assert!(!unsafe {
+            file_output_serializer_init_safe(&mut s, bad_path.as_ptr(), ext.as_ptr())
+        });
+        untouched(&s, &before);
+
+        let mut s = sentinel();
+        // SAFETY: as above.
+        assert!(!unsafe { buffered_file_serializer_init(&mut s, bad_path.as_ptr(), 0, 0) });
+        untouched(&s, &before);
+
+        let mut s = sentinel();
+        // SAFETY: as above (forwards to the init above with 0/0).
+        assert!(!unsafe { buffered_file_serializer_init_defaults(&mut s, bad_path.as_ptr()) });
+        untouched(&s, &before);
     }
 }
