@@ -312,9 +312,10 @@ pub fn os_unlink(path: &CStr) -> i32 {
 /// -1. A directory as `in` returns -1 after creating an empty `out`
 /// (Q-10 — `fopen(dir, "rb")` succeeds, the first `fread` fails). The new
 /// file is `0666 & ~umask` (not copied from the source). Windows —
-/// `CopyFileW(in, out, TRUE)` (the C reference): an existing destination
-/// is OVERWRITTEN (the C platform difference — the nix half refuses,
-/// Q-10), a directory `in` fails with no destination created.
+/// `CopyFileW(in, out, TRUE)` (the C reference): `bFailIfExists` TRUE —
+/// an existing destination is REFUSED (`ERROR_FILE_EXISTS`; C parity with
+/// the nix Q-10 refuse, no platform difference), a directory `in` fails
+/// with no destination created.
 pub fn os_copyfile(in_path: &CStr, out_path: &CStr) -> i32 {
     #[cfg(unix)]
     {
@@ -371,8 +372,8 @@ pub fn os_copyfile(in_path: &CStr, out_path: &CStr) -> i32 {
         use crate::winapi;
         let win = cstr_to_wide(in_path);
         let wout = cstr_to_wide(out_path);
-        // bFailIfExists = TRUE: an existing destination is OVERWRITTEN
-        // (the C platform difference — the nix half refuses, Q-10)
+        // bFailIfExists = TRUE: an existing destination is REFUSED
+        // (ERROR_FILE_EXISTS — C parity with the nix Q-10 refuse)
         // SAFETY: both are NUL-terminated UTF-16 paths for the call.
         if unsafe { winapi::CopyFileW(win.as_ptr(), wout.as_ptr(), 1) } != 0 {
             0
