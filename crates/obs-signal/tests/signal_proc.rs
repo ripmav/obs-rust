@@ -4,7 +4,7 @@
 //! fns with process-global counters, so the vectors run one by one in a
 //! single test function inside their own test process.
 
-use std::ffi::{CStr, CString, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::with_exposed_provenance;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
@@ -45,7 +45,8 @@ static SAW_G: AtomicBool = AtomicBool::new(false);
 /// (printf/strlen/strcmp) ran past its end.
 unsafe extern "C" fn global_name_cb(_d: *mut c_void, sig: *const u8, _p: *mut Calldata) {
     // SAFETY: `global_signal_callback_t`'s contract — `sig` is a live, NUL-terminated C string.
-    let name = unsafe { CStr::from_ptr(sig) };
+    // The cast is an address no-op (`c_char` is `i8` on x86_64, `u8` on aarch64).
+    let name = unsafe { CStr::from_ptr(sig.cast::<c_char>()) };
     if name.to_bytes() == b"f" {
         SAW_F.store(true, SeqCst);
     } else if name.to_bytes() == b"g" {
