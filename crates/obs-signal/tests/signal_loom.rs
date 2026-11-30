@@ -7,8 +7,8 @@
 //! running the production handler under `loom::model` would model none
 //! of its locks. This file is the P1-22.3 fallback the subtask allows:
 //! a model that mirrors the production **lock structure** — the same
-//! three locks, the same acquire/release points, the same lock orders,
-//! the same recursive semantics — with `loom::Mutex`, plus the
+//! locks, the same acquire/release points, the same lock orders, the
+//! same recursive semantics — with `loom::Mutex`, plus the
 //! real-code std-thread confirmation in `signal_threads.rs`.
 //!
 //! The mirrored structure (each operation lists its production lock
@@ -16,21 +16,24 @@
 //!
 //! - `connect` / `disconnect`: `handler_lock` (signal lookup,
 //!   released before the list mutation) → `sig_lock` (list mutation).
-//! - `emit`: `handler_lock` (lookup, released) → `sig_lock` **held
-//!   across the whole signal callback pass** (set signalling, run the
-//!   callbacks under it, erase pass, clear signalling — C
-//!   signal.c:298-321; the WP-33-B1 fix brought the Rust port in line
-//!   with C, so a cross-thread `disconnect` blocks on `sig_lock` until
-//!   the pass ends) → `sig_lock` released **before** the global pass
-//!   (C :321 → :323) → the global pass **holds** `global_lock` for the
-//!   whole pass (the production `g_*` helpers re-take it recursively on
-//!   the same thread; a reentrant lock re-taken by its holder is the
-//!   holder keeping it, so the model does not re-acquire) → the
-//!   epilogue's free of a dead handler clears the handler list under
-//!   `handler_lock`, **then** the global list under `global_lock` —
-//!   never held together (see the lock-order note below), and only
-//!   when this emit was the last one (`emitting` counter) and the
-//!   handler is dead.
+//! - `emit`: `handler_lock` (lookup, released) → the signal's
+//!   `sig_lock` **held across the whole signal callback pass** (set
+//!   signalling, run the callbacks under it, erase pass, clear
+//!   signalling — C signal.c:298-321; the WP-33-B1 fix brought the
+//!   Rust port in line with C, so a cross-thread `disconnect` blocks
+//!   on `sig_lock` until the pass ends) → `sig_lock` released
+//!   **before** the global pass (C :321 → :323 — the WP-33 bug-fix
+//!   round 2 fix; the over-hold of that lock to function end deadlocks
+//!   against the global callback's nested emit, covered by the
+//!   two-signal model below) → the global pass **holds** `global_lock`
+//!   for the whole pass (the production `g_*` helpers re-take it
+//!   recursively on the same thread; a reentrant lock re-taken by its
+//!   holder is the holder keeping it, so the model does not
+//!   re-acquire) → the epilogue's free of a dead handler clears the
+//!   signal lists under `handler_lock`, **then** the global list under
+//!   `global_lock` — never held together (see the lock-order note
+//!   below), and only when this emit was the last one (`emitting`
+//!   counter) and the handler is dead.
 //! - `destroy` (refs 1 → 0): the same non-nested list clear only when
 //!   no emit is in progress, then the dead flag (production order: the
 //!   emit check precedes the dead store).
@@ -52,6 +55,15 @@
 //! need while acquiring another, and loom checks that no cycle
 //! remains over every interleaving (a deadlock panics the model),
 //! with the `emitting`/`dead` visibility interleavings included.
+//!
+//! The model carries **two** signals, each with its own `sig_lock`
+//! (production: one `ReentrantMutex` per signal): a single-signal
+//! model cannot see the two-signal cycle of the WP-33 over-hold
+//! (thread A: `global_lock` held by its global pass, its callback's
+//! nested emit wants signal B's `sig_lock`; thread B: signal B's
+//! `sig_lock` held by its parked pass, wants `global_lock` for its own
+//! global pass — a cycle only two per-signal locks can form). The
+//! lock structure is otherwise identical for every signal.
 //!
 //! The `run` helper prints the number of permutations loom explored
 //! per model (loom 0.7 runs the model closure once per permutation);
@@ -81,18 +93,21 @@ struct SigState {
     signalling: bool,
 }
 
-/// The model: the same three locks as `SignalHandler`'s `Inner`,
-/// guarding the same state (the per-signal callback list, the global
-/// list, the ref/emit/death counters). One signal is enough — the
-/// lock structure is per-signal and identical for every signal.
+/// The model: the same locks as `SignalHandler`'s `Inner`, guarding
+/// the same state (the per-signal callback lists, the global list,
+/// the ref/emit/death counters) — with **two** signals, each under its
+/// own per-signal lock, so the two-signal cycle of the WP-33
+/// over-hold is in the state space (see the module docs).
 struct Model {
     /// The production `handler_lock` (non-recursive; guards the
     /// signal-list lookup).
     handler_lock: Mutex<()>,
-    /// The production per-signal `lock` (recursive; held across the
-    /// whole signal callback pass in C and — since the WP-33-B1 fix —
-    /// in the Rust port too; that holding is what is modeled here).
-    sig_lock: Mutex<SigState>,
+    /// The production per-signal `lock`s (recursive in production; held
+    /// across the whole signal callback pass in C and — since the
+    /// WP-33-B1 fix — in the Rust port too, and released before the
+    /// global pass — C signal.c:321 → :323, the WP-33 bug-fix round 2
+    /// fix; that holding is what is modeled here).
+    sigs: [Mutex<SigState>; 2],
     /// The production `global_lock` (recursive; held across the whole
     /// global pass) and the global list, `true` = marked `remove`.
     global_lock: Mutex<Vec<bool>>,
@@ -110,12 +125,20 @@ impl Model {
     fn new() -> Self {
         Self {
             handler_lock: Mutex::new(()),
-            // One pre-connected callback: the handler already has a
-            // listener when the other thread starts working.
-            sig_lock: Mutex::new(SigState {
-                cbs: vec![false],
-                signalling: false,
-            }),
+            // One pre-connected callback per signal: the handler
+            // already has a listener when the other thread starts
+            // working (and the callbacks run under the held
+            // `sig_lock`, as in production).
+            sigs: [
+                Mutex::new(SigState {
+                    cbs: vec![false],
+                    signalling: false,
+                }),
+                Mutex::new(SigState {
+                    cbs: vec![false],
+                    signalling: false,
+                }),
+            ],
             global_lock: Mutex::new(vec![]),
             refs: AtomicUsize::new(1),
             emitting: AtomicUsize::new(0),
@@ -126,7 +149,7 @@ impl Model {
 }
 
 /// The deferred free (production `destroy` / `maybe_free_dead`): the
-/// signal list under `handler_lock`, then the global list under
+/// signal lists under `handler_lock`, then the global list under
 /// `global_lock` — **never held together**: a nested H→G hold would
 /// deadlock against the global callback's nested emit, which takes H
 /// while the pass holds G (the cycle the loom check exists to
@@ -134,7 +157,9 @@ impl Model {
 fn free_lists(h: &Model) {
     {
         let _hl = lk(&h.handler_lock);
-        lk(&h.sig_lock).cbs.clear();
+        for s in &h.sigs {
+            lk(s).cbs.clear();
+        }
     }
     let mut gl = lk(&h.global_lock);
     gl.clear();
@@ -150,22 +175,23 @@ fn find_signal(h: &Model) {
 
 /// `signal_handler_connect` / `signal_handler_connect_gen`: dead check
 /// (before the locks, as in production), lookup, then the list push
-/// under `sig_lock`. (The (cb, data) dedup runs under the same held
-/// `sig_lock` and is irrelevant to the lock structure.)
-fn connect(h: &Model) {
+/// under the signal's `sig_lock`. (The (cb, data) dedup runs under the
+/// same held `sig_lock` and is irrelevant to the lock structure.)
+fn connect(h: &Model, sig: usize) {
     if h.dead.load(SeqCst) {
         return;
     }
     find_signal(h);
-    let mut s = lk(&h.sig_lock);
+    let mut s = lk(&h.sigs[sig]);
     s.cbs.push(false);
 }
 
-/// `signal_handler_disconnect`: lookup, then under `sig_lock` — mark
-/// `remove` while the signal is emitting, erase otherwise (R30).
-fn disconnect(h: &Model) {
+/// `signal_handler_disconnect`: lookup, then under the signal's
+/// `sig_lock` — mark `remove` while the signal is emitting, erase
+/// otherwise (R30).
+fn disconnect(h: &Model, sig: usize) {
     find_signal(h);
-    let mut s = lk(&h.sig_lock);
+    let mut s = lk(&h.sigs[sig]);
     let Some(i) = s.cbs.iter().position(|&r| !r) else {
         return;
     };
@@ -187,9 +213,9 @@ fn connect_global(h: &Model) {
 }
 
 /// `signal_handler_signal`, lock point for lock point. `gcb` runs
-/// while `global_lock` is held (the global pass); the nested-emit test
-/// uses it to take the global→handler/signal edges.
-fn emit(h: &Model, gcb: impl Fn(&Model)) {
+/// while `global_lock` is held (the global pass); the nested-emit
+/// models use it to take the global→handler/signal edges.
+fn emit(h: &Model, sig: usize, gcb: impl Fn(&Model)) {
     // R40 + dead check (before the locks, as in production).
     if h.dead.load(SeqCst) {
         return;
@@ -203,7 +229,7 @@ fn emit(h: &Model, gcb: impl Fn(&Model)) {
     // re-acquired in the model), but the models' signal callback does
     // not nest.
     {
-        let mut s = lk(&h.sig_lock);
+        let mut s = lk(&h.sigs[sig]);
         s.signalling = true;
         // R41.2/Q-1: index loop, length re-read every iteration (a
         // concurrent connect is reached by this emit); the callback
@@ -230,7 +256,10 @@ fn emit(h: &Model, gcb: impl Fn(&Model)) {
         s.signalling = false;
     }
     // `sig_lock` released here, **before** the global pass (C :321 →
-    // :323) — the two locks are never held together on the emit path.
+    // :323) — the two locks are never held together on the emit path
+    // (the WP-33 bug-fix round 2 fix; the over-hold of that lock to
+    // function end deadlocks against a global callback's nested emit
+    // of another signal — the two-signal model below).
     // R41.5: the global pass — the recursive `global_lock` held for
     // the whole pass; the `g_*` helpers' recursive re-take is the
     // holder keeping it, so it is not re-acquired here. A global
@@ -251,44 +280,49 @@ fn emit(h: &Model, gcb: impl Fn(&Model)) {
         g.retain(|r| !*r);
     }
     // R41.6/Q-7 + `maybe_free_dead`: the deferred free — two
-    // non-nested critical sections (handler list, then global list),
+    // non-nested critical sections (signal lists, then global list),
     // and only when this emit was the last one and the handler is dead.
     if h.emitting.fetch_sub(1, SeqCst) == 1 && h.dead.load(SeqCst) {
         free_lists(h);
     }
 }
 
-/// The lock edges of a nested emit from a global callback: the nested
-/// `find_signal` takes `handler_lock` and the nested signal pass takes
-/// `sig_lock` — while the outer global pass holds `global_lock`. The
-/// nested global pass is the recursive re-take (the holder keeps it —
-/// not re-acquired). The nested epilogue **can** free: `fetch_sub == 1`
-/// holds when the outer emit is the only other one in progress (2 → 1)
-/// and the handler is dead — production then clears the handler list
-/// under the handler lock; the global-list half is the recursive
-/// re-take (the holder keeps it, as in the `g_*` helpers).
-fn nested_emit(h: &Model) {
+/// The lock edges of a nested emit of signal `sig` from a global
+/// callback: the nested `find_signal` takes `handler_lock` and the
+/// nested signal pass takes the signal's `sig_lock` — while the outer
+/// global pass holds `global_lock`. The nested global pass is the
+/// recursive re-take (the holder keeps it — not re-acquired). The
+/// nested epilogue **can** free: `fetch_sub == 1` holds when the
+/// outer emit is the only other one in progress (2 → 1) and the
+/// handler is dead — production then clears the signal lists under the
+/// handler lock; the global-list half is the recursive re-take (the
+/// holder keeps it, as in the `g_*` helpers).
+fn nested_emit(h: &Model, sig: usize) {
     h.emitting.fetch_add(1, SeqCst);
     find_signal(h);
-    // Hold `sig_lock` across the (empty) signal pass, as in the
-    // production fix (C signal.c:298-321). `sig_lock` is free here
-    // (the outer emit released it before its global pass, where this
-    // nested emit runs), so this is a fresh acquisition, not the
-    // recursive re-take.
+    // Hold the signal's `sig_lock` across the (empty) signal pass, as
+    // in the production fix (C signal.c:298-321, released at :321). It
+    // is free here — the outer emit released its own signal's lock
+    // before its global pass, where this nested emit runs — so this is
+    // a fresh acquisition, not the recursive re-take. (A same-signal
+    // nested emit would be the recursive re-take; the model does not
+    // re-acquire, as in production's reentrant lock.)
     {
-        let mut s = lk(&h.sig_lock);
+        let mut s = lk(&h.sigs[sig]);
         s.signalling = true;
         let _n = s.cbs.len(); // count + entry read, as in the pass
         s.signalling = false;
     }
     // (nested global pass: recursive re-take = the holder keeps it)
-    // Epilogue free: handler list under the handler lock (the global
+    // Epilogue free: signal lists under the handler lock (the global
     // list half is the recursive re-take — this thread already holds
     // the global lock in the outer pass, so the clear of it elides to
     // a comment).
     if h.emitting.fetch_sub(1, SeqCst) == 1 && h.dead.load(SeqCst) {
         let _hl = lk(&h.handler_lock);
-        lk(&h.sig_lock).cbs.clear();
+        for s in &h.sigs {
+            lk(s).cbs.clear();
+        }
         // (globals cleared under the already-held global lock)
     }
 }
@@ -336,13 +370,13 @@ fn loom_connect_during_emit() {
     let n = run("connect-during-emit", || {
         let h = loom::sync::Arc::new(Model::new());
         let t = loom::sync::Arc::clone(&h);
-        let th = thread::spawn(move || connect(&t));
-        emit(&h, |_h| {}); // no global callbacks
+        let th = thread::spawn(move || connect(&t, 0));
+        emit(&h, 0, |_h| {}); // no global callbacks
         th.join().unwrap();
         // Compute under the lock, assert after (a failing assert must
         // not panic while holding a model lock).
-        let n = lk(&h.sig_lock).cbs.len();
-        let sig = lk(&h.sig_lock).signalling;
+        let n = lk(&h.sigs[0]).cbs.len();
+        let sig = lk(&h.sigs[0]).signalling;
         assert_eq!(n, 2, "the connect survives the emit");
         assert!(!sig, "the emit finished cleanly");
         assert!(h.ran.load(SeqCst) >= 1, "the pre-connected cb ran");
@@ -364,12 +398,12 @@ fn loom_disconnect_during_emit() {
     let n = run("disconnect-during-emit", || {
         let h = loom::sync::Arc::new(Model::new());
         let t = loom::sync::Arc::clone(&h);
-        let th = thread::spawn(move || disconnect(&t));
-        emit(&h, |_h| {}); // no global callbacks
+        let th = thread::spawn(move || disconnect(&t, 0));
+        emit(&h, 0, |_h| {}); // no global callbacks
         th.join().unwrap();
         // The next emit's erase pass removes a still-marked entry.
-        emit(&h, |_h| {});
-        let n = lk(&h.sig_lock).cbs.len();
+        emit(&h, 0, |_h| {});
+        let n = lk(&h.sigs[0]).cbs.len();
         assert_eq!(
             n, 0,
             "the disconnect took effect (erased, or marked → erased by the next emit's pass)"
@@ -395,7 +429,7 @@ fn loom_destroy_while_emitting() {
             connect_global(&t);
             destroy(&t);
         });
-        emit(&h, nested_emit); // the global callback re-emits (nested edges)
+        emit(&h, 0, |m| nested_emit(m, 0)); // the global callback re-emits (nested edges)
         th.join().unwrap();
         assert!(h.dead.load(SeqCst), "the handler is destroyed");
         // The list clear (epilogue or destroy) is best-effort — the
@@ -403,11 +437,41 @@ fn loom_destroy_while_emitting() {
         // (emit check vs. dead store): if both miss, the handler's
         // Box drop is the final free. At most the never-marked
         // pre-connected entry and the one global entry remain.
-        let nc = lk(&h.sig_lock).cbs.len();
+        let nc = lk(&h.sigs[0]).cbs.len();
         let ng = lk(&h.global_lock).len();
         assert!(
             nc <= 1 && ng <= 1,
             "at most the unmarked entries remain until the Box drop"
+        );
+    });
+    assert!(n > 1, "the model explored more than one interleaving");
+}
+
+/// **WP-33 bug-fix round 2 (two-signal cycle):** a global callback
+/// (connected up front, as in the production scenario) nested-emits
+/// signal 1 on **every** emit; thread B emits signal 1 while thread A
+/// emits signal 0 — the lock-order model of
+/// `global_cb_nested_emit_two_signals` (signal_threads.rs): thread A's
+/// global pass holds `global_lock` and its callback wants signal 1's
+/// `sig_lock`, while thread B holds signal 1's `sig_lock` in its own
+/// pass and wants `global_lock` for its own global pass. With the
+/// per-signal lock held to function end (the over-hold the round 2
+/// fix removed) that is a deadlock cycle; with the C :321 → :323 order
+/// (per-signal released before the global pass) loom finds no
+/// deadlock over every interleaving.
+#[test]
+#[cfg_attr(miri, ignore)] // loom calls the foreign fn `getrlimit` (thread-pool sizing), which Miri cannot execute; the model is verified by plain `cargo test`
+fn loom_global_nested_emit_two_signals() {
+    let n = run("global-nested-emit-two-signals", || {
+        let h = loom::sync::Arc::new(Model::new());
+        let t = loom::sync::Arc::clone(&h);
+        connect_global(&h); // the global callback exists for both emits
+        let th = thread::spawn(move || emit(&t, 1, |m| nested_emit(m, 1)));
+        emit(&h, 0, |m| nested_emit(m, 1));
+        th.join().unwrap();
+        assert!(
+            h.ran.load(SeqCst) >= 2,
+            "both emits ran their pre-connected callbacks"
         );
     });
     assert!(n > 1, "the model explored more than one interleaving");

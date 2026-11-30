@@ -37,16 +37,23 @@
 //! per-signal lock is held for the whole callback pass (C
 //! signal.c:298-321) and released before the global lock is acquired
 //! (C :321 → :323), so per-signal and global are never held together on
-//! the emit path. A signal callback's nested emit of a *different*
-//! signal nests per-signal locks in call order — the same exposure as C
-//! (a callback running at signal.c:305 under its signal's mutex may take
-//! another signal's mutex); the loom model below has one signal and
-//! cannot see a two-signal cycle, and C carries the same one.
+//! the emit path (an over-hold of the per-signal lock to function end
+//! deadlocks against a global callback's nested emit of another signal
+//! while a third emit of it is in progress — the WP-33 bug-fix round 2
+//! fix; the two-signal loom model and the
+//! `global_cb_nested_emit_two_signals` regression test pin it). A
+//! signal callback's nested emit of a *different* signal nests
+//! per-signal locks in call order — the same exposure as C (a callback
+//! running at signal.c:305 under its signal's mutex may take another
+//! signal's mutex); the loom model's signal callbacks do not nest, so
+//! that case stays unmodeled, and C carries the same one.
 //!
 //! Verification: `tests/signal_loom.rs` model-checks this exact lock
 //! structure with loom (connect / disconnect from another thread
 //! during an emit, destroy while an emit with a re-emitting global
-//! callback is in progress — no deadlock over every interleaving).
+//! callback is in progress, and the two-signal global-callback nested
+//! emit against a concurrent emit of the nested signal — no deadlock
+//! over every interleaving).
 //! **Documented deviation:** `parking_lot::ReentrantMutex` is
 //! invisible to loom (it models `std::sync`/`loom` primitives), so the
 //! model is a test double that mirrors the production lock points 1:1
@@ -873,9 +880,14 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
     // is exclusive; a same-thread re-entrant emit re-takes the lock before
     // reading it again.
     unsafe { (*sp).signalling = false }; // boolean, Q-3
-    // `_sl` drops here: the per-signal lock is released **before** the
-    // global pass (C signal.c:321 → :323) — the two locks are never
-    // held together on the emit path.
+    // C signal.c:321: the per-signal lock is released here, **before** the
+    // global pass — the two locks are never held together on the emit
+    // path. An over-hold (guard alive until function end) deadlocks:
+    // a global callback's nested emit of another signal wants *that*
+    // signal's lock while the other thread's parked emit wants the
+    // global lock (WP-33 bug-fix round 2; regression test
+    // `global_cb_nested_emit_two_signals` in tests/signal_threads.rs).
+    drop(_sl);
 
     // R41.5: global pass under the recursive global lock. Copy every
     // callable field out of the record before the invocation — no

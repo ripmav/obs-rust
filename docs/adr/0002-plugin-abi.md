@@ -196,7 +196,10 @@ No C-ABI-visible change: the amendment fixes the Rust-side contract only.
    well-defined (S-004-R30/R45: marked during the emit, erased at its end,
    skipped by any nested re-emit). Dropping a guard **from another thread** is
    well-defined because the emit holds the per-signal lock across the whole
-   callback pass (C parity, libobs/callback/signal.c:298-321): the cross-thread
+   callback pass (C parity, libobs/callback/signal.c:298-321) and releases it
+   before the global pass (C :321 → :323 — the WP-33 bug-fix round 2 order;
+   an over-hold deadlocks a global callback's nested emit of another signal):
+   the cross-thread
    disconnect blocks on that lock until the pass ends, then erases the entry, so
    the closure box is never freed while a trampoline call of that entry is in
    flight (the WP-33-B1 drop UAF, fixed 2026-11-30). **A guard must not be

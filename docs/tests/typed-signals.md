@@ -56,6 +56,16 @@ Notes / findings:
   `drop_connection_cross_thread_mid_emit` in `signal_threads.rs` (see
   `docs/tests/signal.md`). The proof in `typed.rs` and ADR 0002 A1 now state
   the whole-pass-lock invariant.
+- **WP-33 bug-fix round 2 (2026-12-01):** the merged round-1 fix did not
+  release the per-signal lock before the global pass (the guard was alive to
+  function end), so a global callback's nested emit of another signal
+  deadlocked against a thread parked mid-emit of it (proven: exit 124 in the
+  re-audit's two-thread repro). The fix adds the `drop` before the global
+  pass (C signal.c:321 → :323), and the drop-ordering proof in `typed.rs` +
+  ADR 0002 A1 now state that release point too. No typed-layer test changed:
+  the cross-thread regression is
+  `global_cb_nested_emit_two_signals` in `signal_threads.rs` plus the
+  two-signal loom model (see `docs/tests/signal.md`).
 - **Not in this WP:** C-ABI exports for the typed API (no C surface —
   the typed API is Rust-only by design, ADR 0002 Amendment 1), a
   `Signal<()>` blanket impl for parameterless signals (deliberately
