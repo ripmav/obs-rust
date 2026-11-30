@@ -14,13 +14,14 @@
 use std::ffi::c_void;
 use std::ptr::with_exposed_provenance;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use obs_signal::calldata::{Calldata, calldata_get_int, calldata_set_int};
 use obs_signal::signal::{
     SignalHandler, signal_handler_add, signal_handler_cb_count, signal_handler_connect,
-    signal_handler_create, signal_handler_destroy, signal_handler_disconnect,
-    signal_handler_is_dead, signal_handler_remove_current, signal_handler_signal,
+    signal_handler_connect_gen, signal_handler_create, signal_handler_destroy,
+    signal_handler_disconnect_gen, signal_handler_is_dead, signal_handler_remove_current,
+    signal_handler_signal,
 };
 use obs_signal::typed::{Signal, SignalArgs};
 
@@ -64,11 +65,18 @@ fn connect_during_emit() {
     std::thread::scope(|s| {
         s.spawn(|| {
             // `h` is borrowed for the scope only (the handler is
-            // `Sync` per ADR 0002 Amendment 1).
+            // `Sync` per ADR 0002 Amendment 1). The transient uses the
+            // generation identity (`connect_gen`/`disconnect_gen`, a
+            // plain `u64`) rather than the C `(cb, data)` fn-pointer
+            // identity: Miri gives each function-item coercion a
+            // different address, so `fn_addr_eq` never matches there
+            // and the transient would never be erased (the C-identity
+            // path is covered by the `#[cfg(not(miri))]` vectors in
+            // `signal_proc.rs`).
             let h: &SignalHandler = &h;
             for _ in 0..200 {
-                signal_handler_connect(h, "s", t1_cb2, data_token(0x2000));
-                signal_handler_disconnect(h, "s", t1_cb2, data_token(0x2000));
+                let generation = signal_handler_connect_gen(h, "s", t1_cb2, data_token(0x2000));
+                signal_handler_disconnect_gen(h, "s", generation);
             }
         });
         let mut cd = Calldata::init();
@@ -178,6 +186,9 @@ fn remove_current_q2_nested_emit() {
 // ── T3: destroy the handler while a typed guard is alive (WP-33 ADR) ──
 
 /// The P1-23 typed arguments of the T3 signal (one int, S-002 layout).
+/// `Copy` so the zero-allocation `Signal` handle is `Copy` too (the T4
+/// emitter thread needs a second copy of the same handle).
+#[derive(Clone, Copy)]
 struct I32Args(i64);
 
 impl SignalArgs for I32Args {
@@ -247,4 +258,96 @@ fn destroy_handler_while_guard_alive() {
         1,
         "post-destroy emits/connections are no-ops"
     );
+}
+
+// ── T4: drop a typed guard from another thread mid-emit (WP-33-B1) ────
+
+/// Regression for WP-33-B1 (the Miri-proven use-after-free): a
+/// connection's guard is dropped from **another** thread while the
+/// emitting thread is inside that connection's callback. Before the fix
+/// `signal_handler_signal` did not hold the per-signal lock across the
+/// callback pass (each `cb_count`/`cb_at` took it briefly), so the
+/// cross-thread `signal_handler_disconnect_gen` marked the entry and
+/// returned while the emitter was still inside (or about to make) the
+/// trampoline call, and the drop freed the closure box mid-call (Miri:
+/// "Undefined Behavior: Data race detected between (1) retag write …
+/// and (2) retag read … at signal.rs").
+///
+/// After the fix the emit holds the per-signal re-entrant lock for the
+/// whole pass (C signal.c:298-321), so the cross-thread disconnect
+/// blocks until the pass ends and the box is freed only after the last
+/// invocation.
+///
+/// Deterministic (no sleeps): B's closure signals "running" over a
+/// channel and blocks on a condvar gate; the drop thread drops B's
+/// guard mid-emit; the gate is released afterwards.
+static T4_A_RAN: AtomicUsize = AtomicUsize::new(0);
+static T4_B_RAN: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn drop_connection_cross_thread_mid_emit() {
+    let h = signal_handler_create();
+    assert!(signal_handler_add(&h, I32Args::decl()));
+    let sig = Signal::<I32Args>::new(&h);
+
+    let (b_running_tx, b_running_rx) = mpsc::channel();
+    let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+
+    let _conn_a = sig.connect(|_| {
+        T4_A_RAN.fetch_add(1, SeqCst);
+    });
+    let gate_b = gate.clone();
+    let conn_b = sig.connect(move |_| {
+        T4_B_RAN.fetch_add(1, SeqCst);
+        b_running_tx.send(()).unwrap();
+        let (m, c) = &*gate_b;
+        let released = m.lock().unwrap();
+        drop(c.wait_while(released, |&mut r| !r));
+    });
+
+    std::thread::scope(|s| {
+        // T: the emitter. Post-fix it holds the signal lock for the
+        // whole pass (and B blocks on the gate inside it).
+        let t = s.spawn(move || {
+            sig.emit(&I32Args(1));
+        });
+        // B is running and blocked inside its closure: the emit pass is
+        // in progress. Drop B's guard from the drop thread — its
+        // disconnect must not free the closure box before the in-flight
+        // call has finished.
+        b_running_rx.recv().unwrap();
+        let (dropped_tx, dropped_rx) = mpsc::channel();
+        let d = s.spawn(move || {
+            drop(conn_b);
+            dropped_tx.send(()).unwrap();
+        });
+        // Release B's closure so the pass can finish. (The drop thread
+        // may already be blocked on the signal lock the emitter holds;
+        // it can only proceed once the pass ends.)
+        let (m, c) = &*gate;
+        {
+            let mut released = m.lock().unwrap();
+            *released = true;
+        }
+        c.notify_all();
+        dropped_rx.recv().unwrap(); // the drop completed (no hang, no UB)
+        t.join().unwrap();
+        d.join().unwrap();
+    });
+
+    assert_eq!(T4_A_RAN.load(SeqCst), 1, "A ran once in the emit");
+    assert_eq!(
+        T4_B_RAN.load(SeqCst),
+        1,
+        "B ran once before its guard dropped"
+    );
+    // B's entry is disconnected: the next emit runs only A.
+    sig.emit(&I32Args(2));
+    assert_eq!(T4_A_RAN.load(SeqCst), 2, "A still connected");
+    assert_eq!(
+        T4_B_RAN.load(SeqCst),
+        1,
+        "B disconnected by the cross-thread drop"
+    );
+    assert!(!signal_handler_destroy(&h), "refs 1 → 0: destroyed");
 }

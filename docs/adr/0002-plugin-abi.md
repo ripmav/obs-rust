@@ -192,9 +192,14 @@ No C-ABI-visible change: the amendment fixes the Rust-side contract only.
    address) — and *then* frees the closure — so no C-side connection leaks
    (T2) and no closure box leaks. The handler-level `(cb, data)`-identity
    disconnect is unchanged, and `connect` keeps the C identity dedup of Q-4.
-   Dropping a guard from inside a callback for **another** connection (or from
-   another thread) is well-defined (S-004-R30/R45: marked during the emit,
-   erased at its end, skipped by any nested re-emit). **A guard must not be
+   Dropping a guard from inside a callback for **another** connection is
+   well-defined (S-004-R30/R45: marked during the emit, erased at its end,
+   skipped by any nested re-emit). Dropping a guard **from another thread** is
+   well-defined because the emit holds the per-signal lock across the whole
+   callback pass (C parity, libobs/callback/signal.c:298-321): the cross-thread
+   disconnect blocks on that lock until the pass ends, then erases the entry, so
+   the closure box is never freed while a trampoline call of that entry is in
+   flight (the WP-33-B1 drop UAF, fixed 2026-11-30). **A guard must not be
    dropped from inside its own connected callback** — the drop would free the
    closure object while it is being called (undefined behavior; the trampoline
    borrows the closure for the call — unlike C, where the callback code is

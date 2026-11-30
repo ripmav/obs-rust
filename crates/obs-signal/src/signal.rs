@@ -8,9 +8,14 @@
 //!
 //! Lock shape (as in C): each list is a plain field guarded by its own
 //! `ReentrantMutex<()>` (signal / global) or `Mutex<()>` (handler).
-//! List access goes through helpers that derive a fresh borrow, read or
-//! write, and release it before returning — **no borrow is held across a
-//! callback invocation** (S-004 §9), so nested re-entrancy (R50) is
+//! The per-signal lock is **held for the whole callback pass** (C
+//! signal.c:298-321 — the callbacks run at :305 under it) and released
+//! before the global lock is taken (C :321 → :323). No *Rust borrow*
+//! of a list is held across a callback invocation (each list access
+//! derives a fresh borrow and releases it, the emit copies the callable
+//! fields out before the call, and the per-signal lock lives in its own
+//! `Box` allocation so its guard's reference is disjoint from the
+//! `Signal` state — S-004 §9), so nested re-entrancy (R50) is
 //! well-defined and Miri-clean.
 //!
 //! # Threads (P1-22.3): the lock order, verified
@@ -27,9 +32,16 @@
 //! a nested `handler → global` hold would invert the order above and
 //! deadlock (the loom model found it; the `emitting` counter alone
 //! does not exclude it — the emit check is a stale load, not atomic
-//! with the lock acquisitions). All other lock points are single-lock
-//! (the per-signal lock is taken per op and never held across a
-//! callback, S-004 §7), so no other order edge exists.
+//! with the lock acquisitions). The handler lock is always taken alone
+//! (released before any other lock, as in C `getsignal_locked`); the
+//! per-signal lock is held for the whole callback pass (C
+//! signal.c:298-321) and released before the global lock is acquired
+//! (C :321 → :323), so per-signal and global are never held together on
+//! the emit path. A signal callback's nested emit of a *different*
+//! signal nests per-signal locks in call order — the same exposure as C
+//! (a callback running at signal.c:305 under its signal's mutex may take
+//! another signal's mutex); the loom model below has one signal and
+//! cannot see a two-signal cycle, and C carries the same one.
 //!
 //! Verification: `tests/signal_loom.rs` model-checks this exact lock
 //! structure with loom (connect / disconnect from another thread
@@ -45,9 +57,16 @@
 //! S-004 Q-2 remove_current-during-nested-emit case).
 //!
 //! Safe deviations from the C reference (documented, all "safer than C"):
-//! - A handler whose refs reach 0 **during an emit** is marked dead and
-//!   its lists are cleared when the outermost emit finishes; later calls
-//!   are no-ops (C would dereference freed memory).
+//! - A handler whose refs reach 0 is marked dead and its lists are
+//!   cleared when no emit is in progress (or, if one is, when the
+//!   outermost emit finishes — the emit side is then safe where C would
+//!   dereference freed memory). Destroying a handler **while an emit of
+//!   it is running** is nevertheless forbidden by the caller contract
+//!   (ADR 0002 Amendment 1): the guard side is not covered by the
+//!   deferred free — a typed guard dropped after such a destroy bails in
+//!   `find_signal` on `dead` without marking its entry, and the drop
+//!   then frees the closure box while the in-flight emit may still
+//!   invoke it (the same UAF class as WP-33-B1, via the destroy path).
 //! - `signal_handler_remove_current` resolves the stored
 //!   `(handler, signal index, cb index, generation)` instead of a raw
 //!   pointer into darray memory (C is UB after a realloc/free; the
@@ -136,7 +155,18 @@ struct Signal {
     /// (Q-1 append-during-emit). Guarded by `lock`.
     cbs: Vec<Box<Cb>>,
     /// RECURSIVE lock (S-004-R50); guards `cbs` and `signalling`.
-    lock: ReentrantMutex<()>,
+    ///
+    /// In a **separate `Box` allocation** (not an inline field): the
+    /// emit holds its guard across the whole callback pass (C
+    /// signal.c:298-321), and a `ReentrantMutexGuard` keeps a `&` to
+    /// the lock itself. If the lock were inline, a cross-thread
+    /// disconnect's `&mut *sp` — the whole-`Signal` unique retag it
+    /// takes *before* it blocks on the lock — would invalidate that
+    /// reference's stacked-borrows tag, and the guard's drop would use
+    /// the dead tag (WP-33-B1, the Miri-proven drop UAF). With the
+    /// lock in its own allocation, whole-`Signal` retags never touch
+    /// it, so the guard can be held across the pass.
+    lock: Box<ReentrantMutex<()>>,
     /// Boolean, **not** a counter (Q-3).
     signalling: bool,
 }
@@ -198,54 +228,27 @@ unsafe impl Sync for SignalHandler {}
 // ── List helpers (fresh borrow per call; never held across a callback) ──
 
 unsafe fn cb_count(sp: *const Signal) -> usize {
-    // SAFETY: `sp` points to a live `Signal` (caller contract); fresh borrow, the lock is taken inside and never held across a callback.
-    let s = unsafe { &*sp };
-    let _g = s.lock.lock();
-    s.cbs.len()
-}
-
-unsafe fn cb_at(sp: *const Signal, i: usize) -> Option<(SignalCallback, *mut c_void, u64)> {
-    // SAFETY: `sp` points to a live `Signal` (caller contract); fresh borrow, the lock is taken inside and never held across a callback.
-    let s = unsafe { &*sp };
-    let _g = s.lock.lock();
-    s.cbs
-        .get(i)
-        .filter(|c| !c.remove)
-        .map(|c| (c.cb, c.data, c.generation))
+    // SAFETY: `sp` is live (caller contract); the re-entrant lock is taken here.
+    let _g = unsafe { (*sp).lock.lock() };
+    // SAFETY: `sp` is live; only `cbs` is read — never the immutable `name`
+    // that other threads' `find_signal` reads under the handler lock.
+    unsafe { (*sp).cbs.len() }
 }
 
 unsafe fn cb_mark(sp: *mut Signal, i: usize, generation: u64) -> bool {
-    // SAFETY: `sp` points to a live `Signal` and the caller holds its re-entrant lock (exclusive access); fresh borrow, never held across a callback.
-    let s = unsafe { &mut *sp };
-    let _g = s.lock.lock();
-    if i < s.cbs.len() && s.cbs[i].generation == generation {
-        s.cbs[i].remove = true;
+    // SAFETY: `sp` is live; the re-entrant lock is taken here (re-taken by
+    // the emit thread that calls this from a callback).
+    let _g = unsafe { (*sp).lock.lock() };
+    // SAFETY: `sp` is live; field-level mutable access to `cbs` only — not a
+    // whole-`Signal` `&mut *sp`, which would retag the immutable `name` and
+    // race another thread's `find_signal` name read (handler lock).
+    let cbs = unsafe { &mut (*sp).cbs };
+    if i < cbs.len() && cbs[i].generation == generation {
+        cbs[i].remove = true;
         true
     } else {
         false
     }
-}
-
-/// Erase entry `i` if marked `remove`; returns `true` if it was a
-/// `keep_ref` entry.
-unsafe fn cb_erase_marked(sp: *mut Signal, i: usize) -> bool {
-    // SAFETY: `sp` points to a live `Signal` and the caller holds its re-entrant lock (exclusive access); fresh borrow, never held across a callback.
-    let s = unsafe { &mut *sp };
-    let _g = s.lock.lock();
-    if i < s.cbs.len() && s.cbs[i].remove {
-        let keep = s.cbs[i].keep_ref;
-        s.cbs.remove(i);
-        keep
-    } else {
-        false
-    }
-}
-
-unsafe fn cb_set_signalling(sp: *mut Signal, v: bool) {
-    // SAFETY: `sp` points to a live `Signal` and the caller holds its re-entrant lock (exclusive access); fresh borrow, never held across a callback.
-    let s = unsafe { &mut *sp };
-    let _g = s.lock.lock();
-    s.signalling = v;
 }
 
 // ── S-004-R01/R02: lifecycle ────────────────────────────────────────────
@@ -369,7 +372,7 @@ fn signal_handler_add_parsed(h: &SignalHandler, decl: Decl) -> bool {
             (*h.inner.state.signals.get()).push(Box::new(Signal {
                 name,
                 cbs: vec![],
-                lock: ReentrantMutex::new(()),
+                lock: Box::new(ReentrantMutex::new(())),
                 signalling: false,
             }))
         };
@@ -433,17 +436,22 @@ pub fn signal_handler_connect(h: &SignalHandler, sig: &str, cb: SignalCallback, 
         return;
     };
     let generation = h.inner.generation.fetch_add(1, SeqCst);
-    // SAFETY: the signal's re-entrant lock is taken inside; `sp` points to a live `Signal` found above.
+    // SAFETY: `sp` points to a live `Signal` found above. The lock is
+    // acquired **before** any `cbs` access (it lives in its own `Box`,
+    // disjoint from `cbs`), so a cross-thread caller blocks on the lock
+    // until an in-progress emit's pass ends (C signal.c:260); a
+    // whole-`Signal` `&mut *sp` before the lock would retag `cbs` and
+    // race the emitter's in-pass access (WP-33-B1).
     unsafe {
-        let s = &mut *sp;
-        let _sl = s.lock.lock();
-        if s.cbs
+        let _sl = (*sp).lock.lock();
+        if (*sp)
+            .cbs
             .iter()
             .any(|c| std::ptr::fn_addr_eq(c.cb, cb) && c.data == data)
         {
             return;
         }
-        s.cbs.push(Box::new(Cb {
+        (*sp).cbs.push(Box::new(Cb {
             cb,
             data,
             remove: false,
@@ -470,11 +478,11 @@ pub fn signal_handler_connect_ref(
     };
     h.inner.refs.fetch_add(1, SeqCst);
     let generation = h.inner.generation.fetch_add(1, SeqCst);
-    // SAFETY: the signal's re-entrant lock is taken inside; `sp` points to a live `Signal` found above.
+    // SAFETY: `sp` points to a live `Signal` found above; the lock is
+    // acquired before any `cbs` access (see `signal_handler_connect`).
     unsafe {
-        let s = &mut *sp;
-        let _sl = s.lock.lock();
-        s.cbs.push(Box::new(Cb {
+        let _sl = (*sp).lock.lock();
+        (*sp).cbs.push(Box::new(Cb {
             cb,
             data,
             remove: false,
@@ -529,23 +537,27 @@ pub fn signal_handler_disconnect(
     let Some(sp) = find_signal(h, sig) else {
         return; // no log (R30)
     };
-    // SAFETY: the signal's re-entrant lock is taken inside; `sp` points to a live `Signal` found above.
+    // SAFETY: `sp` points to a live `Signal` found above. The lock is
+    // acquired **before** any `cbs` access (see `signal_handler_connect`);
+    // the `cbs` borrow is scoped to end before `destroy()` can run.
     unsafe {
-        let s = &mut *sp;
-        let _sl = s.lock.lock();
-        let Some(i) = s
-            .cbs
-            .iter()
-            .position(|c| std::ptr::fn_addr_eq(c.cb, cb) && c.data == data)
-        else {
-            return;
+        let _sl = (*sp).lock.lock();
+        let keep_ref = {
+            let cbs = &mut (*sp).cbs;
+            let Some(i) = cbs
+                .iter()
+                .position(|c| std::ptr::fn_addr_eq(c.cb, cb) && c.data == data)
+            else {
+                return;
+            };
+            if (*sp).signalling {
+                cbs[i].remove = true;
+                return;
+            }
+            let keep = cbs[i].keep_ref;
+            cbs.remove(i);
+            keep
         };
-        if s.signalling {
-            s.cbs[i].remove = true;
-            return;
-        }
-        let keep_ref = s.cbs[i].keep_ref;
-        s.cbs.remove(i);
         drop(_sl);
         if keep_ref && h.inner.refs.fetch_sub(1, SeqCst) == 1 {
             h.inner.destroy();
@@ -578,17 +590,18 @@ pub fn signal_handler_connect_gen(
         return 0;
     };
     let generation = h.inner.generation.fetch_add(1, SeqCst);
-    // SAFETY: the signal's re-entrant lock is taken inside; `sp` points to a live `Signal` found above.
+    // SAFETY: `sp` points to a live `Signal` found above; the lock is
+    // acquired before any `cbs` access (see `signal_handler_connect`).
     unsafe {
-        let s = &mut *sp;
-        let _sl = s.lock.lock();
-        if s.cbs
+        let _sl = (*sp).lock.lock();
+        if (*sp)
+            .cbs
             .iter()
             .any(|c| std::ptr::fn_addr_eq(c.cb, cb) && c.data == data)
         {
             return generation; // Q-4 dedup: inert generation
         }
-        s.cbs.push(Box::new(Cb {
+        (*sp).cbs.push(Box::new(Cb {
             cb,
             data,
             remove: false,
@@ -606,19 +619,24 @@ pub fn signal_handler_disconnect_gen(h: &SignalHandler, sig: &str, generation: u
     let Some(sp) = find_signal(h, sig) else {
         return;
     };
-    // SAFETY: the signal's re-entrant lock is taken inside; `sp` points to a live `Signal` found above.
+    // SAFETY: `sp` points to a live `Signal` found above. The lock is
+    // acquired **before** any `cbs` access (see `signal_handler_connect`);
+    // the `cbs` borrow is scoped to end before `destroy()` can run.
     unsafe {
-        let s = &mut *sp;
-        let _sl = s.lock.lock();
-        let Some(i) = s.cbs.iter().position(|c| c.generation == generation) else {
-            return;
+        let _sl = (*sp).lock.lock();
+        let keep_ref = {
+            let cbs = &mut (*sp).cbs;
+            let Some(i) = cbs.iter().position(|c| c.generation == generation) else {
+                return;
+            };
+            if (*sp).signalling {
+                cbs[i].remove = true;
+                return;
+            }
+            let keep = cbs[i].keep_ref;
+            cbs.remove(i);
+            keep
         };
-        if s.signalling {
-            s.cbs[i].remove = true;
-            return;
-        }
-        let keep_ref = s.cbs[i].keep_ref;
-        s.cbs.remove(i);
         drop(_sl);
         if keep_ref && h.inner.refs.fetch_sub(1, SeqCst) == 1 {
             h.inner.destroy();
@@ -764,20 +782,52 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
     h.inner.emitting.fetch_add(1, SeqCst);
     let handler = NonNull::from(h);
 
-    // SAFETY: the signal's re-entrant lock is held by the caller; fresh borrow, never held across a callback.
-    unsafe { cb_set_signalling(sp, true) };
+    // The per-signal re-entrant lock is held across the **whole**
+    // callback pass — C signal.c:298-321 (the lock is taken at :298,
+    // the callbacks run at :305 under it, the marked entries are
+    // erased at :310-318, and it is released at :321, *before* the
+    // global lock is taken at :323). This closes the WP-33-B1 drop
+    // UAF: a cross-thread `signal_handler_disconnect_gen` blocks on
+    // this lock until the pass ends, so a `Connection` guard's drop
+    // can never free the closure box while a trampoline call of that
+    // entry is in flight. A same-signal re-emit from a callback stays
+    // legal (re-entrant, S-004-R50).
+    // SAFETY: `sp` is the live signal found above; the lock is taken here
+    // and held across the whole per-signal pass (see module docs).
+    let _sl = unsafe { (*sp).lock.lock() };
+
+    // SAFETY: `sp` is the live signal found above; the pass holds the
+    // per-signal lock (above), so the direct field accesses are
+    // exclusive except for same-thread re-entrant re-takes, which the
+    // lock serializes. No Rust borrow of the `cbs` list is held across
+    // a callback: each access is a fresh raw-pointer deref, and the
+    // callable fields are copied out before the invocation.
+    unsafe { (*sp).signalling = true };
     let mut removed_keep_refs = 0usize;
     // R41.2 / Q-1: index loop, length re-read every iteration — entries
     // appended during the emit are reached by this emit.
     let mut i = 0usize;
     loop {
-        // SAFETY: the signal's re-entrant lock is held by the caller; fresh borrow, never held across a callback.
-        let n = unsafe { cb_count(sp) };
+        // SAFETY: `sp` is live; the pass holds the per-signal lock (above),
+        // so the read is exclusive (same-thread re-entrant re-takes are
+        // serialized by the lock).
+        let n = unsafe { (*sp).cbs.len() };
         if i >= n {
             break;
         }
-        // SAFETY: the signal's re-entrant lock is held by the caller; fresh borrow, never held across a callback.
-        if let Some((f, data, generation)) = unsafe { cb_at(sp, i) } {
+        // Copy the callable fields out: no reference into the `cbs`
+        // Vec is held across the callback invocation (module docs).
+        let entry = {
+            // SAFETY: `sp` is live; the pass holds the per-signal lock, so the
+            // read is exclusive; the callable fields are `Copy` and copied out
+            // before the borrow ends, so no reference into `cbs` outlives this
+            // block (and never crosses a callback invocation).
+            let cbs = unsafe { &(*sp).cbs };
+            cbs.get(i)
+                .filter(|c| !c.remove)
+                .map(|c| (c.cb, c.data, c.generation))
+        };
+        if let Some((f, data, generation)) = entry {
             CURRENT_CB.set(Some(Current {
                 handler,
                 sig_idx,
@@ -794,18 +844,38 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
         }
         i += 1;
     }
-    // R41.3: erase marked entries, back to front.
-    // SAFETY: the signal's re-entrant lock is held by the caller; fresh borrow, never held across a callback.
-    let mut j = unsafe { cb_count(sp) };
+    // R41.3: erase marked entries, back to front (still under the lock).
+    // SAFETY: `sp` is live; the pass holds the per-signal lock, so the read
+    // is exclusive.
+    let mut j = unsafe { (*sp).cbs.len() };
     while j > 0 {
         j -= 1;
-        // SAFETY: the signal's re-entrant lock is held by the caller; fresh borrow, never held across a callback.
-        if unsafe { cb_erase_marked(sp, j) } {
-            removed_keep_refs += 1;
+        // Copy the decision flags out before the remove.
+        let (marked, keep) = {
+            // SAFETY: `sp` is live; the pass holds the per-signal lock, so the
+            // read is exclusive; the flags are `Copy` and copied out before the
+            // borrow ends.
+            let cbs = unsafe { &(*sp).cbs };
+            cbs.get(j)
+                .map(|c| (c.remove, c.keep_ref))
+                .unwrap_or((false, false))
+        };
+        if marked {
+            if keep {
+                removed_keep_refs += 1;
+            }
+            // SAFETY: `sp` is live and `j` is in bounds (the loop bound is
+            // the current `cbs.len()`); the pass holds the per-signal lock.
+            unsafe { (*sp).cbs.remove(j) };
         }
     }
-    // SAFETY: the signal's re-entrant lock is held by the caller; fresh borrow, never held across a callback.
-    unsafe { cb_set_signalling(sp, false) }; // boolean, Q-3
+    // SAFETY: `sp` is live; the pass holds the per-signal lock, so the write
+    // is exclusive; a same-thread re-entrant emit re-takes the lock before
+    // reading it again.
+    unsafe { (*sp).signalling = false }; // boolean, Q-3
+    // `_sl` drops here: the per-signal lock is released **before** the
+    // global pass (C signal.c:321 → :323) — the two locks are never
+    // held together on the emit path.
 
     // R41.5: global pass under the recursive global lock. Copy every
     // callable field out of the record before the invocation — no

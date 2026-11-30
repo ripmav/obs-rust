@@ -23,26 +23,39 @@
 //!
 //! # Drop ordering (why `Drop` is sound)
 //!
-//! After `signal_handler_disconnect_gen(h, sig, generation)` returns —
-//! the guard disconnects its exact entry, by the generation from
+//! The emit holds the signal's re-entrant lock across the **whole**
+//! callback pass (C signal.c:298-321), and every callback invocation
+//! happens under that lock. So after
+//! `signal_handler_disconnect_gen(h, sig, generation)` returns — the
+//! guard disconnects its exact entry, by the generation from
 //! [`signal_handler_connect_gen`] — no thread can invoke `(cb, data)`
 //! again:
 //!
 //! - If `sig` is not emitting, the entry is erased under the signal's
-//!   re-entrant lock; every callback invocation happens under that
-//!   lock, so nothing is invoked after the erase (S-004-R30).
-//! - If `sig` is emitting (re-entrant lock held by the emitting thread
-//!   `T`), the entry is only marked `remove`. `T` reaches each entry
-//!   at most once per emit pass, skips marked entries (S-004-R45), and
-//!   nested re-emits of the same signal (R50) run on `T` under the
-//!   same lock, so a marked entry is never re-invoked; the erase lands
-//!   at the end of the outermost emit. A disconnect from another
-//!   thread blocks on the signal lock until that emit finishes and
-//!   then takes the first case.
+//!   re-entrant lock; since every callback invocation happens under
+//!   that same lock, nothing can be invoked after the erase
+//!   (S-004-R30).
+//! - If `sig` is emitting, the emitting thread `T` holds the re-entrant
+//!   lock for the whole pass. A disconnect from **another** thread
+//!   blocks on that lock until `T`'s pass ends (C
+//!   `signal_handler_disconnect` blocks at signal.c:260 for the same
+//!   reason), at which point `signalling` is `false` and the entry is
+//!   erased — after the last possible invocation. A disconnect from `T`
+//!   itself (re-entrant — dropping *another* connection from inside a
+//!   callback) sees `signalling == true` and only marks `remove`; `T`
+//!   reaches each entry at most once per pass, skips marked entries
+//!   (S-004-R45), and nested re-emits of the same signal (R50) run on
+//!   `T` under the same lock, so a marked entry is never re-invoked;
+//!   the erase lands at the end of the outermost pass, still under the
+//!   lock.
 //!
 //! The closure box is therefore freed only after its last possible
 //! invocation (and never from inside the closure's own call — see the
-//! `Connection` docs).
+//! `Connection` docs). The cross-thread case is pinned by
+//! `tests/signal_threads.rs` (`drop_connection_cross_thread_mid_emit`,
+//! Miri-verified: before the fix the disconnect's whole-`Signal`
+//! retag invalidated the emit's guard tag and the drop freed the box
+//! mid-call — the WP-33-B1 UB).
 //!
 //! # Allocation behaviour (tenet T6)
 //!

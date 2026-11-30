@@ -68,6 +68,7 @@ fn val<'a>(line: &'a str, key: &str) -> &'a str {
 }
 
 #[test]
+#[cfg_attr(miri, ignore)] // reads the committed golden file (Miri isolation blocks `open`); runs in the plain test job
 fn calldata_matches_c_refdump_golden() {
     let text = std::fs::read_to_string(GOLDEN).expect("committed data golden");
     let lines = calldata_section(&text);
