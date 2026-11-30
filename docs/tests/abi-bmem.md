@@ -31,7 +31,10 @@ ADR 0005 Amendment 1: every `unsafe` block carries a `SAFETY:` comment.
 
 - `run.sh check bmem`: 4 ok + 1 skip (`02-realloc`, known C reference
   bug, `known-c-bugs.txt`).
-- `run.sh swap bmem`: 4 ok + 1 skip — byte-identical to the C vectors.
+- `run.sh swap bmem`: 5/5 ok — byte-identical to the C vectors. (The
+  `02-realloc` skip no longer applies in swap mode: since the skip rule
+  is mode-aware (WP-27 bug round, 2026-11-30), the spec-ideal vector is
+  diffed against the Rust allocator there.)
 - cbindgen header diff: `util/bmem.h` 6/6 (the 92/92 total).
 - The `cargo test` allocator stand-ins in `abi_cf_lexer` are removed —
   the tests now link the real bridge (the `abi_common` imports resolve

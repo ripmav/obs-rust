@@ -63,7 +63,7 @@
 
 use std::cell::Cell;
 use std::cell::UnsafeCell;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
@@ -129,7 +129,9 @@ struct GlobalCb {
 
 #[allow(clippy::vec_box)]
 struct Signal {
-    name: String,
+    /// NUL-terminated: the C boundary (`global_signal_callback_t`'s
+    /// `const char *signal`) hands this pointer to C readers.
+    name: CString,
     /// `Vec<Box<Cb>>`: each entry's allocation is stable across pushes
     /// (Q-1 append-during-emit). Guarded by `lock`.
     cbs: Vec<Box<Cb>>,
@@ -348,15 +350,17 @@ pub fn signal_handler_add(h: &SignalHandler, signal_decl: &str) -> bool {
 }
 
 fn signal_handler_add_parsed(h: &SignalHandler, decl: Decl) -> bool {
-    let name = decl.name.clone();
+    // A parsed signal name is a C identifier (the lexer never accepts a
+    // NUL byte), so the CString conversion cannot fail.
+    let name = CString::new(decl.name).expect("signal names are C identifiers");
     {
         let _hl = h.inner.handler_lock.lock().unwrap();
         // SAFETY: the handler lock is held above; the `UnsafeCell` access is exclusive.
         let signals = unsafe { &*h.inner.state.signals.get() };
-        if signals.iter().any(|s| s.name == name) {
+        if signals.iter().any(|s| s.name.as_bytes() == name.as_bytes()) {
             crate::log::emit(
                 crate::log::LOG_WARNING,
-                &format!("Signal declaration '{name}' exists"),
+                &format!("Signal declaration '{}' exists", name.to_string_lossy()),
             );
             return false;
         }
@@ -414,7 +418,7 @@ fn find_signal(h: &SignalHandler, sig: &str) -> Option<*mut Signal> {
     let signals = unsafe { &*h.inner.state.signals.get() };
     signals
         .iter()
-        .position(|s| s.name == sig)
+        .position(|s| s.name.as_bytes() == sig.as_bytes())
         .map(|i| Box::as_ptr(&signals[i]).cast_mut())
 }
 
@@ -746,7 +750,10 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
         let _hl = h.inner.handler_lock.lock().unwrap();
         // SAFETY: the handler lock is held above; the `UnsafeCell` access is exclusive.
         let signals = unsafe { &*h.inner.state.signals.get() };
-        let sig_idx = match signals.iter().position(|s| s.name == sig) {
+        let sig_idx = match signals
+            .iter()
+            .position(|s| s.name.as_bytes() == sig.as_bytes())
+        {
             Some(i) => i,
             None => return, // R40: undeclared — no globals either
         };
@@ -822,10 +829,16 @@ pub fn signal_handler_signal(h: &SignalHandler, sig: &str, params: &mut Calldata
                     entry: i,
                     generation,
                 }));
-                // Pointer into the signal's name (stable allocation);
-                // the borrow of the `name` field ends with this statement.
-                // SAFETY: `sp` is a live global callback signal found above; its name is a live C string.
-                let sig_name = unsafe { (*sp).name.as_ptr() };
+                // NUL-terminated pointer into the signal's name (stable
+                // Box allocation); `global_signal_callback_t` receives a
+                // `const char *`. WP-27 bug round (B2): a bare `String`
+                // buffer was handed out here — C readers (printf/strlen)
+                // ran past its end until the name was stored as a `CString`.
+                // `as_bytes_with_nul` (not `CString::as_ptr`, which is
+                // `*const c_char` — `u8` on aarch64, `i8` on x86_64) keeps
+                // the pointer `*const u8` across targets.
+                // SAFETY: `sp` is a live signal found above; `name` is a CString, so the buffer is NUL-terminated.
+                let sig_name = unsafe { (*sp).name.as_bytes_with_nul().as_ptr() };
                 // SAFETY: `f` is the stored C callback (live for the duration of the emission); `sig_name` is a live C string.
                 unsafe { (f)(data, sig_name, params as *mut Calldata) };
                 CURRENT_GLOBAL.set(None);

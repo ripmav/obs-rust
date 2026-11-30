@@ -5,7 +5,10 @@
 # every state line (vstate/vdump) agrees.
 #
 # run.sh still builds and runs the runner (a crash still fails) but skips the
-# diff and reports `skip <area>/<name> (racy C reference runner)`.
+# diff and reports `skip <area>/<name> (racy C reference runner)` — only
+# while the C reference actually executes for the area (the same
+# mode-aware rule as known-c-bugs.txt): if a later WP puts video-io.c /
+# audio-io.c into the swap set, the entries retire automatically.
 #
 # Proper fix (with the P1-14 avio porting WP, wave 3): gate the io thread's
 # printing to the driver thread (lockstep), regenerate the affected vectors.

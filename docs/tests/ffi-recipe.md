@@ -43,7 +43,10 @@ Total: 31/31 C-exported functions bridged.
   `text_lookup_create` symbol); a full libobs configure needs the complete
   OBS dependency set (FFmpeg 8, …) and is not runnable on this host.
 
-Known pre-existing conformance differences (unrelated to the bridges,
-also present in normal C mode on this host): `bmem/02-realloc` (suite
-bug), `lexer/03-strref-cmp` (aarch64 `c_char` sign), `signal/08`,
-`signal/14` (C-only paths).
+Known pre-existing conformance differences (unrelated to the bridges;
+these are C-reference defects allowlisted in `known-c-bugs.txt` for check
+mode, where the buggy C code still runs — in swap mode these areas diff
+byte-identical against the committed vectors, WP-27 bug round 2026-11-30):
+`bmem/02-realloc` (POSIX `a_realloc` alignment hack),
+`lexer/03-strref-cmp` (aarch64 `c_char` sign), `signal/08`, `signal/14`
+(C `da_find` padding memcmp).

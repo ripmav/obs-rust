@@ -7,10 +7,21 @@
 # match depends on host details (stack garbage, allocator layout).
 #
 # Effect in run.sh: the runner is still BUILT and RUN (a crash still fails
-# the check); only the output diff is skipped, reported as `skip <area>/<script>`.
+# the check); the output diff is skipped, reported as `skip <area>/<script>` —
+# but only while the C reference actually executes for the area (check mode,
+# or swap mode where the area's under-test C sources were not swapped):
+# once the Rust staticlib replaces the under-test sources in swap mode, the
+# committed spec-ideal vector MUST hold (WP-27 bug round: an unconditional
+# skip let `swap signal` hide a non-NUL-terminated global-callback name,
+# WP-27-B2).
 #
 # Remove an entry once the C bug is fixed upstream or the area's C sources
-# are fully replaced by the Rust staticlib in swap mode.
+# are fully replaced by the Rust staticlib in swap mode. WP-27 bug round
+# (2026-11-30): the under-test C sources of the three entries below (bmem.c;
+# callback/{calldata,decl,proc,signal}.c) ARE in the swap set, so their
+# swap-mode effect is already void under the rule above. They stay for
+# check mode, which still runs the buggy C reference: without the skip the
+# check diff fails for all three (verified 2026-11-30).
 #
 # signal/08-global-callbacks: signal_handler_connect_global/disconnect_global
 #   da_find() memcmps the whole struct global_callback_info (32 bytes), of
