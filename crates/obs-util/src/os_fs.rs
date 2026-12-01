@@ -93,7 +93,8 @@ pub fn os_fopen(path: &CStr, mode: &CStr) -> *mut c_void {
     #[cfg(windows)]
     {
         // C (platform.c): os_utf8_to_wcs_ptr(path) -> os_wfopen(wpath, mode)
-        let cps = crate::utf8::os_utf8_to_wcs_ptr(strip_utf8_bom(path.to_bytes()), None);
+        let cps =
+            crate::utf8::os_utf8_to_wcs_ptr(crate::utf8::strip_utf8_bom(path.to_bytes()), None);
         // the converter's trailing 0 is the `wide` contract's terminator
         os_wfopen(&cps[..cps.len() - 1], mode)
     }
@@ -120,7 +121,7 @@ pub fn os_wfopen(wide: &[u32], mode: &CStr) -> *mut c_void {
         let mut wpath = to_wide(wide);
         wpath.push(0); // the `wide` contract excludes the terminating 0
         let wmode = to_wide(&crate::utf8::os_utf8_to_wcs_ptr(
-            strip_utf8_bom(mode.to_bytes()),
+            crate::utf8::strip_utf8_bom(mode.to_bytes()),
             None,
         ));
         // SAFETY: `wpath`/`wmode` are NUL-terminated UTF-16 strings for the call; `_wfopen` returns a valid `FILE *` or NULL (the opaque C FILE stays in the C shape for the caller).
@@ -156,24 +157,16 @@ fn to_wide(cps: &[u32]) -> Vec<u16> {
 /// converter's C-parity), so the WinAPI call fails like the reference.
 /// A leading UTF-8 BOM is stripped first: the C Windows `utf8_to_wchar`
 /// removes it (`has_utf8_bom`, utf8.c) while the shared S-023 nix
-/// converter does not (S-023-R23 parity, WP-30 bug audit S1(a)).
+/// converter does not (S-023-R23 parity, WP-30 bug audit S1(a) —
+/// closed by the WP-38 bug fix: the strip now lives in the shared
+/// `crate::utf8::strip_utf8_bom` and covers every Windows
+/// UTF-8→UTF-16 site).
 #[cfg(windows)]
 fn cstr_to_wide(c: &CStr) -> Vec<u16> {
     to_wide(&crate::utf8::os_utf8_to_wcs_ptr(
-        strip_utf8_bom(c.to_bytes()),
+        crate::utf8::strip_utf8_bom(c.to_bytes()),
         None,
     ))
-}
-
-/// Strip a leading UTF-8 BOM (`EF BB BF`) — the C Windows `utf8_to_wchar`
-/// semantics (`has_utf8_bom`, utf8.c) for the byte-level fs calls.
-#[cfg(windows)]
-fn strip_utf8_bom(b: &[u8]) -> &[u8] {
-    if b.len() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf {
-        &b[3..]
-    } else {
-        b
-    }
 }
 
 /// S-023-R70 `os_mkdir(path)`: unix — `mkdir(path, 0755)` (before umask).

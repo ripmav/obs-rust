@@ -543,9 +543,11 @@ pub fn os_set_thread_name(name: &[u8]) {
         // `__try`/`__except` + `RaiseException(0x406D1388)` VS-debugger
         // trick (the `NO_SEH_MINGW` dual branch) is omitted: S-061 R05
         // pins `SetThreadDescription` as the mechanism, and Rust cannot
-        // emit SEH.
+        // emit SEH. The C `os_utf8_to_wcs_ptr` goes through the Windows
+        // `utf8_to_wchar`, which strips a leading BOM (`has_utf8_bom`,
+        // utf8.c — WP-38 bug audit B1); the NUL cut is the C `strlen`.
         let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-        let wide: Vec<u16> = String::from_utf8_lossy(&name[..end])
+        let wide: Vec<u16> = String::from_utf8_lossy(crate::utf8::strip_utf8_bom(&name[..end]))
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();
@@ -993,6 +995,14 @@ mod tests {
         assert_eq!(worker_name_windows("hello"), Some("hello".to_string()));
         let long = "abcdefghijklmnopqrst"; // 20 chars: no 15-byte cap
         assert_eq!(worker_name_windows(long), Some(long.to_string()));
+        // a leading BOM is stripped before the wide conversion (the C
+        // Windows `utf8_to_wchar` does, `has_utf8_bom` — WP-38 bug
+        // audit B1): without the strip the description would carry a
+        // U+FEFF prefix
+        assert_eq!(
+            worker_name_windows("\u{feff}hello"),
+            Some("hello".to_string())
+        );
         // the empty name is accepted (R05: best-effort, never fails)
         os_set_thread_name(b"");
     }
