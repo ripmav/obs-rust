@@ -22,7 +22,11 @@
 //! - the `profile_start`/`profile_end` around `frame_collect` (self-
 //!   profiling, not observable through the vectors) is not ported;
 //! - `reset_video` with `fps_den == 0` (C: the double division is inf and
-//!   the `uint64_t` cast is UB): the port saturates to `sample_capacity = 0`.
+//!   the `uint64_t` cast is UB, C crashes too): the port's `fps = inf` makes
+//!   `(fps * 5.0) as u64` saturate to `u64::MAX`, so the first entry
+//!   allocation aborts with `capacity overflow` — crash-vs-crash parity with
+//!   the C UB (documented deviation). Note the distinct `fps_num == 0` path,
+//!   where `fps = 0` genuinely yields `sample_capacity = 0`.
 //!
 //! Pitfalls pinned: Q-7 (the history lags one frame behind and a zero tick
 //! means "no data"), Q-2 (`fill_result` returns false with a zeroed result
@@ -337,7 +341,9 @@ pub fn gpu_enable(enable: bool) {
 pub fn reset_video(fps_num: u32, fps_den: u32) {
     let fps = (fps_num as f64 / fps_den as f64).ceil();
     // C: `(uint64_t)(fps * 5)`; `fps_den == 0` is C-UB (inf) — the port
-    // saturates to 0 (documented deviation).
+    // saturates to u64::MAX and the first entry allocation aborts
+    // (crash-vs-crash parity with the C UB, documented deviation; the
+    // `fps_num == 0` case genuinely yields capacity 0).
     let capacity = (fps * 5.0) as u64;
     let b = backend();
     let mut state = STATE.lock().unwrap();
