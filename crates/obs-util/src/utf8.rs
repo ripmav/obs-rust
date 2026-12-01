@@ -339,6 +339,26 @@ pub fn os_wcs_to_utf8_ptr(input: &[u32], len: Option<usize>) -> Vec<u8> {
     buf
 }
 
+/// Strip a leading UTF-8 BOM (`EF BB BF`) from `b` — the C Windows
+/// `utf8_to_wchar` semantics ("prevent bom from being used in the
+/// string", `has_utf8_bom`, `libobs/util/utf8.c`). Applied by every
+/// Windows UTF-8→UTF-16 site before the conversion (the os_fs Windows
+/// calls — WP-30 bug audit S1(a); the threading/pipe/dl Windows calls —
+/// WP-38 bug audit B1). The BOM is a complete 3-byte sequence at the
+/// very start; a partial prefix (fewer than 3 bytes) or a BOM at any
+/// other position is left untouched. (The S-023 `UTF8_SKIP_BOM` flag is
+/// a different mechanism: it drops the BOM code point anywhere the
+/// decoder sees it, on both platforms; the Windows reference strips
+/// the leading bytes unconditionally.)
+#[must_use]
+pub fn strip_utf8_bom(b: &[u8]) -> &[u8] {
+    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+        &b[3..]
+    } else {
+        b
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +374,26 @@ mod tests {
     }
     fn enc_size(input: &[u32], insize: Option<usize>, flags: u32) -> usize {
         wchar_to_utf8(input, insize, flags, None)
+    }
+
+    // --- the C Windows BOM strip (has_utf8_bom, utf8.c) ---
+
+    #[test]
+    fn s_strip_utf8_bom() {
+        // a leading BOM is stripped (the C "prevent bom from being used
+        // in the string")
+        assert_eq!(strip_utf8_bom(b"\xEF\xBB\xBFhello"), b"hello");
+        assert_eq!(strip_utf8_bom(b"\xEF\xBB\xBF"), b"");
+        // no BOM: unchanged
+        assert_eq!(strip_utf8_bom(b"hello"), b"hello");
+        assert_eq!(strip_utf8_bom(b""), b"");
+        // a partial BOM is not a BOM (has_utf8_bom needs all 3 bytes)
+        assert_eq!(strip_utf8_bom(b"\xEF\xBB"), b"\xEF\xBB");
+        assert_eq!(strip_utf8_bom(b"\xEF\xBB\xBFA"), b"A");
+        // a BOM that is not leading is not stripped; a doubled BOM
+        // leaves the second one
+        assert_eq!(strip_utf8_bom(b"a\xEF\xBB\xBFb"), b"a\xEF\xBB\xBFb");
+        assert_eq!(strip_utf8_bom(b"\xEF\xBB\xBF\xEF\xBB\xBF"), b"\xEF\xBB\xBF");
     }
 
     // --- decode, valid forms (R02, R07, R11, Q-1) ---

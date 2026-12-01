@@ -117,7 +117,14 @@ pub fn os_dlopen(path: &str) -> Option<OsLibrary> {
     } else {
         format!("{name}.dll")
     };
-    // C: os_utf8_to_wcs_ptr (NUL-terminated UTF-16)
+    // C: os_utf8_to_wcs_ptr (NUL-terminated UTF-16) — the Windows
+    // `utf8_to_wchar` strips a leading BOM (`has_utf8_bom`, utf8.c —
+    // WP-38 bug audit B1; without it `LoadLibraryExW` fails on the
+    // BOM-prefixed name). The strip is at the conversion, as in C, so
+    // the `.dll`/`'/'` checks above run on the BOM-prefixed name (the
+    // C `dstr` does the same). The `&str` input is valid UTF-8, so the
+    // lossy round-trip is a no-op (a borrowed `Cow`).
+    let name = String::from_utf8_lossy(crate::utf8::strip_utf8_bom(name.as_bytes()));
     let mut wname: Vec<u16> = name.encode_utf16().collect();
     wname.push(0);
 
@@ -346,6 +353,12 @@ mod tests {
         let lib = os_dlopen("kernel32").expect("kernel32.dll loads");
         assert!(os_dlsym(&lib, "GetProcAddress").is_some());
         assert!(os_dlsym(&lib, "no_such_symbol_in_kernel32").is_none());
+        os_dlclose(&lib);
+        // a BOM-prefixed name: the C `utf8_to_wchar` strips the BOM
+        // (`has_utf8_bom` — WP-38 bug audit B1); without the strip
+        // `LoadLibraryExW` fails on the U+FEFF-prefixed name
+        let lib = os_dlopen("\u{feff}kernel32").expect("BOM-prefixed kernel32.dll loads");
+        assert!(os_dlsym(&lib, "GetProcAddress").is_some());
         os_dlclose(&lib);
     }
 

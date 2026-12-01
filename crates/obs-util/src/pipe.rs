@@ -243,7 +243,12 @@ pub fn os_process_pipe_create(cmd: &str, type_: &str) -> Option<ProcessPipe> {
         return None;
     }
     let read_pipe = first == 'r';
-    // C: os_utf8_to_wcs_ptr(cmd_line, 0, &cmd_line_w)
+    // C: os_utf8_to_wcs_ptr(cmd_line, 0, &cmd_line_w) — the Windows
+    // `utf8_to_wchar` strips a leading BOM (`has_utf8_bom`, utf8.c —
+    // WP-38 bug audit B1; without it `CreateProcessW` would fail on the
+    // BOM-prefixed name). The `&str` input is valid UTF-8, so the lossy
+    // round-trip is a no-op (a borrowed `Cow`).
+    let cmd = String::from_utf8_lossy(crate::utf8::strip_utf8_bom(cmd.as_bytes()));
     let mut cmd_w: Vec<u16> = cmd.encode_utf16().collect();
     cmd_w.push(0);
 
@@ -1015,6 +1020,16 @@ mod tests {
         assert_eq!(os_process_pipe_destroy(Some(p)), 7);
         let p = os_process_pipe_create("cmd /c exit 200", "r").unwrap();
         assert_eq!(os_process_pipe_destroy(Some(p)), 200);
+
+        // a BOM-prefixed command line: the C `utf8_to_wchar` strips the
+        // BOM (`has_utf8_bom` — WP-38 bug audit B1); without the strip
+        // `CreateProcessW` fails on the U+FEFF-prefixed name
+        let p = os_process_pipe_create("\u{feff}cmd /c echo hello", "r").unwrap();
+        let mut buf = vec![0u8; 100];
+        let n = os_process_pipe_read(Some(&p), &mut buf);
+        buf.truncate(n);
+        assert_eq!(buf, b"hello\r\n");
+        assert_eq!(os_process_pipe_destroy(Some(p)), 0);
 
         // stderr is a separate stream (cmd quirk: the space before the
         // `1>&2` redirect is part of `echo`'s output, so the bytes are
