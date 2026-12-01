@@ -200,7 +200,7 @@ PLANE(i444_v);
 static uint8_t uyvx[W * H * 4];
 static uint8_t out_uyvx[W * H * 4];
 static uint8_t out_uyvx2[W * H * 4];
-static uint8_t yuv422[W * H]; /* per row: W/2 uint32 words [y0,u,y1,v] */
+static uint8_t yuv422[W * H * 2]; /* per row: W/2 uint32 words [y0,u,y1,v] = 2W bytes (audit B1: W*H overflowed the fill loop) */
 
 static void rd_dump_pixels(void)
 {
@@ -249,7 +249,9 @@ static void rd_dump_pixels(void)
 	       memcmp(out_uyvx2, uyvx, sizeof(uyvx)) == 0);
 
 	/* 422: interleaved little-endian 32-bit words [y0, u, y1, v] per
-	 * pixel pair (the layout decompress_422 reads); row = W/2 words */
+	 * pixel pair; row = W/2 words. With in_linesize=W the rows are read
+	 * overlapping: the pinned hash pins C-vs-Rust equivalence for this
+	 * input shape, not real non-overlapping 422 rows (audit S1). */
 	for (int y = 0; y < H; y++) {
 		for (int k = 0; k < W / 2; k++) {
 			uint8_t y0 = uyvx[(y * W + 2 * k) * 4 + 1];
