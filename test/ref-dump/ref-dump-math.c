@@ -1909,6 +1909,51 @@ void obs_ref_dump_math(void)
 		}
 	}
 
+	/* vec4_to_rgba / vec4_to_bgra (WP-39 bug-fix round, B3): the two
+	 * missing public header inlines (vec4.h, pure — they only call the
+	 * header-only gs_float4_to_u8x4 from srgb.h). Appended at the END of
+	 * the deterministic region on purpose: an insertion mid-file would
+	 * shift the single splitmix64 stream and change every later section.
+	 * 32 seeded cases + fixed reference cases 0/0.5/1 + sRGB mid-gray.
+	 * Seeded components are in [0,1) (r01, NOT rv4): gs_float_to_u8 does
+	 * (uint8_t)(f*255.0f+0.5f), and f32→u8 of an out-of-range value is UB —
+	 * arch-dependent, which would break the byte-identical cross-arch
+	 * golden. [0,1) keeps every conversion in range and defined. */
+	{
+		printf("# math/vec4_to_rgba\n");
+		struct vec4 fixed[4];
+		vec4_set(&fixed[0], 0.0f, 0.0f, 0.0f, 0.0f);
+		vec4_set(&fixed[1], 0.5f, 0.5f, 0.5f, 0.5f);
+		vec4_set(&fixed[2], 1.0f, 1.0f, 1.0f, 1.0f);
+		vec4_set(&fixed[3], 0.18f, 0.18f, 0.18f, 0.18f);
+		const char *fixed_names[4] = {"zero", "half", "one", "srgb_midgray"};
+		for (int f = 0; f < 4; f++)
+			printf("fixed %s: v(%.9g %.9g %.9g %.9g) -> 0x%08x\n", fixed_names[f], P4(fixed[f]), vec4_to_rgba(&fixed[f]));
+		for (int c = 0; c < CASES; c++) {
+			struct vec4 v;
+			v.x = r01(); v.y = r01(); v.z = r01(); v.w = r01();
+			uint32_t rgba = vec4_to_rgba(&v);
+			printf("case %d: v(%.9g %.9g %.9g %.9g) -> 0x%08x\n", c, P4(v), rgba);
+		}
+	}
+	{
+		printf("# math/vec4_to_bgra\n");
+		struct vec4 fixed[4];
+		vec4_set(&fixed[0], 0.0f, 0.0f, 0.0f, 0.0f);
+		vec4_set(&fixed[1], 0.5f, 0.5f, 0.5f, 0.5f);
+		vec4_set(&fixed[2], 1.0f, 1.0f, 1.0f, 1.0f);
+		vec4_set(&fixed[3], 0.18f, 0.18f, 0.18f, 0.18f);
+		const char *fixed_names[4] = {"zero", "half", "one", "srgb_midgray"};
+		for (int f = 0; f < 4; f++)
+			printf("fixed %s: v(%.9g %.9g %.9g %.9g) -> 0x%08x\n", fixed_names[f], P4(fixed[f]), vec4_to_bgra(&fixed[f]));
+		for (int c = 0; c < CASES; c++) {
+			struct vec4 v;
+			v.x = r01(); v.y = r01(); v.z = r01(); v.w = r01();
+			uint32_t bgra = vec4_to_bgra(&v);
+			printf("case %d: v(%.9g %.9g %.9g %.9g) -> 0x%08x\n", c, P4(v), bgra);
+		}
+	}
+
 	/* ================= rand (platform-dependent: libc rand stream) =================
 	 * Everything from this line on is EXCLUDED from the CI golden diff:
 	 * libc rand() streams differ between glibc/musl/BSD/macOS. */
