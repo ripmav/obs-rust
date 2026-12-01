@@ -7,7 +7,11 @@
 //!
 //! This test re-runs every `math/vec3_*` and `math/vec4_*` group through
 //! the Rust port and compares at the spec tolerance (relative **or**
-//! absolute 1e-6); the int results of `*_close` compare exactly.
+//! absolute 1e-6); the int results of `*_close` compare exactly, and the
+//! hex results of `vec4_to_rgba`/`vec4_to_bgra` (WP-39 bug-fix round B3)
+//! compare exactly as u32. Their seeded inputs are in [0,1) in the
+//! golden: f32→u8 outside it is UB in the C reference, so the dumper
+//! keeps the conversions in range and the comparison is defined.
 //!
 //! The trailing `# section: rand` groups are excluded: they are driven by
 //! libc `rand()` (the stream is platform-dependent, and the Rust
@@ -430,13 +434,35 @@ fn vec3_vec4_match_c_refdump_golden() {
     let mut checked = 0usize;
     let mut groups_done = 0usize;
     for (name, cases) in &groups {
-        // 32 vec3 + 29 vec4 groups; the `vec3_rand *` rand-section groups
+        // 32 vec3 + 31 vec4 groups; the `vec3_rand *` rand-section groups
         // carry a space in the name and are skipped with everything else.
         if !(name.starts_with("vec3_") || name.starts_with("vec4_")) || name.contains(' ') {
             continue;
         }
         groups_done += 1;
         assert_eq!(cases.len(), CASES, "{name}: {CASES} seeded cases expected");
+        // vec4_to_rgba / vec4_to_bgra carry a hex u32 result, not float
+        // lanes: exact comparison against the Rust port.
+        if name == "vec4_to_rgba" || name == "vec4_to_bgra" {
+            for (n, line) in cases {
+                let (case, argspec, resspec) = split_case(line);
+                assert_eq!(*n, case);
+                let mut a = argspec;
+                let mut r = resspec;
+                let args = parse_items(&mut a);
+                let res = parse_items(&mut r);
+                let v = vec4_of(&args, "v");
+                let want = hex_of(&res);
+                let got = if name == "vec4_to_rgba" {
+                    v4::vec4_to_rgba(&v)
+                } else {
+                    v4::vec4_to_bgra(&v)
+                };
+                assert_eq!(got, want, "{name} case {case}: 0x{got:08x} != 0x{want:08x}");
+                checked += 1;
+            }
+            continue;
+        }
         for (n, line) in cases {
             let (case, argspec, resspec) = split_case(line);
             assert_eq!(*n, case);
@@ -456,9 +482,9 @@ fn vec3_vec4_match_c_refdump_golden() {
     }
 
     assert_eq!(
-        groups_done, 61,
-        "all 61 vec3/vec4 golden groups must be covered"
+        groups_done, 63,
+        "all 63 vec3/vec4 golden groups must be covered"
     );
-    assert_eq!(checked, 61 * CASES, "every seeded case compared");
+    assert_eq!(checked, 63 * CASES, "every seeded case compared");
     eprintln!("golden ref-dump: {checked} vec3/vec4 cases match the C golden (tol 1e-6)");
 }
