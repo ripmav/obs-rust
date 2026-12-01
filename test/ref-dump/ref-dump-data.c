@@ -75,6 +75,7 @@ static void obs_ref_dump_data_build(void)
 		obs_data_t *item = obs_data_create();
 		obs_data_set_int(item, "v", i + 1);
 		obs_data_array_push_back(items, item);
+		obs_data_release(item); /* push_back addrefs; the dumper keeps no ref */
 	}
 	obs_data_set_array(root, "items", items);
 
@@ -118,6 +119,7 @@ static void obs_ref_dump_data_build(void)
 	} else {
 		printf("  (null)\n");
 	}
+	obs_data_release(got); /* get_obj returns a caller-owned ref */
 	obs_data_t *missing_obj = obs_data_get_obj(root, "no-such-obj");
 	printf("get_obj(missing)=%p\n", (const void *)missing_obj);
 
@@ -129,12 +131,14 @@ static void obs_ref_dump_data_build(void)
 		for (size_t i = 0; i < n; i++) {
 			obs_data_t *item = obs_data_array_item(arr, i);
 			printf("  item %zu v=%lld\n", i, obs_data_get_int(item, "v"));
+			obs_data_release(item); /* array_item addrefs */
 		}
 		obs_data_t *oob = obs_data_array_item(arr, 99);
-		printf("  item(99)=%p\n", (const void *)oob);
+		printf("  item(99)=%p\n", (const void *)oob); /* NULL: out of range, no addref */
 	} else {
 		printf("  (null)\n");
 	}
+	obs_data_array_release(arr); /* get_array returns a caller-owned ref */
 	obs_data_array_t *missing_arr = obs_data_get_array(root, "no-such-array");
 	printf("get_array(missing)=%p\n", (const void *)missing_arr);
 
@@ -159,7 +163,9 @@ static void obs_ref_dump_data_build(void)
 			printf("  rt_settings.inner_int=%lld\n", obs_data_get_int(rt_settings, "inner_int"));
 			obs_data_release(rt_settings);
 		}
-		obs_data_t *rt_item0 = obs_data_array_item(obs_data_get_array(rt, "items"), 0);
+		obs_data_array_t *rt_items = obs_data_get_array(rt, "items");
+		obs_data_t *rt_item0 = obs_data_array_item(rt_items, 0);
+		obs_data_array_release(rt_items); /* get_array returns a caller-owned ref */
 		if (rt_item0) {
 			printf("  rt_items[0].v=%lld\n", obs_data_get_int(rt_item0, "v"));
 			obs_data_release(rt_item0);
