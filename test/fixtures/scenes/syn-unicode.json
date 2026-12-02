@@ -32,8 +32,8 @@
                         "id": 1,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 960.0,
+                            "y": 540.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -91,8 +91,8 @@
                             "y": 100.0
                         },
                         "pos_rel": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": -1.5925925925925926,
+                            "y": -0.8148148148148149
                         },
                         "scale": {
                             "x": 1.0,
@@ -146,8 +146,8 @@
                             "y": 400.0
                         },
                         "pos_rel": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": -1.5925925925925926,
+                            "y": -0.2592592592592593
                         },
                         "scale": {
                             "x": 1.0,
@@ -201,8 +201,8 @@
                             "y": 700.0
                         },
                         "pos_rel": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 0.6296296296296297,
+                            "y": 0.2962962962962963
                         },
                         "scale": {
                             "x": 0.5,
@@ -244,7 +244,17 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "OBSBasic.SelectScene": [],
+                "libobs.show_scene_item.1": [],
+                "libobs.hide_scene_item.1": [],
+                "libobs.show_scene_item.2": [],
+                "libobs.hide_scene_item.2": [],
+                "libobs.show_scene_item.3": [],
+                "libobs.hide_scene_item.3": [],
+                "libobs.show_scene_item.4": [],
+                "libobs.hide_scene_item.4": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,
@@ -339,7 +349,14 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "libobs.mute": [],
+                "libobs.unmute": [],
+                "libobs.monitor-on": [],
+                "libobs.monitor-off": [],
+                "libobs.push-to-mute": [],
+                "libobs.push-to-talk": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,

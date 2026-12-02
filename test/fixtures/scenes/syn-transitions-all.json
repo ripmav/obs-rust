@@ -32,8 +32,8 @@
                         "id": 1,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 960.0,
+                            "y": 540.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -79,7 +79,11 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "OBSBasic.SelectScene": [],
+                "libobs.show_scene_item.1": [],
+                "libobs.hide_scene_item.1": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,
@@ -108,7 +112,9 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "OBSBasic.SelectScene": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,
@@ -134,115 +140,66 @@
         {
             "name": "Cut",
             "id": "cut_transition",
-            "settings": {},
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+            "settings": null
         },
         {
             "name": "Fade",
             "id": "fade_transition",
-            "settings": {
-                "color": 0,
-                "duration": 300
-            },
-            "transition_source_a": "Game Show",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+            "settings": null
         },
         {
             "name": "Fade to Black",
             "id": "fade_to_color_transition",
             "settings": {
                 "color": 0,
-                "duration": 500
-            },
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+                "switch_point": 50
+            }
         },
         {
             "name": "Fade to White",
             "id": "fade_to_color_transition",
             "settings": {
                 "color": 4294967295,
-                "duration": 500
-            },
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+                "switch_point": 50
+            }
         },
         {
             "name": "Swipe",
             "id": "swipe_transition",
             "settings": {
-                "duration": 400,
-                "direction": 1,
-                "angle": 0,
-                "fade": 10
-            },
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+                "direction": "left",
+                "swipe_in": true
+            }
         },
         {
             "name": "Slide",
             "id": "slide_transition",
             "settings": {
-                "duration": 400,
-                "direction": 1,
-                "fade": 10
-            },
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+                "direction": "right"
+            }
         },
         {
             "name": "Wipe",
             "id": "wipe_transition",
             "settings": {
-                "image": ""
-            },
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+                "luma_image": "linear-h.png",
+                "luma_softness": 0.03,
+                "luma_invert": false
+            }
         },
         {
             "name": "Stinger",
             "id": "obs_stinger_transition",
             "settings": {
-                "source": "",
-                "transition_id": 0,
-                "show_duration": 1000,
-                "fade_duration": 300
-            },
-            "transition_source_a": "",
-            "transition_alignment": 0,
-            "transition_mode": 0,
-            "transition_scale_type": 0,
-            "transition_cx": 0,
-            "transition_cy": 0
+                "path": "ANON_PATH",
+                "hw_decode": true,
+                "preload": false,
+                "transition_point": 1000,
+                "tp_type": 0,
+                "track_matte_enabled": false,
+                "enable_monitoring": false,
+                "audio_fade_style": 0
+            }
         }
     ],
     "quick_transitions": [

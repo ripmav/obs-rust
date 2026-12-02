@@ -89,6 +89,14 @@ jobs:
         run: |
           python3 test/fixtures/anonymise.py --self-test
           python3 test/fixtures/anonymise.py --check test/fixtures/scenes/*.json
+      - name: corpus shape check (WP-42 bug-fix round)
+        # The synthetic corpus must match the 33.0.1 C key sets (top-level
+        # audio slots, source/item key sets, transitions, projectors, vcam,
+        # hotkeys, pos/pos_rel) — the WP-42 bug audit found 10 shapes the
+        # anonymiser and the JSON load check cannot see. Python stdlib only.
+        run: |
+          python3 test/fixtures/corpus_shape_check.py --self-test
+          python3 test/fixtures/corpus_shape_check.py test/fixtures/scenes/syn-*.json
       - name: install system deps
         run: |
           sudo apt-get update

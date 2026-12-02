@@ -19,6 +19,11 @@ synthetic — was run through the anonymiser before committing.
 - Load check (P0-18.3): [`LOAD-CHECK.md`](LOAD-CHECK.md) — 24/24 files
   parsed via `obs-data::io::data_create_from_json_file`; permanent check
   `crates/obs-data/tests/corpus_load_check.rs` (CI)
+- Shape check (WP-42 bug-fix round): `corpus_shape_check.py` — validates
+  every synthetic file's key sets against the pinned 33.0.1 C Save/Load key
+  sets (top-level audio slots, source/item key sets, transitions,
+  projectors, vcam, hotkeys, pos/pos_rel consistency); `--self-test` is the
+  B1–B10 regression test. CI: conformance job, next to the anonymiser gate
 
 ## Format
 
@@ -28,11 +33,11 @@ files (see `frontend/widgets/OBSBasic_SceneCollections.cpp`
 contains three file generations, which is intentional — the port and its
 loaders must handle all of them:
 
-| Generation                                  | Files                                                                            | Shape                                                                                                                                                                         |
-| ------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 33.0.1 (version 2, relative coordinates)    | `syn-*` (17), `public-goobs-docker`, `public-irl-homekit-blank`                  | full `obs_save_source` key set (`uuid`, `balance`, `monitoring_*`), scene items with `pos_rel`/`scale_rel`/`scale_ref`, top-level `audio` section where present, `version: 2` |
-| 29–32 era (version 1, absolute coordinates) | `public-superbacked-screen-capture`, `public-flow-toggl-demo`, `syn-v1-absolute` | no `version`/`version: 1`, items without the `*_rel` keys, 33-style source entries                                                                                            |
-| pre-29 legacy                               | `public-opencomputer-legacy`                                                     | old source shape (`mute` instead of `muted`, no `uuid`/`hotkeys`), old scene-item shape — what the 33.0.1 `OBSImporter` migrates                                              |
+| Generation                                  | Files                                                                            | Shape                                                                                                                                                                                                                          |
+| ------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 33.0.1 (version 2, relative coordinates)    | `syn-*` (17), `public-goobs-docker`, `public-irl-homekit-blank`                  | full `obs_save_source` key set (`uuid`, `balance`, `monitoring_*`), scene items with `pos_rel`/`scale_rel`/`scale_ref`, top-level global-audio keys (`DesktopAudioDevice1/2`, `AuxAudioDevice1–4`) where present, `version: 2` |
+| 29–32 era (version 1, absolute coordinates) | `public-superbacked-screen-capture`, `public-flow-toggl-demo`, `syn-v1-absolute` | no `version`/`version: 1`, items without the `*_rel` keys, 33-style source entries                                                                                                                                             |
+| pre-29 legacy                               | `public-opencomputer-legacy`                                                     | old source shape (`mute` instead of `muted`, no `uuid`/`hotkeys`), old scene-item shape — what the 33.0.1 `OBSImporter` migrates                                                                                               |
 
 ## Files, provenance and id coverage
 
@@ -112,6 +117,12 @@ least one corpus file, or listed as a gap below:
 | frontend                                                     | virtualcam_output                                                                                                                                                                                                                                                                                                                                                                                            |
 | vlc-video                                                    | vlc_source                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+`pulse_output_capture`, `sck_audio_capture` and `coreaudio_input_capture`
+are covered as **scene inputs** in `syn-audio-devices`, not as global audio:
+33.0.1 has exactly two desktop + four aux global slots (`DesktopAudioDevice1/2`,
+`AuxAudioDevice1–4`, saved as top-level keys) and no further audio source is
+representable as global audio.
+
 **Listed gaps:**
 
 - `nv_greenscreen_filter`, `nv_blur_filter`, `nv_background_blur_filter`,
@@ -139,7 +150,12 @@ least one corpus file, or listed as a gap below:
 - No NDI ids anywhere (per P0-18.2 "NDI-less"; the NDI plugin is not
   in-tree).
 - Anonymised tokens: `ANON_PATH`, `ANON_URL`, `ANON_SECRET`,
-  `ANON_WINDOW` — see `anonymise.py` for the exact classes.
+  `ANON_WINDOW` — see `anonymise.py` for the exact classes. Known
+  deliberate over-redaction: `syn-capture-devices.json`'s xcomposite
+  `window` value is `ANON_WINDOW` (the key-based redaction rule cannot
+  produce a valid X11 window id, and C's `convert_encoded_window_id` would
+  fail to open it). The corpus pins the DATA shape, not live window
+  capture; the seed is therefore redacted on purpose.
 - The pre-27 `current`/`profile`-format `.project_scene` files (the old
   extension) are intentionally absent: the 33.0.1 importer handles the
   pre-29 shape (`public-opencomputer-legacy.json` covers the oldest format

@@ -34,8 +34,8 @@
                         "id": 1,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1280.0,
+                            "y": 720.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -89,8 +89,8 @@
                         "id": 2,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1280.0,
+                            "y": 720.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -144,8 +144,8 @@
                         "id": 3,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1100.0,
+                            "y": 1080.0
                         },
                         "pos_rel": {
                             "x": -0.25,
@@ -199,8 +199,8 @@
                         "id": 4,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1280.0,
+                            "y": 720.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -254,8 +254,8 @@
                         "id": 5,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1280.0,
+                            "y": 720.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -309,8 +309,8 @@
                         "id": 6,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1280.0,
+                            "y": 720.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -336,21 +336,17 @@
                         "blend_method": "default",
                         "blend_type": "screen",
                         "show_transition": {
-                            "id": "fade",
-                            "versioned_id": "fade",
-                            "name": "Fade",
-                            "transition": {
-                                "color": 0
-                            },
+                            "id": "fade_transition",
+                            "versioned_id": "fade_transition",
+                            "name": "Epsilon Show",
+                            "transition": null,
                             "duration": 300
                         },
                         "hide_transition": {
-                            "id": "fade",
-                            "versioned_id": "fade",
-                            "name": "Fade",
-                            "transition": {
-                                "color": 0
-                            },
+                            "id": "fade_transition",
+                            "versioned_id": "fade_transition",
+                            "name": "Epsilon Hide",
+                            "transition": null,
                             "duration": 500
                         },
                         "private_settings": {}
@@ -376,8 +372,8 @@
                         "id": 7,
                         "group_item_backup": false,
                         "pos": {
-                            "x": 0.0,
-                            "y": 0.0
+                            "x": 1280.0,
+                            "y": 720.0
                         },
                         "pos_rel": {
                             "x": 0.0,
@@ -423,7 +419,23 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "OBSBasic.SelectScene": [],
+                "libobs.show_scene_item.1": [],
+                "libobs.hide_scene_item.1": [],
+                "libobs.show_scene_item.2": [],
+                "libobs.hide_scene_item.2": [],
+                "libobs.show_scene_item.3": [],
+                "libobs.hide_scene_item.3": [],
+                "libobs.show_scene_item.4": [],
+                "libobs.hide_scene_item.4": [],
+                "libobs.show_scene_item.5": [],
+                "libobs.hide_scene_item.5": [],
+                "libobs.show_scene_item.6": [],
+                "libobs.hide_scene_item.6": [],
+                "libobs.show_scene_item.7": [],
+                "libobs.hide_scene_item.7": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,
