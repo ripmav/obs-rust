@@ -12,6 +12,7 @@
 //! when empty" leaves `array = NULL, len = 0, capacity = 0` (R04).
 
 use crate::bmem::{bfree_raw, bmalloc_raw, brealloc_raw};
+use crate::utf8::{utf8_to_wchar, wchar_to_utf8};
 
 /// S-006 §3: the C `struct dstr`.
 #[repr(C)]
@@ -1068,15 +1069,15 @@ pub fn dstr_to_lower(d: &mut Dstr) {
     }
 }
 
-// ── Wide conversions (R25, Q-2) ──────────────────────────────────────────
+// ── Wide conversions (R25) ──────────────────────────────────────────────────
 
-/// S-006-R25: `dstr_from_mbs(d, s)` — free `d`; on Linux mbs is UTF-8,
-/// so this is a copy. **`capacity` is left 0** (Q-2).
+/// S-006-R25: `dstr_from_mbs(d, s)` — free `d`, then copy `s` (Linux mbs
+/// is UTF-8). C's `os_mbs_to_utf8_ptr` allocates `len + 1` bytes for any
+/// non-NULL source — even an empty one leaves the 1-byte NUL block
+/// (`array` non-NULL, `len` 0) — and never sets `capacity` (Q-2). A NULL
+/// source leaves the freed state (the bridge maps it to `dstr_free`).
 pub fn dstr_from_mbs(d: &mut Dstr, s: &[u8]) {
     dstr_free(d);
-    if s.is_empty() {
-        return;
-    }
     // SAFETY: Dstr invariant — allocation through the S-001 allocator; the result is stored into `array` immediately.
     d.array = unsafe { bmalloc_raw(s.len() + 1) };
     // SAFETY: Dstr invariant — `d.array` is a fresh block of s.len()+1 bytes (allocated above); the copy + NUL fit exactly.
@@ -1085,13 +1086,19 @@ pub fn dstr_from_mbs(d: &mut Dstr, s: &[u8]) {
         *d.array.add(s.len()) = 0;
     }
     d.len = s.len();
-    d.capacity = 0; // Q-2
+    d.capacity = 0; // Q-2: C's os_mbs_to_utf8_ptr never sets capacity
 }
 
 /// S-006-R25: `dstr_to_mbs(d)` — a new caller-owned (NUL-terminated)
-/// string; `None` if the content is not valid UTF-8 (Linux mbs == UTF-8).
+/// string; `None` for an empty dstr (C: `os_mbs_to_utf8_ptr` on a NULL
+/// source) or non-UTF-8 content (the C round trip is a
+/// locale-dependent mbs→wcs→utf8; the port approximates it as an
+/// identity copy, which agrees on valid UTF-8 in a UTF-8 locale).
 #[must_use]
 pub fn dstr_to_mbs(d: &Dstr) -> Option<Vec<u8>> {
+    if d.array.is_null() {
+        return None; // C: os_mbs_to_utf8_ptr(NULL, …) → NULL
+    }
     let buf = d.as_ref();
     if std::str::from_utf8(buf).is_err() {
         return None;
@@ -1102,32 +1109,53 @@ pub fn dstr_to_mbs(d: &Dstr) -> Option<Vec<u8>> {
 }
 
 /// S-006-R25: `dstr_to_wcs(d)` — a new caller-owned wide string
-/// (`wchar_t` is 32-bit on Linux); `None` on invalid UTF-8.
+/// (`wchar_t` is 32-bit on Linux); `None` for an empty dstr (C:
+/// `os_utf8_to_wcs_ptr` on a NULL source). Invalid UTF-8 yields the
+/// empty (non-NULL) wide buffer, like C's `os_utf8_to_wcs`.
 #[must_use]
 pub fn dstr_to_wcs(d: &Dstr) -> Option<Vec<u32>> {
-    let s = std::str::from_utf8(d.as_ref()).ok()?;
-    Some(s.chars().map(|c| c as u32).collect())
+    if d.array.is_null() {
+        return None; // C: os_utf8_to_wcs_ptr(NULL, …) → NULL
+    }
+    let buf = d.as_ref();
+    // The in-crate strict decoder (S-023) is C-faithful: the whole
+    // string fails on any invalid sequence (forbidden lead byte,
+    // truncated sequence, encoded surrogate).
+    let n = utf8_to_wchar(buf, Some(buf.len()), 0, None);
+    let mut w = vec![0u32; n];
+    if n > 0 {
+        utf8_to_wchar(buf, Some(buf.len()), 0, Some(&mut w));
+    }
+    Some(w)
 }
 
-/// S-006-R25: `dstr_from_wcs(d, w)` — free `d`; encode `w` as UTF-8.
-/// Empty result stays empty. `capacity` left 0 (Q-2, symmetric with
-/// `from_mbs`).
+/// S-006-R25: `dstr_from_wcs(d, w)` — encode `w` as UTF-8 under the C
+/// `wchar_to_utf8` reference semantics: a surrogate or a negative code
+/// unit (bit pattern `> 0x7FFFFFFF`, i.e. the high bit of the signed
+/// `wchar_t`; the in-crate converter's u32 API cannot see the sign, so
+/// the check lives here) fails the **whole** conversion and frees `d`;
+/// `0x110000..=0x7FFFFFFF` use the 4/5/6-byte extended forms. The
+/// success path `dstr_resize`s without a pre-free, so a buffer with
+/// enough capacity is reused and a freed `d` ends with
+/// `capacity = len + 1` (the module's capacity-parity promise).
 pub fn dstr_from_wcs(d: &mut Dstr, w: &[u32]) {
-    dstr_free(d);
-    let s: String = w.iter().filter_map(|&c| char::from_u32(c)).collect();
-    if s.is_empty() {
+    let len = if w.iter().any(|&v| v > 0x7FFFFFFF) {
+        0 // C: a negative wchar_t fails the whole conversion
+    } else {
+        wchar_to_utf8(w, None, 0, None)
+    };
+    if len == 0 {
+        dstr_free(d);
         return;
     }
-    let bytes = s.as_bytes();
-    // SAFETY: Dstr invariant — allocation through the S-001 allocator; the result is stored into `array` immediately.
-    d.array = unsafe { bmalloc_raw(bytes.len() + 1) };
-    // SAFETY: Dstr invariant — `d.array` is a fresh block of bytes.len()+1 bytes (allocated above); the copy + NUL fit exactly.
+    dstr_resize(d, len);
+    // SAFETY: dstr_resize guarantees len+1 bytes in `array`; the write
+    // pass writes exactly the `len` bytes the sizing pass measured.
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), d.array, bytes.len());
-        *d.array.add(bytes.len()) = 0;
+        let buf = std::slice::from_raw_parts_mut(d.array, len + 1);
+        let n = wchar_to_utf8(w, None, 0, Some(buf));
+        debug_assert_eq!(n, len);
     }
-    d.len = bytes.len();
-    d.capacity = 0; // Q-2
 }
 
 // ── Formatted (R63) ──────────────────────────────────────────────────────
@@ -1683,10 +1711,73 @@ mod tests {
         assert_eq!(wcs, "héllo".chars().map(|c| c as u32).collect::<Vec<_>>());
         dstr_from_wcs(&mut d, &wcs);
         assert_eq!(str(&d), "héllo");
-        assert_eq!(d.capacity, 0, "Q-2 symmetric");
+        // resize from cap 0: ensure_capacity(len + 1) → capacity = len + 1
+        // (C dstr_from_wcs → dstr_resize; no pre-free).
+        assert_eq!((d.len, d.capacity), (6, 7));
         let mut bad = Dstr::init();
         dstr_copy(&mut bad, &[0xff, 0xfe]);
-        assert!(dstr_to_wcs(&bad).is_none());
+        assert_eq!(
+            dstr_to_wcs(&bad),
+            Some(vec![]),
+            "invalid UTF-8: empty non-NULL wide buffer (C os_utf8_to_wcs)"
+        );
+        // empty dstr: C os_*_ptr on a NULL source → NULL
+        let empty = Dstr::init();
+        assert!(dstr_to_wcs(&empty).is_none());
+        assert!(dstr_to_mbs(&empty).is_none());
+    }
+
+    #[test]
+    fn r25_from_wcs_reference_semantics() {
+        let mut d = Dstr::init();
+        // a surrogate fails the WHOLE conversion and frees (C
+        // wchar_forbidden), even for a dstr with content.
+        dstr_copy(&mut d, "keep".as_bytes());
+        dstr_from_wcs(&mut d, &[0x61, 0xd800, 0x62]);
+        assert!(d.array.is_null() && d.len == 0 && d.capacity == 0);
+        // 0x110000 → 4-byte extended form; a freed dstr ends with
+        // capacity = len + 1 (C dstr_resize).
+        dstr_from_wcs(&mut d, &[0x61, 0x110000, 0x62]);
+        assert_eq!(d.as_ref(), &[0x61, 0xf4, 0x90, 0x80, 0x80, 0x62]);
+        assert_eq!((d.len, d.capacity), (6, 7));
+        // 0x0200000 → 5-byte extended form (each case from the freed
+        // state: the success path resizes, never pre-frees).
+        dstr_free(&mut d);
+        dstr_from_wcs(&mut d, &[0x00200000]);
+        assert_eq!(d.as_ref(), &[0xf8, 0x88, 0x80, 0x80, 0x80]);
+        assert_eq!((d.len, d.capacity), (5, 6));
+        // 0x7FFFFFFF → 6-byte extended form (FD BF BF BF BF BF).
+        dstr_free(&mut d);
+        dstr_from_wcs(&mut d, &[0x7fffffff]);
+        assert_eq!(d.as_ref(), &[0xfd, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf]);
+        assert_eq!((d.len, d.capacity), (6, 7));
+        // a negative code unit (> 0x7FFFFFFF as a signed wchar_t) fails
+        // the whole conversion (C `*w < 0` check).
+        dstr_from_wcs(&mut d, &[0x61, 0xffffffff, 0x62]);
+        assert!(d.array.is_null() && d.len == 0 && d.capacity == 0);
+        // a success reuses an existing buffer with enough capacity (C: no
+        // pre-free — dstr_resize → ensure_capacity is a no-op at cap 6).
+        dstr_copy(&mut d, "hello".as_bytes()); // cap 6
+        dstr_from_wcs(&mut d, &[0x61, 0x62]);
+        assert_eq!(d.as_ref(), &[0x61, 0x62]);
+        assert_eq!((d.len, d.capacity), (2, 6));
+    }
+
+    #[test]
+    fn r25_mbs_empty_block() {
+        // C: os_mbs_to_utf8_ptr(\"\", 0) allocates a 1-byte NUL block —
+        // `array` stays non-NULL, `len` 0, `capacity` 0 (Q-2). `copy
+        // \"\"` frees (contrast).
+        let mut d = Dstr::init();
+        dstr_from_mbs(&mut d, b"");
+        assert!(!d.array.is_null());
+        assert_eq!((d.len, d.capacity), (0, 0));
+        // to_mbs on that len-0 dstr: the non-NULL source yields the empty
+        // (non-NULL) string.
+        assert_eq!(dstr_to_mbs(&d), Some(vec![0]));
+        let mut d2 = Dstr::init();
+        dstr_copy(&mut d2, b"");
+        assert!(d2.array.is_null(), "copy \"\" frees");
     }
 
     #[test]

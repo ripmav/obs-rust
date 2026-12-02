@@ -1,0 +1,12 @@
+# C-legal self-aliasing (dst == src) dstr_mid: the reference copies
+# through a temp first, so the result is deterministic (platform.c:789
+# and cf-lexer.c:622 call dstr_mid(dst, dst, …)); the Rust bridge
+# dispatches the alias to the inplace variant.
+copy "hello world"
+mid_self 6 5
+dump
+mid_self 0 5
+dump
+copy abcdefgh
+mid_self 2 6
+dump

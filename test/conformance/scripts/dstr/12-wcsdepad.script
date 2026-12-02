@@ -1,0 +1,9 @@
+# wcsdepad (in-place; C locale: only space/tab/nl/cr are padding —
+# non-ASCII code units are never padding).
+wcsdepad 00000020000000200000004100000020
+wcsdepad 00000041
+wcsdepad 00000020000000090000000a000000410000000d
+wcsdepad 0000002000000020
+wcsdepad 000000090000000a
+wcsdepad 000000610000004200000063
+wcsdepad 000000c200000041

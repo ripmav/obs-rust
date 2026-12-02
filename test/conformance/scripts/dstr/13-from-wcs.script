@@ -1,0 +1,26 @@
+# dstr_from_wcs — the C wchar_to_utf8 reference semantics: a surrogate
+# fails the WHOLE conversion (the dstr is freed); 0x110000..=0x7FFFFFFF
+# use the 4/5/6-byte extended forms; the success path resizes without a
+# pre-free (a freed dstr ends with capacity = len + 1, an existing
+# buffer with enough capacity is reused).
+# (No code units above 0x7FFFFFFF: the aarch64 C reference has an
+# unsigned wchar_t, so its negative-unit handling drifts from the
+# x86_64-pinned vectors — the documented aarch64 wchar_t drift class.)
+from_wcs 00000061
+dump
+from_wcs 000000780001f60000000079
+dump
+from_wcs 000000610000d80000000062
+dump
+from_wcs 000000610011000000000062
+dump
+free
+from_wcs 00200000
+dump
+free
+from_wcs 7fffffff
+dump
+free
+copy hello
+from_wcs 0000006100000062
+dump

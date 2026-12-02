@@ -21,11 +21,12 @@ use obs_util::dstr::{
     astrstri as cd_astrstri, dstr_cat_dstr as cd_dstr_cat_dstr,
     dstr_cat_strref as cd_dstr_cat_strref, dstr_copy as cd_dstr_copy,
     dstr_copy_strref as cd_dstr_copy_strref, dstr_depad as cd_dstr_depad,
-    dstr_from_mbs as cd_dstr_from_mbs, dstr_from_wcs as cd_dstr_from_wcs,
-    dstr_init_copy_strref as cd_dstr_init_copy_strref, dstr_insert as cd_dstr_insert,
-    dstr_insert_ch as cd_dstr_insert_ch, dstr_insert_dstr as cd_dstr_insert_dstr,
-    dstr_left as cd_dstr_left, dstr_mid as cd_dstr_mid, dstr_mid_inplace as cd_dstr_mid_inplace,
-    dstr_ncat as cd_dstr_ncat, dstr_ncat_dstr as cd_dstr_ncat_dstr, dstr_ncopy as cd_dstr_ncopy,
+    dstr_free as cd_dstr_free, dstr_from_mbs as cd_dstr_from_mbs,
+    dstr_from_wcs as cd_dstr_from_wcs, dstr_init_copy_strref as cd_dstr_init_copy_strref,
+    dstr_insert as cd_dstr_insert, dstr_insert_ch as cd_dstr_insert_ch,
+    dstr_insert_dstr as cd_dstr_insert_dstr, dstr_left as cd_dstr_left, dstr_mid as cd_dstr_mid,
+    dstr_mid_inplace as cd_dstr_mid_inplace, dstr_ncat as cd_dstr_ncat,
+    dstr_ncat_dstr as cd_dstr_ncat_dstr, dstr_ncopy as cd_dstr_ncopy,
     dstr_ncopy_dstr as cd_dstr_ncopy_dstr, dstr_remove as cd_dstr_remove,
     dstr_replace as cd_dstr_replace, dstr_right as cd_dstr_right,
     dstr_right_inplace as cd_dstr_right_inplace, dstr_safe_printf as cd_dstr_safe_printf,
@@ -526,6 +527,14 @@ pub unsafe extern "C" fn dstr_right(dst: *mut Dstr, str: *const Dstr, pos: usize
 /// string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dstr_from_mbs(dst: *mut Dstr, mbstr: *const c_char) {
+    // C: os_mbs_to_utf8_ptr(NULL) → *pstr = NULL (freed dstr); a
+    // non-NULL source (even empty) keeps the 1-byte NUL block (see the
+    // core docs).
+    if mbstr.is_null() {
+        // SAFETY: caller contract — `dst` live.
+        unsafe { cd_dstr_free(&mut *dst) };
+        return;
+    }
     let bytes = cstr(mbstr);
     // SAFETY: caller contract — `dst` live; `mbstr` a live C string.
     unsafe { cd_dstr_from_mbs(&mut *dst, bytes.unwrap_or(&[])) };
@@ -535,7 +544,8 @@ pub unsafe extern "C" fn dstr_from_mbs(dst: *mut Dstr, mbstr: *const c_char) {
 ///
 /// # Safety
 /// `str` must be a live dstr. Returns a `bstrdup`-owned copy (the C
-/// caller bfree's it) or NULL (C: empty/unconvertible).
+/// caller bfree's it) or NULL (C: `os_mbs_to_utf8_ptr` on a NULL
+/// source — an empty dstr — or unconvertible content).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dstr_to_mbs(str: *const Dstr) -> *mut c_char {
     // SAFETY: caller contract — `str` live.
@@ -563,7 +573,9 @@ pub unsafe extern "C" fn dstr_from_wcs(dst: *mut Dstr, w: *const u32) {
 ///
 /// # Safety
 /// `str` must be a live dstr. Returns a `bmalloc`-owned wide buffer
-/// (NUL-terminated, the C caller bfree's it) or NULL.
+/// (NUL-terminated, the C caller bfree's it) — empty but non-NULL on
+/// invalid UTF-8 (C `os_utf8_to_wcs`) — or NULL for an empty dstr (C
+/// `os_utf8_to_wcs_ptr` on a NULL source).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn dstr_to_wcs(str: *const Dstr) -> *mut u32 {
     // SAFETY: caller contract — `str` live.
