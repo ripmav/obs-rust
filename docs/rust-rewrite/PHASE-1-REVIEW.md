@@ -165,7 +165,8 @@ Output, sorted (2026-11-28):
 
 - **`deps/blake2` users — all frontend:** `frontend/updater/hash.cpp` (81
   lines — the primary user named in the subtask), `frontend/updater/updater.cpp`
-  (file-integrity + self-test `blake2b()` calls),
+  (two `blake2b()` calls in `RenameRemovedFile()`/`MoveInUseFileAway()` that
+  hash `CryptGenRandom` output to build unique rename/move-aside file names),
   `frontend/utility/WhatsNewInfoThread.cpp` (WhatsNew URL hash), plus the CMake
   glue: `frontend/updater/CMakeLists.txt` (`OBS::blake2_static`),
   `frontend/cmake/os-windows.cmake`, `frontend/cmake/feature-macos-update.cmake`,
