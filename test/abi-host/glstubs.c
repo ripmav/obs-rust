@@ -1,7 +1,12 @@
 /* WP-40 ABI harness: GL (gs_*) no-op stubs. The ABI harness drives ticks
  * headless (no real rendering); the trace records callback entry/exit and
  * property/data operations, never pixels. Every stub logs nothing and
- * returns harmless defaults (NULL / 0). */
+ * returns harmless defaults (NULL / 0 / false). Signatures match the
+ * pinned 33.0.1 C declarations exactly (count and, where it changes the
+ * call convention, type) so the linked C callers cannot pass a mismatched
+ * argument count; the C file:line is cited per stub. Argument TYPES that
+ * are only opaque pointer/enum differences stay stub-level (void* / uint32_t).
+ */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -12,7 +17,8 @@ void *gs_create(void) { return NULL; }
 void gs_destroy(void) {}
 void gs_enter_context(void *) {}
 void gs_leave_context(void) {}
-bool gs_begin_frame(int, int) { return true; }
+/* C: void gs_begin_frame(void) — graphics/graphics.h:682 */
+void gs_begin_frame(void) {}
 void gs_end_scene(void) {}
 void gs_begin_scene(void) {}
 void gs_ortho(double, double, double, double, double, double) {}
@@ -50,29 +56,48 @@ void gs_technique_begin(void *) {}
 int gs_technique_begin_pass(void *, int) { return 1; }
 void gs_technique_end_pass(void) {}
 void gs_technique_end(void) {}
-void *gs_texture_create(void) { return NULL; }
-void *gs_texture_create_nv12(void) { return NULL; }
-void *gs_texture_create_p010(void) { return NULL; }
+/* C: gs_texture_t *gs_texture_create(uint32_t width, uint32_t height,
+ *    enum gs_color_format color_format, uint32_t levels, const uint8_t **data,
+ *    uint32_t flags) — graphics/graphics.h:625 */
+void *gs_texture_create(uint32_t, uint32_t, uint32_t, uint32_t, const uint8_t **, uint32_t) { return NULL; }
+/* C: bool gs_texture_create_nv12(gs_texture_t **tex_y, gs_texture_t **tex_uv,
+ *    uint32_t width, uint32_t height, uint32_t flags) — graphics/graphics.h:789 */
+bool gs_texture_create_nv12(void *, void *, uint32_t, uint32_t, uint32_t) { return false; }
+/* C: bool gs_texture_create_p010(gs_texture_t **tex_y, gs_texture_t **tex_uv,
+ *    uint32_t width, uint32_t height, uint32_t flags) — graphics/graphics.h:791 */
+bool gs_texture_create_p010(void *, void *, uint32_t, uint32_t, uint32_t) { return false; }
 void gs_texture_destroy(void *) {}
-bool gs_texture_set_image(void *, const uint8_t *, uint32_t, uint32_t, uint32_t, bool) { return true; }
+/* C: void gs_texture_set_image(gs_texture_t *tex, const uint8_t *data,
+ *    uint32_t linesize, bool invert) — graphics/graphics.h:604 */
+void gs_texture_set_image(void *, const uint8_t *, uint32_t, bool) {}
 uint32_t gs_texture_get_width(void *) { return 0; }
 uint32_t gs_texture_get_height(void *) { return 0; }
 uint32_t gs_texture_get_color_format(void *) { return 0; }
-void gs_copy_texture(void *, void *, int, int, int, int, int, int) {}
+/* C: void gs_copy_texture(gs_texture_t *dst, gs_texture_t *src) — graphics/graphics.h:677 */
+void gs_copy_texture(void *, void *) {}
 bool gs_nv12_available(void) { return false; }
 bool gs_p010_available(void) { return false; }
-void *gs_samplerstate_create(void) { return NULL; }
+/* C: gs_samplerstate_t *gs_samplerstate_create(const struct gs_sampler_info *info)
+ *    — graphics/graphics.h:637 */
+void *gs_samplerstate_create(const void *) { return NULL; }
 void gs_samplerstate_destroy(void *) {}
-void *gs_stagesurface_create(uint32_t, uint32_t, uint32_t, uint32_t) { return NULL; }
+/* C: gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height,
+ *    enum gs_color_format color_format) — graphics/graphics.h:635 */
+void *gs_stagesurface_create(uint32_t, uint32_t, uint32_t) { return NULL; }
 void gs_stagesurface_destroy(void *) {}
 bool gs_stagesurface_map(void *, const uint8_t **, uint32_t *) { return false; }
 void gs_stagesurface_unmap(void *) {}
 void gs_stage_texture(void *, int, int, int, int) {}
-void *gs_swapchain_create(void) { return NULL; }
+/* C: gs_swapchain_t *gs_swapchain_create(const struct gs_init_data *data)
+ *    — graphics/graphics.h:617 */
+void *gs_swapchain_create(const void *) { return NULL; }
 void gs_swapchain_destroy(void *) {}
-void *gs_texrender_create(uint32_t, uint32_t, uint32_t, uint32_t) { return NULL; }
+/* C: gs_texrender_t *gs_texrender_create(enum gs_color_format format,
+ *    enum gs_zstencil_format zsformat) — graphics/graphics.h:448 */
+void *gs_texrender_create(uint32_t, uint32_t) { return NULL; }
 void gs_texrender_destroy(void *) {}
-bool gs_texrender_reset(void *, uint32_t, uint32_t, uint32_t, uint32_t) { return true; }
+/* C: void gs_texrender_reset(gs_texrender_t *texrender) — graphics/graphics.h:454 */
+void gs_texrender_reset(void *) {}
 bool gs_texrender_begin(void *, uint32_t, uint32_t) { return true; }
 bool gs_texrender_begin_with_color_space(void *, uint32_t, uint32_t, uint32_t) { return true; }
 void gs_texrender_end(void *) {}
@@ -117,11 +142,17 @@ const char *obs_core_modules[] = {NULL};
 unsigned int obs_core_modules_count = 0;
 
 /* --- audio resampler (FFmpeg-backed in the real build; the mini harness
- * never buffers audio, so these abort if ever reached) --- */
+ * never buffers audio) --- */
 struct audio_resampler;
-void *audio_resampler_create(void) { return NULL; }
+/* C: audio_resampler_t *audio_resampler_create(const struct resample_info *dst,
+ *    const struct resample_info *src) — media-io/audio-resampler-ffmpeg.c:100;
+ *    NULL keeps the caller's audio_failed path intact (media-io/audio-io.c) */
+void *audio_resampler_create(const void *, const void *) { return NULL; }
 void audio_resampler_destroy(void *) {}
-int audio_resampler_resample(void *, void *, void *, uint32_t, uint32_t) { return -1; }
+/* C: bool audio_resampler_resample(audio_resampler_t *resampler, uint8_t *output[],
+ *    uint32_t *out_frames, uint64_t *ts_offset, const uint8_t *const input[],
+ *    uint32_t in_frames) — media-io/audio-resampler.h:39 */
+bool audio_resampler_resample(void *, uint8_t *, uint32_t *, uint64_t *, const uint8_t *, uint32_t) { return false; }
 
 /* --- core-module membership (no core modules in the mini build) --- */
 bool obs_in_core_module_list(const char *name) { return false; }
@@ -144,11 +175,24 @@ const char *OBS_VERSION_CANONICAL = "33.0.1";
 
 /* --- FFmpeg video scaler (the mini harness never scales frames) --- */
 struct video_scaler;
-void *video_scaler_create(void) { return NULL; }
-void video_scaler_destroy(void *) {}
-int video_scaler_scale(void *, void *, const uint8_t *, uint32_t, const uint8_t *, uint32_t, uint32_t, uint32_t)
+/* C: int video_scaler_create(video_scaler_t **scaler, const struct video_scale_info *dst,
+ *    const struct video_scale_info *src, enum video_scale_type type)
+ *    — media-io/video-scaler-ffmpeg.c:143; returns success + a sentinel so a
+ *    future caller (media-io/video-io.c:352) cannot consume an uninitialised
+ *    scaler */
+int video_scaler_create(struct video_scaler **scaler_out, const void *, const void *, int)
 {
-	return -1;
+	if (scaler_out)
+		*scaler_out = (struct video_scaler *)1;
+	return 0;
+}
+void video_scaler_destroy(void *) {}
+/* C: bool video_scaler_scale(video_scaler_t *scaler, uint8_t *output[],
+ *    const uint32_t out_linesize[], const uint8_t *const input[],
+ *    const uint32_t in_linesize[]) — media-io/video-scaler-ffmpeg.c:232 */
+bool video_scaler_scale(void *, uint8_t *, const uint32_t *, const uint8_t *, const uint32_t *)
+{
+	return false;
 }
 
 void gs_texture_unmap(void *, uint8_t *, uint32_t *) {}
