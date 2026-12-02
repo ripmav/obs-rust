@@ -1,26 +1,26 @@
 {
   "schema": 1,
   "generated": {
-    "date": "2026-11-28",
-    "git": "2343f26",
+    "date": "2026-12-02",
+    "git": "466bb40",
     "machine": "GitHub Actions ubuntu-latest x86_64 (benchmarks job) — see docs/rust-rewrite/benchmarks.md",
     "cpu": "AMD EPYC 9V45 96-Core Processor",
-    "run": "46142227293",
-    "note": "Re-baselined in WP-46 (P1-32.1): the runner toolchain moved on since the WP-41 baseline (run 45958004554) — rustc 1.100.0 → 1.100.1, runner image update — which moved every workload by 2–13% (both sides, same 9V45 CPU). Both sides re-measured on the same runner in run 46142227293. See docs/rust-rewrite/PHASE-1-REVIEW.md §Findings B."
+    "run": "46813835007",
+    "note": "Re-baselined in the WP-41 bug-fix round: 4 days after the WP-46 baseline, the runner image/toolchain drifted on the SAME 9V45 with the SAME rustc 1.100.1 (pinned channel, both runs) — every workload moved 6–10% on BOTH sides, incl. the byte-identical C workloads (audio_mix −5.79%, nv12_to_rgb +8.18%) and the Rust scene_render, which this PR's code does not touch (identity scene: the B2 operand swap is a no-op, bit-identical per-item matrices) → environmental drift, not a code regression; the remedy is a re-baseline (the WP-46 precedent). The WP-41 bug-fix round's matmul4 gate-sequence change (fresh m per run, S1) measured no ns/op impact locally (3× aarch64 runs unchanged)."
   },
   "benches": {
     "audio_mix": {
-      "c": 4317
+      "c": 4067
     },
     "matmul4": {
       "c": 7,
-      "rust": 9.631812
+      "rust": 10.245707
     },
     "nv12_to_rgb": {
-      "c": 105789
+      "c": 114443
     },
     "scene_render": {
-      "rust": 1251.0
+      "rust": 1372.0
     }
   }
 }
