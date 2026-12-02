@@ -76,8 +76,9 @@ this is the input of the regression gate:
   `nv12_to_rgb`, per 8-track mix pass for `audio_mix`, per 20-item frame
   for `scene_render`).
 - `ns_per_op` is a number in every case (no units field needed).
-- Rust numbers use `{:.9e}` (9 significant digits — Rust has no `%g`);
-  C uses `%.9g`. Both are valid JSON and carry the same precision.
+- Rust numbers use `{:.9e}` (10 significant digits — 9 fraction digits;
+  Rust has no `%g`); C uses `%.9g` (9 significant digits). Both are valid
+  JSON (the Rust side carries one extra digit).
 
 ## Regression gate (P0-17.5)
 
