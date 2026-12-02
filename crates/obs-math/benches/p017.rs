@@ -78,7 +78,11 @@ fn scene_frame(scene: &Matrix4) -> f32 {
     for i in 0..ITEMS {
         let t = item_transform(i);
         let mut m = matrix4_identity();
-        matrix4_mul(&mut m, scene, &t); // gs_matrix_mul(&item->draw_transform)
+        // gs_matrix_mul(&item->draw_transform) (obs-scene.c:964):
+        // graphics.c:475 does matrix4_mul(top_mat, matrix, top_mat) ->
+        // top_new = item * gs (item first; the identity scene commutes,
+        // non-identity scenes do not — WP-41 bug-fix round B2).
+        matrix4_mul(&mut m, &t, scene);
         sink += m.t.w;
     }
     sink
@@ -107,7 +111,8 @@ fn bench_scene(c: &mut criterion::Criterion) {
 }
 
 /// Median of `GATE_RUNS` timed runs, in ns per work unit (same contract as
-/// the C runner; the chain continues across runs exactly like in C).
+/// the C runner; the chain RESTARTS per run — fresh `m = mul_a()` — exactly
+/// like the C `work_matmul4`, which creates a local `m` per call).
 fn gate_median(ns_per_run: &[f64]) -> f64 {
     let mut s = ns_per_run.to_vec();
     s.sort_by(f64::total_cmp);
@@ -116,8 +121,12 @@ fn gate_median(ns_per_run: &[f64]) -> f64 {
 
 fn gate() {
     let a = mul_a();
-    let mut m = a;
+    // Fresh `m` per run (warmups included) — exactly like the C runner,
+    // whose `work_matmul4` restarts the chain on every call (WP-41
+    // bug-fix round S1: the gate previously continued one `m` across
+    // warmup + all timed runs, a sequence the C side never runs).
     for _ in 0..GATE_WARMUP {
+        let mut m = a;
         for _ in 0..MMUL_ITERS {
             let s = m;
             matrix4_mul(&mut m, &s, &a);
@@ -126,6 +135,7 @@ fn gate() {
     let mut mmul = Vec::with_capacity(GATE_RUNS);
     let mut sink = 0.0f32;
     for _ in 0..GATE_RUNS {
+        let mut m = a;
         let t = Instant::now();
         for _ in 0..MMUL_ITERS {
             let s = m;
@@ -169,16 +179,19 @@ fn gate() {
     println!("}}");
 }
 
-/// `%.9g`-style rendering (9 significant digits, valid JSON) — keeps the
-/// Rust side of the canonical JSON as close to the C runner's `%.9g` as
-/// the Rust format syntax allows.
+/// `%.9g`-style rendering (10 significant digits — 9 fraction digits,
+/// valid JSON) — keeps the Rust side of the canonical JSON as close to the
+/// C runner's `%.9g` (9 significant digits) as the Rust format syntax
+/// allows.
 fn fmt_g9(v: f64) -> String {
     format!("{:.9e}", v)
 }
 
-/// First "model name" (x86_64) / "Model" / "Hardware" line of
+/// First "model name" (x86_64) / "Model" (incl. the macOS "Model Name:")
+/// / "Hardware" (aarch64 kernels that expose no Model line) line of
 /// /proc/cpuinfo (linux); "unknown" elsewhere — same heuristic as the C
-/// runner, so both sides of the JSON agree on the machine label.
+/// runner (strchr-on-':' on both sides), so both sides of the JSON agree
+/// on the machine label.
 fn cpu_model() -> String {
     #[cfg(target_os = "linux")]
     {
@@ -188,6 +201,8 @@ fn cpu_model() -> String {
                     Some("model name")
                 } else if line.starts_with("Model") {
                     Some("Model")
+                } else if line.starts_with("Hardware") {
+                    Some("Hardware")
                 } else {
                     None
                 };

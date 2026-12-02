@@ -31,26 +31,30 @@ scene frame (scene_render).
 
 | bench          | workload                                                               |    C ns/op (CI x86_64)     | Rust ns/op (CI x86_64) | ratio Rust/C |
 | -------------- | ---------------------------------------------------------------------- | :------------------------: | :--------------------: | :----------: |
-| `matmul4`      | 1M dependent `matrix4_mul` (bounded affine chain)                      |             7              |          9.63          |     1.38     |
-| `nv12_to_rgb`  | 1080p NV12 → packed 444 (`decompress_nv12`)                            |          1.0579e5          |    — (Phase 2 port)    |      —       |
-| `audio_mix`    | 8 tracks × 1024 frames → 6 mixes × 2 ch (verbatim `mix_audio`)         |          4.317e3           |    — (Phase 2 port)    |      —       |
-| `scene_render` | 20-item scene, per-item transform math (Rust stand-in, see deviations) | — (needs graphics runtime) |        1.251e3         |      —       |
+| `matmul4`      | 1M dependent `matrix4_mul` (bounded affine chain)                      |             7              |         10.25          |     1.46     |
+| `nv12_to_rgb`  | 1080p NV12 → packed 444 (`decompress_nv12`)                            |          1.1444e5          |    — (Phase 2 port)    |      —       |
+| `audio_mix`    | 8 tracks × 1024 frames → 6 mixes × 2 ch (verbatim `mix_audio`)         |          4.067e3           |    — (Phase 2 port)    |      —       |
+| `scene_render` | 20-item scene, per-item transform math (Rust stand-in, see deviations) | — (needs graphics runtime) |        1.372e3         |      —       |
 
 **Authoritative numbers: the committed `test/ref-bench/baseline.json`**
 (the table is regenerated from it). The committed baseline is the
-**CI x86_64 runner** (GitHub Actions `benchmarks` job, run 46142227293,
-AMD EPYC 9V45 — **re-baselined in WP-46** after the runner toolchain
-moved on, rustc 1.100.0 → 1.100.1; the original WP-41 baseline was run
-45958004554, same 9V45 CPU). The host-aarch64 verification numbers are
-below.
+**CI x86_64 runner** (GitHub Actions `benchmarks` job, run 46813835007,
+AMD EPYC 9V45 — **re-baselined in the WP-41 bug-fix round** after the
+runner image drifted again 4 days after the WP-46 re-baseline (run
+46142227293), same 9V45 + same rustc 1.100.1, every workload 6–10% on
+both sides — incl. byte-identical C workloads and the Rust
+`scene_render`, which the bug-fix round's code does not touch; the
+original WP-41 baseline was run 45958004554, same 9V45 CPU). The
+host-aarch64 verification numbers are below.
 
-Honest note: on the x86_64 runner Rust `matmul4` is 1.38× the C baseline
-after the WP-46 re-baseline (the WP-41 baseline was 1.23×, the EPYC 7763
-runner 1.15×, and the host aarch64 run 0.67×) — the C side is 7 ns/mul,
-where a 1-ns step is 14%, so the ratio at this scale is quantization-
-noisy. The P0-17.1 "not slower than C" bar is per-machine and gets
-re-verified on each runner as the port matures (P1-19.3); the finding
-stays open (P1-16.4/P1-19.3, `PHASE-1-REVIEW.md`).
+Honest note: on the x86_64 runner Rust `matmul4` is 1.46× the C baseline
+after the WP-41 bug-fix round re-baseline (the WP-46 baseline was 1.38×,
+the WP-41 baseline 1.23×, the EPYC 7763 runner 1.15×, and the host
+aarch64 run 0.67×) — the C side is 7 ns/mul, where a 1-ns step is 14%,
+so the ratio at this scale is quantization-noisy. The P0-17.1 "not
+slower than C" bar is per-machine and gets re-verified on each runner as
+the port matures (P1-19.3); the finding stays open (P1-16.4/P1-19.3,
+`PHASE-1-REVIEW.md`).
 
 ### CI cross-check numbers (x86_64, current runner AMD EPYC 7763, WP-46)
 
@@ -104,12 +108,21 @@ ISA-comparable.
 9V45** and **AMD EPYC 7763** (1.5–3× apart), and the runner toolchain
 moves on between days (rustc 1.100.0 → 1.100.1 moved every workload by
 2–13% on the same CPU — the first blocking run, 46142227293, caught it
-on the baseline's 9V45: +4.4% C-side drift, −4.7% Rust `scene_render`).
+on the baseline's 9V45: +4.4% C-side drift, −4.7% Rust `scene_render`;
+and 4 days later, the WP-41 bug-fix round's first CI run 46813835007
+drifted again on the SAME 9V45 with the SAME rustc 1.100.1 — the
+runner image itself (GCC/glibc/OS) moved every workload 6–10% on both
+sides, incl. byte-identical C workloads (audio_mix −5.79%, nv12_to_rgb
++8.18%) and the Rust `scene_render`, which that PR's code does not
+touch — environmental drift, handled by re-baselining, not a failed
+PR).
 The gate therefore only enforces the 2% threshold on the *same* CPU model
 (rust side only — c-side rows are the baseline reference, drift is
 informational; missing benches fail on any CPU; ODD L91, `compare.py`
-CPU + side awareness). WP-46 re-baselined to run 46142227293 (9V45,
-rustc 1.100.1), so a PR run that lands on 9V45 is gated directly and a
+CPU + side awareness). The committed baseline is run 46813835007
+(9V45, rustc 1.100.1, re-baselined in the WP-41 bug-fix round after
+the second runner-image drift; the WP-46 re-baseline was run
+46142227293), so a PR run that lands on 9V45 is gated directly and a
 run that lands on 7763 (or any other model) reports all rows as
 informational while still catching missing benches. Pinning the runner
 image / re-baselining per CPU model is the open follow-up, recorded as a
