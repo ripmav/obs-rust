@@ -272,8 +272,8 @@ int main(int argc, char **argv)
 	}
 	abi_trace("host", "module-load", "ok=1");
 
-	/* --- source: create, 10x (tick + render), properties, 2x update,
-	 * release --- */
+	/* --- source: create, 10x (tick + render), properties, 2x update
+	 * (each followed by a flush tick), release --- */
 	obs_data_t *settings = make_source_settings();
 	obs_source_t *src = obs_source_create("abi_trace", "abi_trace", settings, NULL);
 	if (!src) {
@@ -303,12 +303,20 @@ int main(int argc, char **argv)
 	obs_properties_destroy(props);
 	abi_trace("source", "props-destroy", NULL);
 
+	/* For OBS_SOURCE_VIDEO sources 33.0.1's obs_source_update only bumps
+	 * defer_update_count — the plugin's update callback is delivered by
+	 * obs_source_deferred_update, flushed from obs_source_video_tick
+	 * (obs-source.c:1110-1115, :1410-1411). A tick after EACH update:
+	 * both updates mutate the same settings object, so a single trailing
+	 * tick would flush only the merged second state. */
 	obs_source_update(src, settings);
+	obs_source_video_tick(src, 0.016f);
 	obs_data_set_int(settings, "abi_int", 43);
 	obs_data_set_double(settings, "abi_float", 3.75);
 	obs_data_set_string(settings, "abi_text", "plain-2");
 	obs_data_set_bool(settings, "abi_bool", false);
 	obs_source_update(src, settings);
+	obs_source_video_tick(src, 0.016f);
 	obs_source_release(src);
 	drain_destroy_queue();
 	obs_data_release(settings);
@@ -384,9 +392,11 @@ int main(int argc, char **argv)
 	obs_service_release(svc);
 	drain_destroy_queue();
 
-	/* module unload happens in obs_shutdown; the destroy queue is
-	 * drained there, so the plugin's destroy/unload lines land before
-	 * the shutdown line below */
+	/* module unload happens in obs_shutdown. The plugin's destroy/unload
+	 * lines land before the shutdown line below because every release
+	 * above is already drained by an explicit drain_destroy_queue() —
+	 * headless, obs_shutdown's own obs_wait_for_destroy_queue()
+	 * early-returns (obs.c:3362-3365: no video/audio threads). */
 	obs_shutdown();
 	abi_trace("host", "shutdown", NULL);
 

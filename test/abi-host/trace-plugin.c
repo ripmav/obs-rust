@@ -33,8 +33,13 @@ MODULE_EXPORT const char *obs_module_name(void)
 }
 
 /* Trace lines must stay single-line (normalisation rule): render raw
- * newlines as the two literal chars backslash-n. Single static buffer —
- * calls are synchronous and each line is flushed before the next. */
+ * newlines as the two literal chars backslash-n. ONE static buffer:
+ * safe ACROSS abi_trace calls (synchronous, each line flushed before the
+ * next), but a single format string must never pass trace_str() TWICE —
+ * argument evaluation order is unspecified, so both %s would print the
+ * last-written value (the real root cause of the old face/style bug).
+ * If two such values ever share one line, materialise each into a
+ * separate buffer first. */
 static const char *trace_str(const char *s)
 {
 	static char buf[512];

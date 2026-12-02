@@ -78,7 +78,9 @@ both traces against each other and against `traces/trace.golden`.
    list item values incl. disabled items, frame-rate options/ranges, group
    children), `obs_properties_apply_settings` → modified/modified2
    callbacks (round-trip #3, P1-27.4 machinery), `obs_property_button_clicked`,
-   destroy, 2× `obs_source_update` (round-trip #2), release.
+   destroy, 2× `obs_source_update` (round-trip #2 — each followed by a flush
+   `obs_source_video_tick`, since 33.0.1 defers the VIDEO-source `update`
+   callback to the tick), release.
 1. Encoder `abi_enc`: create with settings, `obs_encoder_initialize`
    (fires the plugin's create), 3× `obs_encoder_update`,
    `obs_encoder_get_extra_data`, release.

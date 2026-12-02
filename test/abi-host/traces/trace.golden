@@ -133,7 +133,17 @@ prop modified name=abi_int value=42
 prop modified name=abi_bool value=1
 prop clicked name=abi_button
 source props-destroy
-source destroy ticks=10 renders=10
+source update-value key=abi_int value=42
+source update-value key=abi_float value=3.5
+source update-value key=abi_text value=plain
+source update-value key=abi_bool value=1
+source tick i=11 seconds=0.016000
+source update-value key=abi_int value=43
+source update-value key=abi_float value=3.75
+source update-value key=abi_text value=plain-2
+source update-value key=abi_bool value=0
+source tick i=12 seconds=0.016000
+source destroy ticks=12 renders=10
 enc create id=abi_enc bitrate=12345 keyint=48
 enc update bitrate=11111
 enc update bitrate=22222
