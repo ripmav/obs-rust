@@ -1,0 +1,27 @@
+# Wide compare family (wstrcmpi / wstrcmp_n / wstrcmpi_n) + wstrstri.
+# Wide tokens: 8 hex digits per 32-bit code unit (00000041 = 'A').
+# (No code units above 0x7FFFFFFF: on aarch64 the C reference's wchar_t
+# is unsigned, so its comparison order drifts from the x86_64-pinned
+# vectors — the documented aarch64 wchar_t drift class.)
+wstrcmpi 00000041 00000061
+wstrcmpi 00000041 00000042
+wstrcmpi 00000042 00000041
+wstrcmpi @null 00000041
+wstrcmpi 00000041 @null
+wstrcmpi @null @null
+wstrcmpi 00000041 00000041
+wstrcmpi 0000006100000062 00000062
+wstrcmp_n 00000041 00000041 1
+wstrcmp_n 00000041 00000042 1
+wstrcmp_n 00000041 00000042 0
+wstrcmp_n 0000004100000042 00000041 1
+wstrcmp_n @null 00000041 3
+wstrcmpi_n 00000041 00000061 1
+wstrcmpi_n 00000041 00000041 0
+wstrcmpi_n @null 00000041 2
+wstrcmpi_n 000000410001f600 000000610001f600 2
+wstrstri 000000780000005800000057 00000077
+wstrstri 000000610000006200000063 0000007a
+wstrstri 000000610000006200000063 -
+wstrstri @null 00000078
+wstrstri 00000061 @null

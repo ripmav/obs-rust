@@ -1,0 +1,15 @@
+# dstr_from_mbs / dstr_to_mbs — ASCII only. The harness stub of
+# os_mbs_to_utf8_ptr is a byte copy, while the reference platform.c does
+# a locale-dependent mbs→wcs→utf8 round trip; ASCII is where both agree
+# (see the runner comment). from_mbs "" leaves the 1-byte NUL block
+# (array non-NULL, len 0, capacity 0); copy "" frees.
+from_mbs hello
+dump
+to_mbs
+from_mbs ""
+dump
+to_mbs
+copy hello
+to_mbs
+from_mbs abc
+to_mbs

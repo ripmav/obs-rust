@@ -1,0 +1,20 @@
+# dstr_to_wcs — valid UTF-8 (incl. the 5/6-byte extended forms) decodes
+# to code units; invalid UTF-8 (forbidden lead byte, truncated
+# sequence) yields the empty (non-NULL) wide buffer.
+# (Not vectorized on an EMPTY dstr: the harness stub of
+# os_utf8_to_wcs_ptr lacks the reference's NULL-source → NULL — see the
+# runner comment.)
+copy hello
+to_wcs
+copy "h\xc3\xa9llo"
+to_wcs
+copy "x\xf0\x9f\x98\x80y"
+to_wcs
+copy "\xf8\x88\x80\x80\x80"
+to_wcs
+copy "\xfd\xbf\xbf\xbf\xbf\xbf"
+to_wcs
+copy "a\xffb"
+to_wcs
+copy "a\xc3"
+to_wcs

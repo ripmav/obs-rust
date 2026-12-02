@@ -1,0 +1,6 @@
+a len=5 cap=0 str="hello"
+to_mbs "hello"
+a len=0 cap=0 str=""
+to_mbs ""
+to_mbs "hello"
+to_mbs "abc"
