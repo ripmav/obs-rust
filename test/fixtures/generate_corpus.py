@@ -20,6 +20,7 @@ Stdlib only. Deterministic (fixed uuid counter, no randomness, no clocks).
 
 import base64
 import json
+import math
 import os
 import sys
 
@@ -41,6 +42,40 @@ def _uuid():
 def vec(x, y):
     """vec2 values are doubles in the OBS save format (0.0, not 0)."""
     return {"x": float(x), "y": float(y)}
+
+
+# 33.0.1 input sources with the OBS_SOURCE_AUDIO flag (obs_source_init_audio_hotkeys
+# registers the six libobs keys on every non-private audio INPUT source,
+# obs-source.c:380-404, invoked :522-523). Verified per id against the pinned
+# tree's source_info.output_flags.
+AUDIO_INPUT_IDS = {
+    "wasapi_input_capture", "wasapi_output_capture",
+    "wasapi_process_output_capture", "coreaudio_input_capture",
+    "coreaudio_output_capture", "sck_audio_capture", "pulse_input_capture",
+    "pulse_output_capture", "alsa_input_capture", "jack_output_capture",
+    "oss_input_capture", "sndio_output_capture", "dshow_input",
+    "ffmpeg_source", "decklink-input", "aja_source", "game_capture",
+    "window_capture", "vlc_source", "macos-avcapture",
+    "macos-avcapture-fast",
+}
+# registration order of the six libobs audio hotkeys (obs-source.c:393-404)
+LIBOBS_AUDIO_HOTKEYS = ("libobs.mute", "libobs.unmute", "libobs.monitor-on",
+                        "libobs.monitor-off", "libobs.push-to-mute",
+                        "libobs.push-to-talk")
+# 33.0.1 ffmpeg registers Restart + Stop only (obs-ffmpeg-source.c:614, 622;
+# the 32.x-era Play/Pause names are gone)
+MEDIA_HOTKEYS = ("MediaSource.Restart", "MediaSource.Stop")
+
+
+def _default_hotkeys(id):
+    """B9: the hotkeys object C writes for a source — every registered hotkey
+    name with its (empty) binding array (obs-hotkey.c:715-728)."""
+    if id not in AUDIO_INPUT_IDS:
+        return {}
+    names = list(LIBOBS_AUDIO_HOTKEYS)
+    if id == "ffmpeg_source":
+        names.extend(MEDIA_HOTKEYS)
+    return {n: [] for n in names}
 
 
 def source(id, name, settings=None, filters=None, mixers=0, sync=0, flags=0,
@@ -68,19 +103,66 @@ def source(id, name, settings=None, filters=None, mixers=0, sync=0, flags=0,
         "push-to-mute-delay": 0,
         "push-to-talk": push_to_talk,
         "push-to-talk-delay": ptt_delay,
-        "hotkeys": hotkeys if hotkeys is not None else {},
+        "hotkeys": hotkeys if hotkeys is not None else _default_hotkeys(id),
         "deinterlace_mode": deinterlace_mode,
         "deinterlace_field_order": deinterlace_field_order,
         "monitoring_type": monitoring_type,
         "monitoring_enabled": monitoring_enabled,
-        "private_settings": private_settings if private_settings is not None else {},
     }
+    # obs_save_source key order (obs.c:2485-2494): canvas_uuid before
+    # private_settings, filters last
     if canvas_uuid is not None:
         s["canvas_uuid"] = canvas_uuid
+    s["private_settings"] = private_settings if private_settings is not None else {}
     if filters:
         s["filters"] = filters
     s.update(extra)
     return s
+
+
+def _nudge_abs(v):
+    """C nudge_abs_values (obs-scene.c:360-363): round to the next .5."""
+    return (math.floor(v[0] * 2.0 + 0.5) / 2.0,
+            math.floor(v[1] * 2.0 + 0.5) / 2.0)
+
+
+def _pos_to_abs(rel, w, h):
+    """C pos_to_absolute (obs-scene.c:374-385) over scene dims (w, h)."""
+    return ((rel[0] * h + w) / 2.0, (rel[1] * h + h) / 2.0)
+
+
+def _pos_from_abs(pos, w, h):
+    """C pos_from_absolute (obs-scene.c:365-372) over scene dims (w, h)."""
+    return ((2.0 * pos[0] - w) / h, 2.0 * pos[1] / h - 1.0)
+
+
+def _normalise_items(items, w, h, in_group):
+    """B10: in C `pos` and `pos_rel` are ONE stored value — the written pos is
+    the absolute conversion of pos_rel (scene_save_item, obs-scene.c:1341-1353)
+    and the two are never contradictory. The builders pass an intent (absolute
+    pos OR relative pos_rel); the other side is derived here. Group children
+    are not nudged (obs-scene.c:381-384)."""
+    for it in items:
+        pos = it.pop("_pos", None)
+        rel = it.pop("_pos_rel", None)
+        if pos is not None and rel is not None:
+            raise ValueError(f"item {it['name']!r}: pos AND pos_rel given — "
+                             "C stores one value")
+        if rel is not None:
+            ax, ay = _pos_to_abs((rel["x"], rel["y"]), w, h)
+            if not in_group:
+                ax, ay = _nudge_abs((ax, ay))
+            it["pos"] = vec(ax, ay)
+            it["pos_rel"] = vec(rel["x"], rel["y"])
+        elif pos is not None:
+            # the written pos stays the on-grid absolute value; pos_rel is its
+            # relative conversion (C stores rel, writes pos = to_abs(rel))
+            it["pos"] = vec(pos["x"], pos["y"])
+            it["pos_rel"] = vec(*_pos_from_abs((pos["x"], pos["y"]), w, h))
+        else:
+            # a freshly added item stores relative (0,0) = scene centre
+            it["pos"] = vec(*_pos_to_abs((0.0, 0.0), w, h))
+            it["pos_rel"] = vec(0.0, 0.0)
 
 
 def scene(name, items, id_counter=None, custom_size=False, cx=0, cy=0,
@@ -92,18 +174,42 @@ def scene(name, items, id_counter=None, custom_size=False, cx=0, cy=0,
     if custom_size:
         settings["cx"] = cx
         settings["cy"] = cy
+    # a custom-size scene scales to cx×cy, otherwise the 1920×1080 base
+    w, h = (cx, cy) if custom_size else (1920, 1080)
+    _normalise_items(items, w, h, in_group=False)
     settings["items"] = items
-    return source("scene", name, settings, canvas_uuid=canvas_uuid)
+    # B9: the frontend registers OBSBasic.SelectScene on scene creation
+    # (OBSBasic_Scenes.cpp:114-127 via the source_create hook — before the
+    # items load), libobs then registers per-item show/hide
+    # (obs-scene.c:2190-2217); group_item_backup copies are skipped on load
+    # (obs-scene.c:1133-1134) and never get hotkeys
+    hotkeys = {"OBSBasic.SelectScene": []}
+    for it in items:
+        if not it["group_item_backup"]:
+            hotkeys[f"libobs.show_scene_item.{it['id']}"] = []
+            hotkeys[f"libobs.hide_scene_item.{it['id']}"] = []
+    return source("scene", name, settings, canvas_uuid=canvas_uuid,
+                  hotkeys=hotkeys)
 
 
 def group(name, items, id_counter=None):
     """A group source: its settings carry the group-local items (the
     scene_save_item group_item_backup copies live in the parent scene)."""
+    # groups have no custom size in the corpus → main canvas 1920×1080 dims,
+    # and group children are not nudged
+    _normalise_items(items, 1920, 1080, in_group=True)
+    # B9: groups register per-item show/hide only (no SelectScene — the
+    # frontend scene hook checks the scene id, obs-scene.c:2017-2022)
+    hotkeys = {}
+    for it in items:
+        hotkeys[f"libobs.show_scene_item.{it['id']}"] = []
+        hotkeys[f"libobs.hide_scene_item.{it['id']}"] = []
     return source("group", name,
                   {"id_counter": id_counter if id_counter is not None
                    else len(items) + 1,
                    "custom_size": False,
-                   "items": items})
+                   "items": items},
+                  hotkeys=hotkeys)
 
 
 def item(name, src, pos=None, pos_rel=None, scale=None, scale_rel=None,
@@ -130,8 +236,10 @@ def item(name, src, pos=None, pos_rel=None, scale=None, scale_rel=None,
         "crop_bottom": crop,
         "id": item_id,
         "group_item_backup": group_item_backup,
-        "pos": pos or vec(0, 0),
-        "pos_rel": pos_rel or vec(0, 0),
+        # B10: filled by scene()/group() from the pos/pos_rel intent so the
+        # written pair is C-consistent (pos = pos_to_absolute(pos_rel))
+        "pos": None,
+        "pos_rel": None,
         "scale": scale or vec(1, 1),
         "scale_rel": scale_rel or vec(1, 1),
         "bounds": bounds or vec(0, 0),
@@ -143,23 +251,25 @@ def item(name, src, pos=None, pos_rel=None, scale=None, scale_rel=None,
         "hide_transition": hide if hide is not None else {"duration": 0},
         "private_settings": private_settings if private_settings is not None else {},
     }
+    # B10: the pos/pos_rel intent is carried privately; scene()/group()
+    # replace the None placeholders with a C-consistent pair
+    if pos is not None and pos_rel is not None:
+        raise ValueError(f"item {name!r}: give pos OR pos_rel, not both")
+    if pos is not None:
+        i["_pos"] = pos
+    if pos_rel is not None:
+        i["_pos_rel"] = pos_rel
     return i
 
 
-def transition(name, id, settings=None, source_a="", alignment=0, mode=0,
-               scale_type=0, cx=0, cy=0):
-    """One entry of the top-level transitions array (SaveTransitions)."""
-    return {
-        "name": name,
-        "id": id,
-        "settings": settings if settings is not None else {},
-        "transition_source_a": source_a,
-        "transition_alignment": alignment,
-        "transition_mode": mode,
-        "transition_scale_type": scale_type,
-        "transition_cx": cx,
-        "transition_cy": cy,
-    }
+def transition(name, id, settings=None):
+    """One entry of the top-level transitions array. B7: C's SaveTransitions
+    (OBSBasic_Transitions.cpp:1429-1448) writes exactly name/id/settings —
+    the pre-22 transition_source_a/alignment/mode/scale_type/cx/cy keys are
+    gone. `settings` is the 33.0.1 per-type key set, or None for a
+    non-configurable transition (cut/fade): its settings object is never
+    updated, and C serialises a NULL obs_data as JSON null."""
+    return {"name": name, "id": id, "settings": settings}
 
 
 def quick(name, duration=300, hotkeys=None, id=1, fade_to_black=False):
@@ -176,15 +286,18 @@ def canvas(name, flags=0):
 def collection(name, sources, scene_names, current_scene=None,
                current_program_scene=None, groups=None, transitions=None,
                quick_transitions=None, current_transition="Cut",
-               transition_duration=300, canvases=None, audio=None,
+               transition_duration=300, canvases=None, global_audio=None,
                projectors=None, preview_locked=False, scaling_enabled=False,
                scaling_level=0, scaling_off_x=0.0, scaling_off_y=0.0,
                virtual_camera=None, modules=None, resolution=(1920, 1080),
-               version=2, migration_resolution=None):
+               version=2):
     """Top-level collection in the 33.0.1 OBSBasic::Save key order."""
     d = {"name": name}
-    if audio is not None:
-        d["audio"] = audio
+    # B1/B2: C saves the global audio sources as TOP-LEVEL keys right after
+    # "name" (Save, OBSBasic_SceneCollections.cpp:797-831) — exactly two
+    # desktop + four aux slots, no "audio" object
+    if global_audio:
+        d.update(global_audio)
     d["sources"] = sources
     d["groups"] = groups or []
     d["scene_order"] = [{"name": n} for n in scene_names]
@@ -212,16 +325,8 @@ def collection(name, sources, scene_names, current_scene=None,
     if modules is not None:
         d["modules"] = modules
     d["resolution"] = {"x": resolution[0], "y": resolution[1]}
-    if migration_resolution is not None:
-        d["migration_resolution"] = migration_resolution
     d["version"] = version
     return d
-
-
-MEDIA_HOTKEYS = {
-    "MediaSource.Restart": [], "MediaSource.Play": [], "MediaSource.Pause": [],
-    "MediaSource.Stop": [],
-}
 
 # ---------------------------------------------------------------------------
 # the 18 synthetic collections
@@ -266,8 +371,7 @@ def s02_browser_multiscene():
     return collection("syn-browser-multiscene", [sc1, sc2, site_a, site_b],
                       ["Show A", "Show B"], groups=[g],
                       current_transition="Fade",
-                      transitions=[transition("Fade", "fade_transition",
-                                              {"color": 0, "duration": 300})],
+                      transitions=[transition("Fade", "fade_transition")],
                       quick_transitions=[quick("Cut"),
                                          quick("Fade", id=2)])
 
@@ -300,15 +404,14 @@ def s04_media_playback():
         "local_file": "/home/observer/media/loop1080p.mp4",
         "local_restart": True,
         "hotkeys": True,
-    }, hotkeys=MEDIA_HOTKEYS)
+    })
     clip = source("ffmpeg_source", "Clip", {
         "local_file": "C:\\Users\\observer\\media\\clip1080p.mp4",
         "local_restart": False,
-    }, sync=250, deinterlace_mode=2, deinterlace_field_order=1,
-           hotkeys=MEDIA_HOTKEYS)
+    }, sync=250, deinterlace_mode=2, deinterlace_field_order=1)
     stream = source("ffmpeg_source", "Stream", {
         "input": "rtmp://ingest.example.com/app/fakekey?secret=fake0002",
-    }, hotkeys=MEDIA_HOTKEYS)
+    })
     sc = scene("Media", [item("Loop", loop, item_id=1),
                          item("Clip", clip, pos=vec(960, 0), item_id=2),
                          item("Stream", stream, visible=False, item_id=3)])
@@ -457,7 +560,10 @@ def s07_capture_devices():
 
 
 def s08_audio_devices():
-    audio = {
+    # 33.0.1 has exactly six global audio slots (two desktop + four aux,
+    # OBSBasic_SceneCollections.cpp:797-831) — saved as top-level keys, and
+    # loaded only from those six names (LoadAudioDevice, :1259-1264)
+    global_audio = {
         "DesktopAudioDevice1":
             source("wasapi_output_capture", "Desktop Audio",
                    {"device_id": "default"}, mixers=255, muted=True),
@@ -476,49 +582,55 @@ def s08_audio_devices():
         "AuxAudioDevice4":
             source("oss_input_capture", "OSS Mic", {"device_id": "/dev/dsp"},
                    mixers=255, push_to_talk=True, ptt_delay=500),
-        "DesktopAudioDevice3":
-            source("pulse_output_capture", "Desktop Audio (Pulse)",
-                   {"device_id": "default"}, mixers=255),
-        "DesktopAudioDevice4":
-            source("sck_audio_capture", "Desktop Audio (SCK)",
-                   {"application": "", "type": 0}, mixers=255),
-        "AuxAudioDevice5":
-            source("coreaudio_input_capture", "Mic (CoreAudio)",
-                   {"device_id": "default", "enable_downmix": True},
-                   mixers=255),
     }
+    # the remaining audio-input ids cannot be global in 33.0.1 (no further
+    # slots) — they are regular (non-global) scene inputs
+    pulse_out = source("pulse_output_capture", "Desktop Audio (Pulse)",
+                       {"device_id": "default"}, mixers=255)
+    sck = source("sck_audio_capture", "Desktop Audio (SCK)",
+                 {"application": "", "type": 0}, mixers=255)
+    core_in = source("coreaudio_input_capture", "Mic (CoreAudio)",
+                     {"device_id": "default", "enable_downmix": True},
+                     mixers=255)
     sndio = source("sndio_output_capture", "SndIO Out", {"device_id": "0"},
                    mixers=0)
     proc = source("wasapi_process_output_capture", "App Audio", {
         "device_id": "default",
         "target": "1189:0x000403e6:Example Game Window",
     }, mixers=0)
-    sc = scene("Audio Check", [item("SndIO Out", sndio, item_id=1),
-                               item("App Audio", proc, item_id=2)])
-    return collection("syn-audio-devices", [sc, sndio, proc],
-                      ["Audio Check"], audio=audio)
+    inputs = [pulse_out, sck, core_in, sndio, proc]
+    sc = scene("Audio Check", [item(s["name"], s, item_id=i + 1)
+                               for i, s in enumerate(inputs)])
+    return collection("syn-audio-devices", [sc] + inputs,
+                      ["Audio Check"], global_audio=global_audio)
 
 
 def s09_transitions_all():
+    # B7: exactly name/id/settings, with the 33.0.1 per-type settings keys
+    # (cut/fade have none — non-configurable, saved as JSON null; swipe/slide
+    # direction is one of "left"/"right"/"up"/"down")
     trans = [
         transition("Cut", "cut_transition"),
-        transition("Fade", "fade_transition",
-                   {"color": 0, "duration": 300}, source_a="Game Show"),
+        transition("Fade", "fade_transition"),
         transition("Fade to Black", "fade_to_color_transition",
-                   {"color": 0, "duration": 500}),
+                   {"color": 0, "switch_point": 50}),
         transition("Fade to White", "fade_to_color_transition",
-                   {"color": 4294967295, "duration": 500}),
+                   {"color": 4294967295, "switch_point": 50}),
         transition("Swipe", "swipe_transition",
-                   {"duration": 400, "direction": 1, "angle": 0,
-                    "fade": 10}),
-        transition("Slide", "slide_transition",
-                   {"duration": 400, "direction": 1, "fade": 10}),
-        transition("Wipe", "wipe_transition", {"image": ""}),
+                   {"direction": "left", "swipe_in": True}),
+        transition("Slide", "slide_transition", {"direction": "right"}),
+        transition("Wipe", "wipe_transition",
+                   {"luma_image": "linear-h.png", "luma_softness": 0.03,
+                    "luma_invert": False}),
         transition("Stinger", "obs_stinger_transition", {
-            "source": "",
-            "transition_id": 0,
-            "show_duration": 1000,
-            "fade_duration": 300,
+            "path": "/home/observer/media/stinger.mp4",
+            "hw_decode": True,
+            "preload": False,
+            "transition_point": 1000,
+            "tp_type": 0,
+            "track_matte_enabled": False,
+            "enable_monitoring": False,
+            "audio_fade_style": 0,
         }),
     ]
     sc1 = scene("A", [item("A", source("color_source", "A Color",
@@ -577,7 +689,10 @@ def s10_groups_items():
         item("Overlay Cam", cam, group_item_backup=True, item_id=7),
     ]
     sc = scene("Grouped Show", main_items, id_counter=8)
-    srcs = [lower, overlay, text, img, color, cam]
+    # B3: C's Save puts groups in `groups` only (FilterAudioSources,
+    # OBSBasic_SceneCollections.cpp:843-846) — they must not also be in the
+    # sources array (C load would instantiate each group uuid twice)
+    srcs = [text, img, color, cam]
     return collection("syn-groups-items", [sc] + srcs, ["Grouped Show"],
                       groups=[lower, overlay])
 
@@ -597,10 +712,15 @@ def s11_item_transforms():
                {"local_file": "/home/observer/pictures/e.png"})
     f = source("color_source", "Fill",
                {"color": 16711935, "width": 640, "height": 360})
-    show = {"id": "fade", "versioned_id": "fade", "name": "Fade",
-            "transition": {"color": 0}, "duration": 300}
-    hide = {"id": "fade", "versioned_id": "fade", "name": "Fade",
-            "transition": {"color": 0}, "duration": 500}
+    # B6: 33.0.1 registers only the seven *_transition ids; the item
+    # transition is created with NULL settings (OBSBasic_Transitions.cpp:1035)
+    # and C serialises the never-updated settings object as JSON null. The
+    # frontend names item transitions "<source> Show"/"<source> Hide"
+    # (:1032-1035)
+    show = {"id": "fade_transition", "versioned_id": "fade_transition",
+            "name": "Epsilon Show", "transition": None, "duration": 300}
+    hide = {"id": "fade_transition", "versioned_id": "fade_transition",
+            "name": "Epsilon Hide", "transition": None, "duration": 500}
     items = [
         item("BG Image", bg, item_id=1),
         item("Alpha", a, rot=90.0, bounds_type=2, bounds_align=7,
@@ -674,7 +794,7 @@ def s13_canvases():
     media = source("ffmpeg_source", "Media (Side)", {
         "local_file": "/home/observer/media/side.mp4",
         "local_restart": True,
-    }, canvas_uuid=side_uuid, hotkeys=MEDIA_HOTKEYS)
+    }, canvas_uuid=side_uuid)
     sc_main = scene("Main Scene", [item("Browser (Main)", browser,
                                         item_id=1)], canvas_uuid=main_uuid)
     sc_side = scene("Side Scene", [item("Media (Side)", media, item_id=1)],
@@ -698,15 +818,20 @@ def s14_projectors_vcam():
         b"\x00\x00\x04\xd4\x00\x00\x01\x00\x00\x00\x00\x03\xe8"
         b"\x00\x00\x01\xd0\x00\x00\x00\x00"
     ).decode("ascii")
+    # B4: ProjectorType {Source=0, Scene=1, …} (OBSProjector.hpp:7-13) —
+    # "Studio" is a scene (type 1), "Stream Deck" is a source (type 0)
     projectors = [
-        {"name": "Studio", "monitor": 1, "type": 0, "geometry": geo,
+        {"name": "Studio", "monitor": 1, "type": 1, "geometry": geo,
          "alwaysOnTop": True, "alwaysOnTopOverridden": True},
-        {"name": "Stream Deck", "monitor": 0, "type": 1, "geometry": geo,
+        {"name": "Stream Deck", "monitor": 0, "type": 0, "geometry": geo,
          "alwaysOnTopOverridden": False},
     ]
     return collection("syn-projectors-vcam", [sc, browser], ["Studio"],
                       projectors=projectors,
-                      virtual_camera={"type2": 3, "scene": "Studio"},
+                      # B5: VCamOutputType.SceneOutput = 1 — Save writes
+                      # "scene" only for SceneOutput (OBSBasic_SceneCollections
+                      # .cpp:927-943)
+                      virtual_camera={"type2": 1, "scene": "Studio"},
                       preview_locked=True, scaling_enabled=True,
                       scaling_level=2, scaling_off_x=12.5,
                       scaling_off_y=-7.0)
@@ -813,9 +938,10 @@ def s17_text_gdiplus_vlc():
         "input": "/home/observer/media/vlc_clip.mkv",
         "playback_speed": 1.0,
     })
-    vcam = source("virtualcam_output", "Virtual Cam", {
-        "type2": 2,
-    })
+    # B5: VCamOutputType.SourceOutput = 2 — Save writes "source" only for
+    # SourceOutput (OBSBasic_SceneCollections.cpp:927-943)
+    vcam = source("virtualcam_output", "Virtual Cam",
+                  {"type2": 2, "source": "VLC Clip"})
     sc = scene("Win Extras", [item("GDI+ Text", text, item_id=1),
                               item("VLC Clip", vlc, item_id=2)])
     return collection("syn-text-gdiplus-vlc", [sc, text, vlc, vcam],
@@ -823,9 +949,12 @@ def s17_text_gdiplus_vlc():
 
 
 def s18_v1_absolute():
-    """version 1 (absolute coordinates): items carry pos/scale/bounds only —
-    no pos_rel/scale_rel/scale_ref/bounds_rel/bounds_crop (the 33.0.1
-    scene_save_item absolute branch)."""
+    """version 1 (absolute coordinates): items carry pos/scale/bounds plus
+    bounds_crop (written unconditionally, obs-scene.c:1331) — the frontend
+    strip removes only pos_rel/scale_rel/scale_ref/bounds_rel
+    (OBSBasic_SceneCollections.cpp:111-135). B8: no migration_resolution —
+    C writes it only in relative mode (:964-982) and reads it only when
+    version >= 2 (:1326-1334)."""
     cam = source("dshow_input", "Cam", {
         "video_device_id": "fake-dshow-uuid-0501",
         "audio_device_id": "fake-dshow-uuid-0502",
@@ -837,19 +966,15 @@ def s18_v1_absolute():
         "text_align": "left", "wrap": True,
     })
     sc = scene("Absolute Scene", [
-        # absolute-branch items: the *rel/scale_ref keys are absent
-        {k: v for k, v in item("Cam", cam, pos=vec(0, 0),
-                               scale=vec(1.92, 1.08), item_id=1).items()
-         if k not in ("pos_rel", "scale_rel", "scale_ref", "bounds_rel",
-                      "bounds_crop")},
-        {k: v for k, v in item("Title", title, pos=vec(80, 40),
-                               rot=0.5, item_id=2).items()
-         if k not in ("pos_rel", "scale_rel", "scale_ref", "bounds_rel",
-                      "bounds_crop")},
+        item("Cam", cam, pos=vec(0, 0), scale=vec(1.92, 1.08), item_id=1),
+        item("Title", title, pos=vec(80, 40), rot=0.5, item_id=2),
     ], id_counter=3)
+    # the absolute branch: the *_rel keys are absent, bounds_crop is kept
+    for it in sc["settings"]["items"]:
+        for k in ("pos_rel", "scale_rel", "scale_ref", "bounds_rel"):
+            it.pop(k)
     return collection("syn-v1-absolute", [sc, cam, title], ["Absolute Scene"],
-                      version=1, migration_resolution={"x": 1920,
-                                                       "y": 1080})
+                      version=1)
 
 
 BUILDERS = [

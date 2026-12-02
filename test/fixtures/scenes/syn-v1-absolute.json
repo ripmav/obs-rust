@@ -20,6 +20,7 @@
                         "align": 5,
                         "bounds_type": 0,
                         "bounds_align": 0,
+                        "bounds_crop": false,
                         "crop_left": 0,
                         "crop_top": 0,
                         "crop_right": 0,
@@ -58,6 +59,7 @@
                         "align": 5,
                         "bounds_type": 0,
                         "bounds_align": 0,
+                        "bounds_crop": false,
                         "crop_left": 0,
                         "crop_top": 0,
                         "crop_right": 0,
@@ -100,7 +102,13 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "OBSBasic.SelectScene": [],
+                "libobs.show_scene_item.1": [],
+                "libobs.hide_scene_item.1": [],
+                "libobs.show_scene_item.2": [],
+                "libobs.hide_scene_item.2": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,
@@ -129,7 +137,14 @@
             "push-to-mute-delay": 0,
             "push-to-talk": false,
             "push-to-talk-delay": 0,
-            "hotkeys": {},
+            "hotkeys": {
+                "libobs.mute": [],
+                "libobs.unmute": [],
+                "libobs.monitor-on": [],
+                "libobs.monitor-off": [],
+                "libobs.push-to-mute": [],
+                "libobs.push-to-talk": []
+            },
             "deinterlace_mode": 0,
             "deinterlace_field_order": 0,
             "monitoring_type": 0,
@@ -207,10 +222,6 @@
     "scaling_off_x": 0.0,
     "scaling_off_y": 0.0,
     "resolution": {
-        "x": 1920,
-        "y": 1080
-    },
-    "migration_resolution": {
         "x": 1920,
         "y": 1080
     },

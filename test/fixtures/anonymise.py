@@ -16,9 +16,10 @@ stripped from every string value:
                      capture_window_line / title / … -> ANON_WINDOW
 
 Values are transformed after JSON parsing, so the output is always valid
-JSON and the transformation is idempotent (ANON_* tokens survive a second
-pass untouched — except that a bare "/ANON_PATH" re-matches the POSIX
-pattern and rewrites to the same token).
+JSON and the transformation is idempotent: ANON_* tokens never re-match on
+a second pass (they carry no scheme://, no drive-letter colon, and are
+single-segment POSIX values, while the path pattern requires >= 2
+segments).
 
 Usage:
   anonymise.py IN OUT        write the anonymised copy
@@ -37,8 +38,9 @@ RE_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"\\,;]+")
 RE_UNC = re.compile(r"\\\\[\w.\-]+(?:\\[^\s\"\\,;]*)+")
 RE_WIN = re.compile(r"[A-Za-z]:[\\/][^\s\":;]*")
 # absolute POSIX paths: anchored at a token start (string start or after
-# whitespace / a colon) with at least two segments, so slashes inside
-# values (base64, "Mic/Aux" names, fractions) are left alone
+# whitespace — a path immediately after a colon is NOT matched) with at
+# least two segments, so slashes inside values (base64, "Mic/Aux" names,
+# fractions) are left alone
 RE_POSIX = re.compile(r"(?:^|(?<=\s))(?:/[^\s\"\\:,]+){2,}")
 
 URL_TOKEN = "ANON_URL"
