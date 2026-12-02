@@ -33,6 +33,7 @@
  *
  * Build: test/ref-bench/build.sh (env: LIBOBS, OUT, CC, CONFORMANCE_EXTRA_CFLAGS).
  */
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -265,6 +266,33 @@ static int cmp_u64(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+/* One cpuinfo line -> out. True on a recognised `model name` / `Model`
+ * (incl. the macOS `Model Name:` label) / `Hardware` line. The value is
+ * everything after the first ':' (strchr-based, mirroring the Rust side's
+ * parser) so every separator variant parses identically on both runners
+ * (WP-41 bug-fix round B3: fixed offsets broke on `Model Name:`). */
+static bool cpu_line_value(const char *line, char *out, size_t n)
+{
+	if (strncmp(line, "model name", 10) != 0 && strncmp(line, "Model", 5) != 0 && strncmp(line, "Hardware", 8) != 0)
+		return false;
+	const char *colon = strchr(line, ':');
+	if (!colon)
+		return false;
+	const char *val = colon + 1;
+	while (*val == ' ' || *val == '\t')
+		val++;
+	size_t l = strlen(val);
+	while (l && (val[l - 1] == '\n' || val[l - 1] == '\r'))
+		l--;
+	if (l == 0)
+		return false;
+	if (l >= n)
+		l = n - 1;
+	memcpy(out, val, l);
+	out[l] = 0;
+	return true;
+}
+
 static void cpu_model(char *out, size_t n)
 {
 	out[0] = 0;
@@ -274,25 +302,8 @@ static void cpu_model(char *out, size_t n)
 		return;
 	char line[256];
 	while (fgets(line, sizeof(line), f)) {
-		const char *val = NULL;
-		if (strncmp(line, "model name", 10) == 0)
-			val = line + 12; /* skip "model name\t: " */
-		else if (strncmp(line, "Model", 5) == 0)
-			val = line + 7;
-		else if (strncmp(line, "Hardware", 8) == 0)
-			val = line + 10;
-		if (val) {
-			while (*val == ':' || *val == ' ' || *val == '\t')
-				val++;
-			size_t l = strlen(val);
-			while (l && (val[l - 1] == '\n' || val[l - 1] == '\r'))
-				l--;
-			if (l >= n)
-				l = n - 1;
-			memcpy(out, val, l);
-			out[l] = 0;
+		if (cpu_line_value(line, out, n))
 			break;
-		}
 	}
 	fclose(f);
 #endif
@@ -309,8 +320,20 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--list") == 0)
 			list = true;
-		else if (strcmp(argv[i], "--runs") == 0 && i + 1 < argc)
-			runs = (unsigned)atoi(argv[++i]);
+		else if (strcmp(argv[i], "--runs") == 0 && i + 1 < argc) {
+			/* strtol + range check: (unsigned)atoi wrapped negatives /
+			 * garbage into huge values (WP-41 bug-fix round B1:
+			 * --runs -1 segfaulted). */
+			char *end = NULL;
+			errno = 0;
+			long v = strtol(argv[++i], &end, 10);
+			if (errno != 0 || end == argv[i] || *end != 0 || v < 0 || v > 100000) {
+				fprintf(stderr, "ref-bench: invalid --runs '%s' (expected an integer in 0..100000)\n",
+					argv[i]);
+				return 2;
+			}
+			runs = (unsigned)v;
+		}
 		else if (strcmp(argv[i], "--bench") == 0 && i + 1 < argc)
 			only = argv[++i];
 		else {
@@ -338,6 +361,8 @@ int main(int argc, char **argv)
 	printf("  \"side\": \"c\",\n");
 #ifdef _WIN32
 	printf("  \"os\": \"windows\",\n");
+#elif defined(__APPLE__)
+	printf("  \"os\": \"darwin\",\n");
 #else
 	printf("  \"os\": \"linux\",\n");
 #endif
@@ -360,6 +385,10 @@ int main(int argc, char **argv)
 		for (int w = 0; w < WARMUP_RUNS; w++)
 			b->work();
 		uint64_t *samples = malloc(runs * sizeof(uint64_t));
+		if (!samples) {
+			fprintf(stderr, "ref-bench: out of memory (%u runs)\n", runs);
+			return 1;
+		}
 		uint64_t iters = 0;
 		for (unsigned r = 0; r < runs; r++) {
 			uint64_t t0 = now_ns();
