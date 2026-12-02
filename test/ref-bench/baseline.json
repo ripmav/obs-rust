@@ -2,25 +2,25 @@
   "schema": 1,
   "generated": {
     "date": "2026-12-02",
-    "git": "466bb40",
+    "git": "6628983",
     "machine": "GitHub Actions ubuntu-latest x86_64 (benchmarks job) — see docs/rust-rewrite/benchmarks.md",
     "cpu": "AMD EPYC 9V45 96-Core Processor",
-    "run": "46813835007",
-    "note": "Re-baselined in the WP-41 bug-fix round: 4 days after the WP-46 baseline, the runner image/toolchain drifted on the SAME 9V45 with the SAME rustc 1.100.1 (pinned channel, both runs) — every workload moved 6–10% on BOTH sides, incl. the byte-identical C workloads (audio_mix −5.79%, nv12_to_rgb +8.18%) and the Rust scene_render, which this PR's code does not touch (identity scene: the B2 operand swap is a no-op, bit-identical per-item matrices) → environmental drift, not a code regression; the remedy is a re-baseline (the WP-46 precedent). The WP-41 bug-fix round's matmul4 gate-sequence change (fresh m per run, S1) measured no ns/op impact locally (3× aarch64 runs unchanged)."
+    "run": "46821009069",
+    "note": "Re-baselined in the WP-41 bug-fix round (second re-baseline): the merge-commit run hit a third runner-image/toolchain drift on the SAME 9V45 with the SAME rustc 1.100.1 — every workload moved +4…+14% on BOTH sides, incl. the byte-identical C workloads (audio_mix +11.06%, matmul4 +14.29%, nv12_to_rgb +4.20%) while the Rust matmul4 was 1.78% FASTER than the old baseline; the flagged scene_render +4.37% is run-to-run variance on the same CPU (the only prior 9V45 measurement of this code is the old baseline's own 1372) → environmental drift, not a code regression (the WP-46 precedent, third occurrence). The code in this run is byte-identical to the green PR head (git diff 0e66b81 6628983 is empty); the values are a consistent same-run snapshot from run 46821009069."
   },
   "benches": {
     "audio_mix": {
-      "c": 4067
+      "c": 4517
     },
     "matmul4": {
-      "c": 7,
-      "rust": 10.245707
+      "c": 8,
+      "rust": 10.0631
     },
     "nv12_to_rgb": {
-      "c": 114443
+      "c": 119248
     },
     "scene_render": {
-      "rust": 1372.0
+      "rust": 1432.0
     }
   }
 }
