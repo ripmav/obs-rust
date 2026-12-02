@@ -56,6 +56,20 @@ crash_re='^(\S+): line [0-9]+: +[0-9]+ '
 summary="$out/summary.txt"
 areas_file="$here/ci-areas.txt"
 status=0
+# B2: a missing/empty area list must fail loudly — a soak run with zero
+# areas verifies nothing (silent green is the worst failure mode for
+# P1-30.2). Capture the list once so the failure is visible here.
+areas=$(grep -vE '^[[:space:]]*(#|$)' "$areas_file" 2>/dev/null || true)
+if [ -z "$areas" ]; then
+	echo "nightly: FATAL: no conformance areas ($areas_file missing or empty) — refusing to run a zero-coverage soak" >&2
+	exit 1
+fi
+# B1: truncate at run start — the per-mode blocks append (>>) and CI's
+# rust-cache restores target/ incl. target/nightly/, so without this the
+# summary accumulates a full section set per run and stale failures/crash
+# signatures never leave the artifact (polluting the consecutive-diff
+# signal P1-30.2 relies on).
+: >"$summary"
 for mode in check swap; do
 	if [ "$mode" = swap ]; then label=ON; else label=OFF; fi
 	# Per-area build dirs under $RUNNER_TEMP in CI (not the /tmp mktemp
@@ -65,7 +79,7 @@ for mode in check swap; do
 	mkdir -p "$builddir"
 	: >"$out/$mode.log"
 	rc=0
-	for a in $(grep -vE '^[[:space:]]*(#|$)' "$areas_file"); do
+	for a in $areas; do
 		mkdir -p "$builddir/$a"
 		(cd "$here" && CONFORMANCE_BUILD_DIR="$builddir/$a" ./run.sh "$mode" "$a") >>"$out/$mode.log" 2>&1 || rc=1
 	done
