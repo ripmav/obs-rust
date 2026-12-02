@@ -472,12 +472,14 @@ def s06_image_text_color():
     bg = source("color_source", "BG",
                 {"color": 16711680, "width": 1920, "height": 1080})
     slides = source("slideshow", "Slides", {
-        "images": ["/home/observer/slides/first.png",
-                   "/home/observer/slides/second.png"],
-        "duration": 5000,
-        "fade": 500,
-        "loop": True,
-        "shuffle": False,
+        "files": ["/home/observer/slides/first.png",
+                  "/home/observer/slides/second.png"],
+        "transition": "fade",
+        "slide_time": 5000,
+        "transition_speed": 500,
+        "playback_behavior": "always_play",
+        "slide_mode": "mode_auto",
+        "playback_mode": "loop",
     })
     sc = scene("Graphics", [item("BG", bg, item_id=1),
                             item("Slides", slides, item_id=2),

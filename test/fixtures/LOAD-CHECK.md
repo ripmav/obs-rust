@@ -35,7 +35,7 @@ Regenerate this log: `cargo test -p obs-data --test corpus_load_check -- --nocap
 | syn-capture-devices.json               | 50283 | OK     | syn-capture-devices    | present         |
 | syn-game-capture.json                  | 11848 | OK     | syn-game-capture       | present         |
 | syn-groups-items.json                  | 31874 | OK     | syn-groups-items       | present         |
-| syn-image-text-color.json              | 14740 | OK     | syn-image-text-color   | present         |
+| syn-image-text-color.json              | 14863 | OK     | syn-image-text-color   | present         |
 | syn-item-transforms.json               | 23789 | OK     | syn-item-transforms    | present         |
 | syn-media-playback.json                | 12141 | OK     | syn-media-playback     | present         |
 | syn-projectors-vcam.json               | 5583  | OK     | syn-projectors-vcam    | present         |

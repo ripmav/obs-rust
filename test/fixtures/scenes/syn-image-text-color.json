@@ -362,14 +362,16 @@
             "id": "slideshow",
             "versioned_id": "slideshow",
             "settings": {
-                "images": [
+                "files": [
                     "ANON_PATH",
                     "ANON_PATH"
                 ],
-                "duration": 5000,
-                "fade": 500,
-                "loop": true,
-                "shuffle": false
+                "transition": "fade",
+                "slide_time": 5000,
+                "transition_speed": 500,
+                "playback_behavior": "always_play",
+                "slide_mode": "mode_auto",
+                "playback_mode": "loop"
             },
             "mixers": 0,
             "sync": 0,

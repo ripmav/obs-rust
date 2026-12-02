@@ -80,6 +80,21 @@ TRANSITION_IDS = frozenset({
     "slide_transition", "obs_stinger_transition", "fade_to_color_transition",
     "wipe_transition",
 })
+
+# Per-source-type settings keys 33.0.1 knows (R1: the slideshow drift was
+# invisible to the source-keyset check). A source's settings keys must be a
+# subset of the known set; REQUIRED must be present. 33.0.1 slideshow mk2
+# (obs-slideshow-mk2.c S_* constants).
+SOURCE_SETTINGS_KEYS = {
+    "slideshow": frozenset({
+        "files", "transition", "slide_time", "transition_speed",
+        "use_custom_size", "playback_behavior", "slide_mode",
+        "playback_mode", "randomize", "loop", "hide",
+    }),
+}
+SOURCE_SETTINGS_REQUIRED = {
+    "slideshow": frozenset({"files"}),
+}
 # their 33.0.1 settings keys (the S_* defines per plugin file); cut/fade have
 # none (non-configurable — their saved settings object is JSON null)
 TRANSITION_SETTINGS_KEYS = {
@@ -186,6 +201,17 @@ def check_source(src, label, problems):
     for name, bindings in hk.items():
         if not isinstance(bindings, list):
             problems.append(f"{label}: hotkey {name!r} bindings not an array")
+    st = src.get("settings")
+    known = SOURCE_SETTINGS_KEYS.get(src.get("id"))
+    if known is not None and isinstance(st, dict):
+        keys = set(st)
+        extra = keys - known
+        missing = SOURCE_SETTINGS_REQUIRED[src["id"]] - keys
+        if extra or missing:
+            problems.append(
+                f"{label}: {src.get('id')} settings keys differ from the "
+                f"33.0.1 plugin's (missing {sorted(missing) or '-'}"
+                f", unknown {sorted(extra) or '-'})")
 
 
 def check_item_transition(sh, label, problems):
@@ -415,6 +441,10 @@ def self_test():
         it = [i for i in _items(doc) if i["name"] == "Window"][0]
         it["pos_rel"] = {"x": 0.0, "y": 0.0}
 
+    def mut_slideshow(doc):  # R1
+        s = [s for s in doc["sources"] if s["id"] == "slideshow"][0]
+        s["settings"]["images"] = s["settings"].pop("files")
+
     cases = [
         ("syn-groups-items.json", mut_audio, "top-level 'audio'"),
         ("syn-audio-devices.json", mut_audio_slot, "DesktopAudioDevice3"),
@@ -428,6 +458,7 @@ def self_test():
         ("syn-v1-absolute.json", mut_v1_item, "bounds_crop"),
         ("syn-browser-basic.json", mut_hotkeys, "hotkeys"),
         ("syn-game-capture.json", mut_pos, "pos_to_absolute"),
+        ("syn-image-text-color.json", mut_slideshow, "slideshow settings keys"),
     ]
     for name, mut, expect in cases:
         doc = load(name)

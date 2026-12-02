@@ -26,12 +26,14 @@ CI: the `conformance` job runs `--self-test` + the file check over all
 | B8 v1 item                | `bounds_crop` removed from a v1 item in `syn-v1-absolute.json`                                                  | item key-set problem naming `bounds_crop`                                  | Python 3.13 (CI ubuntu-latest) | pass   |
 | B9 scene hotkeys          | `OBSBasic.SelectScene` removed from the scene hotkeys of `syn-browser-basic.json`                               | hotkeys-mismatch problem                                                   | Python 3.13 (CI ubuntu-latest) | pass   |
 | B10 pos/pos_rel           | `pos_rel` set to (0,0) on the non-centred `Window` item of `syn-game-capture.json`                              | "pos … is not the pos_to_absolute conversion of pos_rel" problem           | Python 3.13 (CI ubuntu-latest) | pass   |
-| pristine files clean      | the 8 corpus files mutated by the self-test, unmutated                                                          | zero problems per file                                                     | Python 3.13 (CI ubuntu-latest) | pass   |
+| R1 slideshow settings     | `files` key renamed to `images` on the `slideshow` source of `syn-image-text-color.json`                        | "slideshow settings keys differ" problem naming the unknown key            | Python 3.13 (CI ubuntu-latest) | pass   |
+| pristine files clean      | the 9 corpus files mutated by the self-test, unmutated                                                          | zero problems per file                                                     | Python 3.13 (CI ubuntu-latest) | pass   |
 | corpus gate               | all 18 committed `test/fixtures/scenes/syn-*.json`                                                              | `shape check: 18 file(s) ok` (exit 0)                                      | Python 3.13 (CI ubuntu-latest) | pass   |
 
 Notes: the linter checks KEY SETS plus the value invariants the audit cites
 (global-audio slot membership, transition ids/settings per 33.0.1
 registration, hotkey names per C registration order, projector/vcam enums,
+per-source-type settings keys — currently `slideshow`, the R1 drift class —
 pos = pos_to_absolute(pos_rel) with the .5-grid nudge for non-group scene
 items). It is stdlib-only and reads no reference tree at runtime — the C
 line references live in the module docstring.
