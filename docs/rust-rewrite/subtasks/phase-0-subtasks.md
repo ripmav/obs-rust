@@ -2,6 +2,8 @@
 
 Parent file: [../phase-0-foundation.md](../phase-0-foundation.md). Subtask IDs are `<task>.<n>`. Each subtask is at most one day of work and has **Files** (what is touched), **Steps** (how), and **Done when** (verifiable result).
 
+Re-scope record 2026-12-03 (see [../P0-RESCOPE-PROPOSAL.md](../P0-RESCOPE-PROPOSAL.md)): P0-08 closed as superseded by D3 / delivered via the swap architecture; the other open subtasks are carried to Milestone M3 — Phase 0 close-out (PLAN Wave 5: WP-47–WP-52, epics E15–E20) with a per-subtask note where the record applies.
+
 Facts verified in this checkout that shape Phase 0:
 
 - `test/` already contains a cmocka suite (`test/cmocka/test_bitstream.c`, `test_darray.c`, `test_os_path.c`, `test_serializer.c`) and a test plugin (`test/test-input/`: `test-input.c`, `test-filter.c`, `test-random.c`, `test-sinewave.c`, `sync-*.c`). Phase 0 extends these instead of starting from zero.
@@ -29,6 +31,7 @@ Facts verified in this checkout that shape Phase 0:
   - Steps: copy the exit-criteria lines from each `phase-N-*.md` into a table; define "ships" (nightly passes smoke test on 3 OSes).
   - Done when: table has 8 rows and a measurable check each.
 - [ ] **P0-01.5 Review and accept**
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S1): ADR 0001 is Accepted (owner confirmation 2026-11-06); the two-maintainer review process step completes in WP-52.
   - Files: `docs/adr/0001-strangler-migration.md`, `docs/adr/README.md`
   - Steps: open PR with prefix `docs:`, request two maintainer reviews, address comments, set status Accepted.
   - Done when: PR merged; ADR index lists it.
@@ -36,6 +39,7 @@ Facts verified in this checkout that shape Phase 0:
 ### P0-02 ADR: plugin ABI policy
 
 - [ ] **P0-02.1 Frozen header list**
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S1): the frozen-hard-ABI premise was replaced by D-02 (best-effort, user decision 2026-11-05); the compat-tracked set is the CMake install set enforced by the cbindgen header-diff gate (242/242). WP-52 adds the explicit install-set list.
   - Files: `libobs/` public headers — `obs-module.h` (201), `obs-source.h` (572), `obs-output.h` (96), `obs-encoder.h` (365), `obs-service.h` (115), `obs-data.h` (314), `obs-properties.h` (364), `obs-hotkey.h` (272), `obs-hotkeys.h` (653), `obs-interaction.h` (56), `obs-audio-controls.h` (250), `obs-nal.h` (37), `obs-avc.h` (55), `obs-hevc.h` (81), `obs-av1.h` (47); all 21 headers in `libobs/graphics/` — `axisang.h` (65), `bounds.h` (108), `device-exports.h` (177), `effect-parser.h` (290), `effect.h` (190), `graphics-internal.h` (335), `graphics.h` (1025), `half.h` (100), `image-file.h` (58), `input.h` (34), `math-defs.h` (45), `math-extra.h` (61), `matrix3.h` (98), `matrix4.h` (102), `plane.h` (85), `quat.h` (170), `shader-parser.h` (273), `srgb.h` (177), `vec2.h` (148), `vec3.h` (224), `vec4.h` (241), plus internal `libnsgif/lzw.h` (137), `libnsgif/nsgif.h` (527); all 10 headers in `libobs/media-io/` — `audio-io.h` (228), `audio-math.h` (43), `audio-resampler.h` (44), `format-conversion.h` (50), `frame-rate.h` (29), `media-io-defs.h` (20), `media-remux.h` (37), `video-frame.h` (64), `video-io.h` (338), `video-scaler.h` (43); all 30 top-level headers in `libobs/util/` — `array-serializer.h` (37), `base.h` (97), `bitstream.h` (28), `bmem.h` (94), `buffered-file-serializer.h` (32), `c99defs.h` (79), `cf-lexer.h` (199), `cf-parser.h` (281), `config-file.h` (103), `crc32.h` (29), `darray.h` (606), `deque.h` (319), `dstr.h` (320), `file-serializer.h` (34), `lexer.h` (273), `pipe.h` (51), `platform.h` (224), `profiler.h` (97), `serializer.h` (158), `source-profiler.h` (66), `sse-intrin.h` (41), `task.h` (22), `text-lookup.h` (45), `threading.h` (103), `threading-posix.h` (77), `threading-windows.h` (142), `utf8.h` (35), `uthash.h` (34), `util_uint64.h` (34), `util_uint128.h` (108); all 4 headers in `libobs/callback/` — `calldata.h` (195), `decl.h` (61), `proc.h` (52), `signal.h` (73)
   - Steps: script lists every header installed by `libobs/CMakeLists.txt` (396); mark each public/internal.
   - Done when: list in ADR matches the install set exactly (script output attached).
@@ -48,6 +52,7 @@ Facts verified in this checkout that shape Phase 0:
   - Steps: define how a module declares which API it uses, loader order, naming (`obs-plugin-api`), and deprecation timeline placeholder.
   - Done when: sequence diagram of module load for both kinds is in the ADR.
 - [ ] **P0-02.4 Contributor rule**
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S1; CODEOWNERS handle resolution in E18S3): CONTRIBUTING.md "Public header changes" + CODEOWNERS exist; the placeholder handle needs a real handle + the test-PR check.
   - Files: `CONTRIBUTING.md`, `CODEOWNERS` (new); headers as in P0-02.1
   - Steps: add "public header changes need an ADR"; add a CODEOWNERS entry for the listed headers.
   - Done when: a test PR touching `obs-source.h` requests the owners automatically.
@@ -55,18 +60,22 @@ Facts verified in this checkout that shape Phase 0:
 ### P0-03 ADR: graphics backend
 
 - [ ] **P0-03.1 Linux prototype**
+  - Re-scoped 2026-12-03 to M3 (WP-47, E15S1): wgpu prototypes; Phase 3 builds the backend per P3-13 ff with the D-13 legacy fallbacks.
   - Files: new throwaway repo `proto/wgpu-quad/`
   - Steps: textured quad, custom WGSL shader, Vulkan and GL backends of `wgpu`, measure frame time with timestamp queries.
   - Done when: 1080p60 and 4K60 numbers recorded for one Intel/AMD/NVIDIA GPU each.
 - [ ] **P0-03.2 Windows and macOS prototypes**
+  - Re-scoped 2026-12-03 to M3 (WP-47, E15S1): wgpu prototypes; Phase 3 builds the backend per P3-13 ff with the D-13 legacy fallbacks.
   - Files: `proto/wgpu-quad/` (same program, D3D12/Vulkan on Windows, Metal on macOS)
   - Steps: same program on D3D12/Vulkan and Metal.
   - Done when: table of frame times per OS/GPU.
 - [ ] **P0-03.3 Shared-texture import spike**
+  - Re-scoped 2026-12-03 to M3 (WP-47, E15S1): wgpu prototypes; Phase 3 builds the backend per P3-13 ff with the D-13 legacy fallbacks.
   - Files: `plugins/linux-pipewire/pipewire.c` (1471, DMA-BUF); `plugins/win-capture/graphics-hook/` (19 files; C: `graphics-hook.c` 907, `vulkan-capture.c` 2103, `gl-capture.c` 881, `d3d8/9/10/11/12-capture.cpp`, `dxgi-capture.cpp`); `plugins/mac-syphon/` (`syphon.m` 749, `SyphonOBSClient.m` 18, `plugin-main.c` 16)
   - Steps: import a DMA-BUF, a DXGI shared NT handle and an IOSurface into `wgpu` through the HAL.
   - Done when: each path shows either a working frame or a documented blocker with upstream issue link.
 - [ ] **P0-03.4 Write ADR 0003**
+  - Re-scoped 2026-12-03 to M3 (WP-47, E15S2): ADR 0003; Phase 3 (P3-13 ff) and D-13 are the governing implementation plan.
   - Files: `docs/adr/0003-graphics.md` (new); fallback modules `libobs-opengl/` (8880 lines), `libobs-d3d11/` (7268), `libobs-metal/` (8530)
   - Steps: summarise measurements, decide go/no-go, define fallback (retain `libobs-opengl`, `libobs-d3d11`, `libobs-metal`).
   - Done when: reviewed and accepted.
@@ -74,21 +83,27 @@ Facts verified in this checkout that shape Phase 0:
 ### P0-04 ADR: GUI toolkit
 
 - [ ] **P0-04.1 Criteria**
+  - Re-scoped 2026-12-03 to M3 (WP-48, E16S1): GUI evaluation; Phase 6 executes the decision (phase-6-frontend.md cites ADR 0004 as governing).
   - Files: `frontend/data/themes/` (13 asset entries), `frontend/components/` Accessible\* (6 files: `AccessibleAlignmentCell.{cpp,hpp}`, `AccessibleAlignmentSelector.{cpp,hpp}`, `VolumeAccessibleInterface.{cpp,hpp}`), `frontend/forms/` (29 `.ui` files)
   - Steps: list criteria with weights: theming (`frontend/data/themes`), accessibility (`frontend/components/Accessible*`), HiDPI, Wayland, Flatpak, binary size, contributor familiarity, embedding the preview (native window handle).
   - Done when: scoring sheet exists.
 - [ ] **P0-04.2 `cxx-qt` prototype** — new throwaway `proto/gui-cxxqt/` (scene-list dock from `frontend/forms/*.ui` patterns) with drag-reorder, theme variables, preview-window embedding. Done when: runs on Linux and Windows and a risk list is written.
+  - Re-scoped 2026-12-03 to M3 (WP-48, E16S2): GUI evaluation; Phase 6 executes the decision (phase-6-frontend.md cites ADR 0004 as governing).
 - [ ] **P0-04.3 Slint and egui prototypes** — new throwaway `proto/gui-slint/`, `proto/gui-egui/`: same dock. Done when: preview embedding result recorded for each.
+  - Re-scoped 2026-12-03 to M3 (WP-48, E16S3): GUI evaluation; Phase 6 executes the decision (phase-6-frontend.md cites ADR 0004 as governing).
 - [ ] **P0-04.4 Score and migration path**
+  - Re-scoped 2026-12-03 to M3 (WP-48, E16S4): GUI evaluation; Phase 6 executes the decision (phase-6-frontend.md cites ADR 0004 as governing).
   - Files: `frontend/forms/` (29 `.ui` files); `shared/qt/icon-label/IconLabel.{hpp,cpp}` (46+31), `shared/qt/obs-spinbox/{SpinBox,DoubleSpinBox,AutoSelectLineEdit}.{hpp,cpp}` (45+244, 45+245, 38+28), `shared/qt/slider-ignorewheel/slider-ignorewheel.{hpp,cpp}` (33+49), `shared/qt/vertical-scroll-area/vertical-scroll-area.{hpp,cpp}` (18+11)
   - Steps: for the winner, describe how `.ui` forms and the `shared/qt` widgets (`icon-label`, `obs-spinbox`, `slider-ignorewheel`, `vertical-scroll-area`) are carried over.
   - Done when: migration path section exists.
 - [ ] **P0-04.5 Write ADR 0004** — Files: `docs/adr/0004-gui-toolkit.md` (new), `docs/rust-rewrite/phase-6-frontend.md`. And adjust Phase 6 wording if the toolkit is not `cxx-qt`. Done when: accepted and Phase 6 files updated in the same PR.
+  - Re-scoped 2026-12-03 to M3 (WP-48, E16S5): ADR 0004; Phase 6 files update in the same PR.
 
 ### P0-05 ADR: unsafe, MSRV, dependency policy
 
 - [x] **P0-05.1 Unsafe rules** — Files: `docs/adr/0005-code-policy.md` (new); lint config lands in `[workspace.lints]` (P0-07.1). Allowed only in `*-sys`, `obs-ffi`, platform crates; each block needs `// SAFETY:`; crate-level `#![deny(unsafe_op_in_unsafe_fn)]`. Done when: lint config committed in P0-07.
 - [ ] **P0-05.2 MSRV** — Files: `docs/adr/0005-code-policy.md` (new), `.github/workflows/` (MSRV job). Track latest stable; bump within one release cycle; document the CI job that checks it. Done when: policy text merged.
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S1): MSRV policy (ADR 0005 Rule 2, track-latest-stable) + rust-version in the workspace manifest exist; the MSRV CI job is the remaining step.
 - [x] **P0-05.3 Dependency admission** — Files: `CONTRIBUTING.md`. Checklist: stdlib alternative considered, licence GPLv2+-compatible, maintained (release < 12 months), `cargo audit` clean, one-line justification in PR. Done when: checklist is in `CONTRIBUTING.md`.
 - [x] **P0-05.4 `-sys` and vendored code rule** — Files: `docs/adr/0005-code-policy.md` (new); pins live in `cmake/` dependency presets and `deps/`. Pin versions, forbid network in `build.rs`, document who updates FFmpeg/x264/CEF pins. Done when: rule referenced from ADR.
 
@@ -99,6 +114,7 @@ Facts verified in this checkout that shape Phase 0:
   - Steps: list each `pthread_create` / `os_event` loop and what it owns.
   - Done when: diagram with at least 6 thread kinds is in the ADR.
 - [ ] **P0-06.2 Mutex table**
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S1): per-field table for the 46 pthread_mutex_t fields; ADR 0006 carries the replacement patterns, the table is the remaining step.
   - Files: `libobs/obs-internal.h` (1543)
   - Steps: extract every `pthread_mutex_t` field with: protects, taken by, taken while holding.
   - Done when: table has every mutex; unknown entries are marked TODO with an owner.
@@ -116,14 +132,18 @@ Facts verified in this checkout that shape Phase 0:
 
 ### P0-08 Corrosion integration in CMake
 
-- [ ] **P0-08.1 Fetch Corrosion**
+- [x] ~~**P0-08.1 Fetch Corrosion**~~
+  - Re-scoped 2026-12-03: Superseded by D3 (2026-11-23): the CMake `OBS_ENABLE_RUST` change ships as the in-repo patch `test/conformance/obs-enable-rust.patch`; corrosion is never fetched.
   - Files: `CMakeLists.txt` (37), `cmake/common/`, `libobs/CMakeLists.txt` (396)
   - Steps: `FetchContent_Declare(Corrosion ... GIT_TAG <pinned>)`.
   - Done when: configure works offline from cache.
-- [ ] **P0-08.2 Option** — Files: `CMakeLists.txt` (37), `CMakePresets.json`. `option(OBS_ENABLE_RUST ... OFF)` and a `CMakePresets.json` variant. Done when: both presets configure.
-- [ ] **P0-08.3 Link** — Files: `libobs/CMakeLists.txt` (396). `corrosion_import_crate` for `obs-ffi` as a static lib; link to `libobs` when ON.
+- [x] ~~**P0-08.2 Option**~~ — Files: `CMakeLists.txt` (37), `CMakePresets.json`. `option(OBS_ENABLE_RUST ... OFF)` and a `CMakePresets.json` variant. Done when: both presets configure.
+  - Re-scoped 2026-12-03: Delivered via the D3 patch: the option lives in the patched pinned-tree CMake (default OFF); this repo does not run its own obs-studio CMake configure. Configured OFF and ON by the conformance and nightly jobs.
+- [x] ~~**P0-08.3 Link**~~ — Files: `libobs/CMakeLists.txt` (396). `corrosion_import_crate` for `obs-ffi` as a static lib; link to `libobs` when ON.
+  - Re-scoped 2026-12-03: Delivered: `libobs_ffi.a` supplies the swapped symbols (c-swap CI job; WP-40 byte-identical ABI trace; 26-area swap conformance green in CI).
   - Done when: `nm libobs.so` shows a Rust test symbol when ON.
-- [ ] **P0-08.4 CI** — Files: `.github/workflows/`. Run `ctest` for ON and OFF. Done when: both green.
+- [x] ~~**P0-08.4 CI**~~ — Files: `.github/workflows/`. Run `ctest` for ON and OFF. Done when: both green.
+  - Re-scoped 2026-12-03: Delivered in the scoped form: check = OFF, swap = ON over all 26 CI areas (conformance job) and both modes nightly since 2026-11-28; a full OBS `ctest` needs dependencies CI does not install (documented scope of the conformance job).
 
 ### P0-09 CI pipeline for Rust
 
@@ -132,6 +152,7 @@ Facts verified in this checkout that shape Phase 0:
 - [x] **P0-09.3 Supply chain** — Files: `.github/workflows/`. `cargo deny check`, `cargo audit`, Miri on `obs-util`, `obs-math`, `obs-data`, `obs-signal`.
 - [x] **P0-09.4 Coverage and cache** — Files: `.github/workflows/`. `cargo-llvm-cov`, `Swatinem/rust-cache`. Done when: coverage % in PR comment.
 - [ ] **P0-09.5 Required checks** — Files: GitHub branch-protection settings. Update branch protection. Done when: settings screenshot/export in PR.
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S1) — OWNER-SIDE: branch protection / required checks are a GitHub owner-side setting (the bot token gets 403 on branches/main/protection). Owner action: set the required checks (lint, test x3 OSes, conformance, c-swap, supply chain, markdown, benchmarks) in the GitHub UI or grant the App rulesets:write, then WP-52 records the export.
 
 ### P0-10 `cargo-deny` and licence policy
 
@@ -143,6 +164,7 @@ Facts verified in this checkout that shape Phase 0:
 
 - [x] **P0-11.1 Create file** — Files: `.gitattributes` (new). Add `*.text -text` and `*.golden -text`. Done when: `git check-attr` shows `-text` on a sample.
 - [ ] **P0-11.2 Fixture audit**
+  - Re-scoped 2026-12-03 to M3 (WP-50, E18S2): fixture audit; byte-exact fixture coverage meanwhile provided by the conformance vectors + the P0-18 corpus.
   - Files: `test/cmocka/` (`test_bitstream.c` 36, `test_darray.c` 31, `test_os_path.c` 53, `test_serializer.c` 36), `frontend/data/locale/` (77 `.ini` files), `libobs/data/` (22 `.effect` files)
   - Steps: find fixtures compared byte-for-byte and add them.
   - Done when: list of added patterns in PR.
@@ -151,8 +173,11 @@ Facts verified in this checkout that shape Phase 0:
 ### P0-12 Dev container / build docs
 
 - [ ] **P0-12.1 Linux doc** — Files: `docs/rust-rewrite/BUILDING.md` (new), `INSTALL`. Write `docs/rust-rewrite/BUILDING.md` listing packages (FFmpeg, x264, Qt6, PipeWire, Wayland dev packages). Done when: a clean container builds following only the doc.
+  - Re-scoped 2026-12-03 to M3 (WP-49, E17S1): BUILDING.md (Linux package list).
 - [ ] **P0-12.2 Windows/macOS doc** — Files: `docs/rust-rewrite/BUILDING.md` (new section). Visual Studio build tools, vcpkg or prebuilt deps, Xcode. Done when: tested on fresh VMs.
+  - Re-scoped 2026-12-03 to M3 (WP-49, E17S2): BUILDING.md (Windows/macOS).
 - [ ] **P0-12.3 Reproducible shell** — Files: `.devcontainer/` (new) or `flake.nix` (new), `INSTALL`. Update `INSTALL`. Done when: `cargo test` runs inside it.
+  - Re-scoped 2026-12-03 to M3 (WP-49, E17S3): reproducible shell (.devcontainer or flake.nix).
 
 ## C. Safety net
 
@@ -209,10 +234,15 @@ Facts verified in this checkout that shape Phase 0:
 ### P0-16 Headless smoke test
 
 - [ ] **P0-16.1 Host program** — Files: `test/headless/main.c` (new), `test/headless/CMakeLists.txt` (new). No UI; `obs_startup`, `obs_reset_video` 1280x720@30, `obs_reset_audio` 48k stereo. Done when: starts on a machine without display (null/software graphics).
+  - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
 - [ ] **P0-16.2 Scene** — Files: `test/headless/main.c` (extend). Colour source + text (freetype) source in a scene set as output 0. Done when: scene renders a non-black frame.
+  - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
 - [ ] **P0-16.3 Record** — Files: `test/headless/main.c` (extend); encoders from `plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux.c` (1201), `plugins/obs-x264/obs-x264.c` (865), `plugins/obs-libfdk/obs-libfdk.c` (327). `ffmpeg_muxer` + x264 + AAC for 5 s to MKV. Done when: file non-empty.
+  - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
 - [ ] **P0-16.4 Validate** — `ffprobe` JSON: duration 4.5–5.5 s, h264, 1280x720, one audio stream.
+  - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
 - [ ] **P0-16.5 CI job** — Files: `.github/workflows/`. Run under `xvfb-run` on Linux; document Windows/macOS equivalents.
+  - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
 
 ### P0-17 Benchmark harness
 
@@ -254,9 +284,13 @@ Facts verified in this checkout that shape Phase 0:
 - [x] **P0-20.2 Golden framework matrix** — Files: `docs/tests/obs-golden.md` (new). Matrix lists the demo-test cases. Done when: matrix lists the cases.
 - [x] **P0-20.3 ABI plugin matrix** — Files: `docs/tests/abi-conformance.md` (new). Matrix lists the lifecycle cases. Done when: matrix lists them.
 - [ ] **P0-20.4 CI check** — Files: `.github/workflows/` (new check). Script fails if a `tests/*.rs` or `test_*.c` has no matching matrix. Done when: negative test proves it.
+  - Re-scoped 2026-12-03 to M3 (WP-50, E18S1): test-matrix CI check (the matrices themselves exist since the WP-27/29 era).
 
 ### P0-21 Phase 0 review
 
 - [ ] **P0-21.1 Demo** — run golden, ABI, smoke, benchmark jobs live. Done when: recording or CI links attached.
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S2): the Phase 0 review pass.
 - [ ] **P0-21.2 Verify exit criteria** — Files: `docs/rust-rewrite/phase-0-foundation.md` (tick list). ADRs 1–6 accepted, CI green on 3 OSes, goldens generated from C. Done when: checklist ticked in `phase-0-foundation.md`.
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S2): the Phase 0 review pass.
 - [ ] **P0-21.3 Re-estimate** — Files: `docs/rust-rewrite/phase-1-leaf-libraries.md`, `phase-2-media-pipeline.md`. Update Phase 1–2 sizes using measured baselines. Done when: PR edits the phase files.
+  - Re-scoped 2026-12-03 to M3 (WP-52, E20S2): the re-estimate was effectively performed by PLAN-2026-11-21.md (wave/WP re-baseline) and the M1/M2 measured data; WP-52 formalizes the tick.
