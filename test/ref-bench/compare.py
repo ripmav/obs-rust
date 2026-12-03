@@ -52,7 +52,10 @@ def load_benches(path):
         raise ValueError(f"{path}: missing/invalid 'side'")
     out = {}
     for name, b in doc.get("benches", {}).items():
-        out[(name, side)] = float(b["ns_per_op"])
+        ns = b.get("ns_per_op") if isinstance(b, dict) else None
+        if isinstance(ns, bool) or not isinstance(ns, (int, float)):
+            raise ValueError(f"{path}: bench {name!r} has a non-numeric ns_per_op")
+        out[(name, side)] = float(ns)
     return out, doc.get("cpu", "unknown")
 
 
@@ -197,6 +200,8 @@ def main():
             for side, ns in sides.items():
                 if side not in ("rust", "c"):
                     raise ValueError(f"baseline: unknown side {side!r}")
+                if isinstance(ns, bool) or not isinstance(ns, (int, float)):
+                    raise ValueError(f"baseline: bench {name!r}/{side!r} has a non-numeric ns_per_op")
                 base[(name, side)] = float(ns)
         base_cpu = base_doc.get("generated", {}).get("cpu", "unknown")
         cur = {}

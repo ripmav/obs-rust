@@ -401,10 +401,11 @@ P1-27.2/.3/.6).** These subtasks need a C file to join the swap set
 unported or deliberately-C parts, so none can be excluded from the build
 as a whole: the ports exist, are tested, and are cbindgen-covered, but the
 conformance/ABI paths still run the C file in both builds. The 36-file
-swap set (all 9 graphics math files, all 4 callback files, 14 util files
-incl. the serializers/lexers/bmem/dstr/task, the hotkey name map, 4 shared
-helpers) is what the swap conformance (534 ok × 2 modes) and the byte-
-identical ABI trace certify. Acceptable: the Phase-1 hot paths (math,
+swap set (all 9 graphics math files, all 4 callback files, 18 libobs/util
+files incl. the serializers/lexers/bmem/dstr/task, pipe-posix,
+threading-posix, platform-nix-dbus and platform-nix-portal, the hotkey
+name map, 4 shared helpers) is what the swap conformance (534 ok × 2
+modes) and the byte-identical ABI trace certify. Acceptable: the Phase-1 hot paths (math,
 signal, containers) are Rust-backed end-to-end; each wall is a bounded,
 owned recipe (full obs-ffi bridge for that file), not a port gap.
 
@@ -462,7 +463,7 @@ passes (Linux, byte-identical traces).
 
 **Statement: the Phase-1 review is complete and Phase 1 is done per the
 plan's definition** — every Phase-1 port exists, the gates (goldens,
-ABI, benchmarks, supply chain) pass, and the 17 open subtasks are the
+ABI, benchmarks, supply chain) pass, and the 16 open subtasks are the
 documented findings above, each with an owner and none of them blocks
 Phase 2 (the Phase 2 media ports take the C baselines recorded in this
 review as their "not slower than C" bar). The time-dependent close (P1-30.2
