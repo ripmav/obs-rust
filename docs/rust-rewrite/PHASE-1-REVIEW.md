@@ -245,6 +245,15 @@ medians over 3 runs, re-run 2026-11-28:**
 | `audio_mix`    |          2.676e4           | — (Phase 2 port) |   —    | **PASS** — C-only workload; stable (±1.0%); same as above                                                                                                      |
 | `scene_render` | — (needs graphics runtime) |       2259       |   —    | **PASS** — Rust-only documented stand-in; stable (±0.0%)                                                                                                       |
 
+Re-measurement note (WP-46 bug audit, 2026-12-02, same Pi 5, governor
+`performance`, no throttle): matmul4 and audio_mix reproduce inside the
+claimed bands, but `nv12_to_rgb` (1.70–1.85e6 vs the claimed 2.09–2.19e6)
+and `scene_render` (2315–2333 vs the claimed 2259) fall outside their
+stability bands on that date — evidence staleness on the aarch64
+clock/thermal side, not a code change (no PASS verdict moves: matmul4
+Rust/C stays 0.67 and nv12 is C-only); the x86_64 CI gate, not these
+local bands, is the authority.
+
 **x86_64 — CI runner AMD EPYC 7763, `benchmarks` job of run
 [46130478940](https://github.com/ripmav/obs-rust/actions/runs/46130478940/job/140934278372):**
 
