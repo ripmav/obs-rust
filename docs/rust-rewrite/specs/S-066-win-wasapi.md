@@ -48,8 +48,11 @@ feeds into (S-044), the monitoring backends (S-065).
     `priority` int list (module texts `Priority.Title` = `WINDOW_PRIORITY_TITLE`, `Priority.Class` =
     `WINDOW_PRIORITY_CLASS`, `Priority.Exe` = `WINDOW_PRIORITY_EXE`). The properties object carries
     the source pointer as param (`obs_properties_set_param`).
-  - `UpdateWASAPIMethod` (property modified callback for the device list) → `source->Update(settings)`
-    (same as the source update — S-051-R82).
+  - `UpdateWASAPIMethod` → `source->Update(settings)` (same as the source update — S-051-R82), but it
+    is **dead code in 33.0.1**: defined (win-wasapi.cpp:1504) and never attached to any property — the
+    only `obs_property_set_modified_callback` in the plugin is `wasapi_window_changed` on the
+    process-window list property, so a device-list edit triggers no immediate `Update` (the source
+    next sees it through the normal `Update`/activate path). Port: do not attach it.
 
 ## 3. Enumeration (`enum-wasapi.cpp`)
 
@@ -94,8 +97,9 @@ feeds into (S-044), the monitoring backends (S-065).
   `device_id` differs **byte-exactly**. Then `UpdateSettings` (stores all params; **before**
   storing, a device-output source whose `device_id` changed raises
   `obs_source_audio_output_capture_device_changed(source, new_id)` — S-051-R82's "additionally
-  raises"); `LogSettings`; if restart: `SetEvent(restartSignal)` (auto-reset in RTWQ mode — the
-  pending `OnSampleReady` consumes it, R15; in thread mode the wait loop sees it, R14).
+  raises"); `LogSettings`; if restart: `SetEvent(restartSignal)` (manual-reset in both modes — R06; the
+  consumer explicitly `ResetEvent`s it: RTWQ's `OnSampleReady` (R15), thread mode's `restartSignal`
+  branch (R14)).
   `OnWindowChanged` = `Update` minus `LogSettings`.
 - **S-066-R10** (S-051-R83 + details) `SetDefaultDevice(flow, role, id)`: no-op unless
   `isDefaultDevice` (atomic) and `flow/role` are the expected pair (input: `eCapture`/
@@ -179,7 +183,7 @@ feeds into (S-044), the monitoring backends (S-065).
   1. `InitCapture(client, receiveSignal)` (R18d).
   1. Move client/capture into the source fields.
   1. RTWQ: `RtwqPutWaitingWorkItem(receiveSignal, 0, sampleReadyAsyncResult)` then
-     `(restartSignal, 0, restartAsyncResult)` — failure clears client/capture, throw `RtwqPutWaiting WorkItem failed`.
+     `(restartSignal, 0, restartAsyncResult)` — failure clears client/capture, throw `RtwqPutWaitingWorkItem failed`.
   1. **Info** `WASAPI: Device '<device_name>' [%u Hz] initialized (source: <name>)`.
   1. Process output, first success (`hooked` was false): `hooked = true`; emit signal
      `hooked` with `source`, `title`/`class`/`executable` freshly read from `hwnd`

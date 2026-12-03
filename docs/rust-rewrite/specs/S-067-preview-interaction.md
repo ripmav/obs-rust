@@ -67,7 +67,9 @@ inputs/outputs in scene coordinates (OBS output px) unless marked UI-space.
   clear `selectBelow`, take this item, and keep walking (a non-selected item above it still wins).
   Net click semantics: the topmost item at the point, except a topmost *selected* item does not
   shadow a non-selected item below it (clicking a selected item re-selects whatever is beneath).
-  `selectBelow = false` (hover, Ctrl-click): plain topmost.
+  All call sites pass `selectBelow = true` (hover, click/`DoSelect`, release) except Ctrl-click
+  (`DoCtrlSelect`), which passes `false` — plain topmost. The pass-through rule therefore applies on
+  hover too: hovering a *selected* item highlights whatever lies beneath it.
 - **S-067-R05** `GetItemSize(item)`: if the item has bounds (`bounds_type != OBS_BOUNDS_NONE`): the
   bounds size. Else: \`(max(source_width - crop.left - crop.right, 0), max(source_height - crop.top
   - crop.bottom, 0)) * scale\` (int-truncated source dims, then scaled).
@@ -220,10 +222,16 @@ inputs/outputs in scene coordinates (OBS output px) unless marked UI-space.
   when the item is flipped (`scale < 0`) and `bounds_type == NONE`. Then, per dragged edge, the
   minimum visible width/height is **2 source px** (scaled): LEFT → `tl.x = min(pos3.x, size.x − 2· sx)`; RIGHT → `br.x = max(pos3.x, 2·sx)`; TOP/BOTTOM analogous. New crop = `startCrop` + delta
   (`round(tl.x / sx)` into `crop.left` for LEFT, `round((size.x − br.x) / sx)` into `crop.right`
-  for RIGHT, y analogous). New pos from the item's alignment exactly as R21b (with the stretched
-  axis following `pos3`), mapped through `itemToScreen`, rounded; `set_crop` always, `set_pos` only
-  when `bounds_type == NONE` (bounded items keep their pos; the bounds absorb the crop) — both
-  inside `defer_update_begin/end`.
+  for RIGHT, y analogous). New pos from the item's alignment by **CropItem's own per-axis formula**
+  (not R21b's): for the axis, with `align_a` = the item's alignment bits on that axis and `dragged_a`
+  = the dragged edge's bit on that axis — `align_a == dragged_a && align_a != 0` → `pos3` (the
+  aligned edge follows the mouse); else `align` has `RIGHT`/`BOTTOM` → `size` on that axis (the other
+  edge keeps its original position); else `align` has neither `LEFT`/`TOP` → `size/2` (centered);
+  else fall through to 0 (`align` is `LEFT`/`TOP`-only and the dragged edge is the other one).
+  Mixed/negative alignments differ from `CalculateStretchPos` (R21b) — e.g. `align = LEFT|RIGHT`
+  dragging LEFT gives `size.x` here but `tl.x` (= `pos3.x`) there. Mapped through `itemToScreen`,
+  rounded; `set_crop` always, `set_pos` only when `bounds_type == NONE` (bounded items keep their
+  pos; the bounds absorb the crop) — both inside `defer_update_begin/end`.
 - **S-067-R23** `RotateItem(pos)` (Rot handle drag): `angle = atan2(pos − rotatePoint) + 90°`.
   Snapping: **Shift** → snap to the 15° grid (every `i·15 − 90` for `i = 0..24`, threshold `7.5°`
   each). **Ctrl not held** (and no Shift) → snap to the drag-start angle (`rotateAngle`, threshold
@@ -274,12 +282,20 @@ rotated bounding box in scene px).
   remaining items' boxes; `offset = screenCenter − unionCenter`; shift each item's top-left by
   `offset` (Vertical: x kept; Horizontal: y kept). (This one reads the selection from the source
   tree widget, not from scene item flags.)
-- **S-067-R32** Remove selected (no undo): collect selected items (groups contribute their selected
-  children, not the group itself). One item → confirm via `QueryRemoveSource(source)` (the
-  source's own remove-confirmation — S-040 area); multiple → a yes/no confirm dialog (text
-  `ConfirmRemove.TextMultiple` with the count, default = Yes). Confirmed: `BackupScene` (undo data,
-  **not** registered in the stack — removals are not undoable), then per item: remove from its
-  group if grouped, `obs_sceneitem_remove(item)`.
+- **S-067-R32** Remove selected (undoable — the removal is registered on the undo stack): collect
+  selected items (groups contribute their selected children, not the group itself). One item → confirm
+  via `QueryRemoveSource(source)` (the source's own remove-confirmation — S-040 area); multiple → a
+  yes/no confirm dialog (text `ConfirmRemove.TextMultiple` with the count, default = Yes). Confirmed:
+  `BackupScene(scene_source)` (undo data), then per item: remove from its group if grouped,
+  `obs_sceneitem_remove(item)`; then `BackupScene(scene_source)` again (redo data); then
+  `CreateSceneUndoRedoAction(action_name, undo_data, redo_data)` (`OBSBasic_Scenes.cpp` — the
+  `undo_s.add_action` wrapper whose undo/redo callback loads the backup JSON: `"array"` → per entry
+  load-or-find the source by name, `obs_source_update` the scene/group settings from the saved data,
+  `obs_source_load2`, `RefreshItems`). Action name: multiple → locale key `Undo.Sources.Multi` with
+  the count; one → locale key `Undo.Delete` with the item's source name. So removals **are** undoable
+  (Ctrl-Z restores the pre-removal backup); the payload is a full `BackupScene` JSON (all item
+  sources + the scene), a different family from R26's transform-state JSON but registered the same
+  way.
 
 ## 7. Rendering (behavioural level)
 
@@ -338,8 +354,11 @@ helpers are drawn by the host): all in canvas space scaled by `previewScale`, sk
   `increase/decrease` only walks up from 0 after enabling fixed scaling); `SetScalingAmount(v)`:
   rescales `scrollingOffset` by `v / oldAmount`, keeps `scalingLevel = round(log(v)/ log(ZOOM_SENSITIVITY))` when not fixed. `increaseScalingLevel`/`decreaseScalingLevel`:
   `SetFixedScaling(true)` + level ± 1 + `DisplayResized`. `resetScalingLevel`: level 0 + reset
-  scroll + `DisplayResized`. `ClampScrollingOffsets`: `scrollingOffset` clamped to `±(baseSize· scalingAmount − targetSize)/2 + targetSize/2` per axis (i.e. the canvas cannot be scrolled
-  beyond its content margins); then `UpdateX/YScrollBar(offset)`: scrollbar range `[-offset, offset]`, page step = visible size / min(amount, 1), value = `-scrollingOffset` (signal-blocked);
+  scroll + `DisplayResized`. `ClampScrollingOffsets`: per axis `offset = (baseSize·scalingAmount − targetSize)/2; offset = max(offset, 0); offset += targetSize/2` (zoomed out below the fit scale,
+  `baseSize·scalingAmount < targetSize`, the bound is exactly `targetSize/2` — scrolling is locked at
+  the canvas centre); `scrollingOffset` clamped to `±offset` (the canvas cannot be scrolled beyond
+  its content margins); then `UpdateX/YScrollBar(offset)`: scrollbar range `[-offset, offset]`, page
+  step = visible size / min(amount, 1), value = `-scrollingOffset` (signal-blocked);
   `x/yScrollBarChanged` feed back through `SetScrollingOffset` (re-entrancy guarded by
   `updatingX/YScrollBar`).
 

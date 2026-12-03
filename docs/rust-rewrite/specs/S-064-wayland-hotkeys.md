@@ -62,8 +62,8 @@ struct obs_nix_hotkeys_vtable {
 };
 ```
 
-The platform context is `struct obs_hotkeys_platform` (§4); it is allocated by `init` (R06) into
-`hotkeys->platform_context` and freed by `free` (R07). The backend stores no other state.
+The platform context is `struct obs_hotkeys_platform` (§4); it is allocated by `init` (R07) into
+`hotkeys->platform_context` and freed by `free` (R08). The backend stores no other state.
 
 ## 4. Data structures
 
@@ -118,7 +118,7 @@ levels; xkbcommon may expose more — the extra levels are simply never read).
   Else parse with `xkb_keymap_new_from_string(context, shm, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS)`; unmap the mapping and close `fd` (in all parse outcomes); **then**
   unref the old keymap and state, install the (possibly NULL) new keymap and `xkb_state_new(keymap)`,
   and run `rebuild_keymap_data` (R12). See D-1b for the failed-parse outcome.
-- **S-064-R05** Keyboard listener `modifiers` event `(serial, mods_depressed, mods_latched, mods_locked, group)`: `xkb_state_update_mask(state, mods_depressed, mods_latched, mods_locked, /*layout=*/0, /*group_lock=*/0, group)`. If `group != current_layout`: set `current_layout = group` and run
+- **S-064-R05** Keyboard listener `modifiers` event `(serial, mods_depressed, mods_latched, mods_locked, group)`: `xkb_state_update_mask(state, mods_depressed, mods_latched, mods_locked, /*mods_effective=*/0, /*group=*/0, /*group_lock=*/group)`. If `group != current_layout`: set `current_layout = group` and run
   `rebuild_keymap_data` (R12) — the per-level keymaps are rebuilt for the new layout on every layout
   switch.
 - **S-064-R06** Keyboard listeners `key`, `enter`, `leave`, `repeat_info`: **all no-ops.** The reference
@@ -536,9 +536,11 @@ let `cands = { s : Table A maps s to k }`.
   `OBS_KEY_THORN -> XKB_KEY_THORN` (candidates `XKB_KEY_Thorn`, `XKB_KEY_thorn`).
 - `|cands| == 0` → return `0`.
 
-Consequences: `OBS_KEY_NONE` returns `0` (no Table A row maps to it); the 27 letter pairs (A–Z) and 30
-accented pairs each return the capitalized form (e.g. `OBS_KEY_A -> XKB_KEY_A`, `OBS_KEY_AACUTE -> XKB_KEY_Aacute`, `OBS_KEY_OOBLIQUE -> XKB_KEY_Ooblique`); `OBS_KEY_ETH -> XKB_KEY_ETH` and
-`OBS_KEY_THORN -> XKB_KEY_THORN`. Table B has 275 rows (332 − 57 lowercase drops = 275).
+Consequences: `OBS_KEY_NONE` returns `0` (no Table A row maps to it); the 26 letter pairs (A–Z) and 29
+accented pairs each return the capitalized form (e.g. `OBS_KEY_A -> XKB_KEY_A`, `OBS_KEY_AACUTE -> XKB_KEY_Aacute`, `OBS_KEY_OOBLIQUE -> XKB_KEY_Ooblique`); the two all-caps aliases are handled by the
+exception above (`OBS_KEY_ETH -> XKB_KEY_ETH`, `OBS_KEY_THORN -> XKB_KEY_THORN` — the tie-break alone
+would return `XKB_KEY_Eth`/`XKB_KEY_Thorn`). 57 two-candidate keys in total; Table B has 275 rows
+(332 − 57 lowercase drops = 275).
 
 Worked examples (both directions): `XF86AudioMute -> OBS_KEY_VK_VOLUME_MUTE -> XF86AudioMute`;
 `XF86AudioRaiseVolume -> OBS_KEY_VK_VOLUME_DOWN -> XF86AudioRaiseVolume` (the volume swap, Q-5);
@@ -579,10 +581,14 @@ layout switch mid-string); the port MAY add a lock, the observable behaviour mus
   init (or log + no-op) instead of crashing. (b) On a `keymap` event whose text fails to parse, the old
   keymap/state are already unref'd before the NULL new keymap is installed; the subsequent
   `rebuild_keymap_data` then iterates a NULL keymap and the subsequent `modifiers` events update a NULL
-  state — in the reference these calls are no-ops (xkbcommon guards its entry points), so the observable
-  outcome is: **zeroed tables, inert platform, no crash, until the next successful keymap event**.
-  Required: the port MUST reproduce that outcome (guard the rebuild and the mask update on a live
-  keymap/state rather than relying on the binding's NULL tolerance).
+  state. Whether the reference then stays inert or crashes depends on whether xkbcommon's entry
+  points (`xkb_keymap_key_for_each` on a NULL keymap, `xkb_state_new`/`xkb_state_update_mask` on a
+  NULL keymap/state) NULL-guard: they are **assumed** to do so — a documented assumption, not verified
+  against the xkbcommon source (not available on this machine; §11.2). If the assumption holds the
+  reference outcome is **zeroed tables, inert platform, no crash, until the next successful keymap
+  event**; if it does not, the reference crashes on an unparseable keymap. Required (unchanged either
+  way): the port MUST guard the rebuild and the mask update on a live keymap/state, so the port
+  delivers the inert outcome without relying on the binding's NULL tolerance.
 - **D-2 (DEFECT, latent)** The first-wins guard in R12 (`if (!plat->obs_to_key[obs_key])`) treats
   keycode `0` as "unmapped"; xkbcommon keycodes start at 8 (`XKB_KEYCODE_MIN`), so a real keycode never
   collides. Required: keep the guard; the port MAY use an explicit option instead.
@@ -598,8 +604,9 @@ layout switch mid-string); the port MAY add a lock, the observable behaviour mus
 - `xkb_keymap_new_from_string` on the mmap'd buffer: pass the buffer by value; unmap before parsing in the
   reference? No — the reference parses **while mapped** and unmaps afterwards; keep the order (the keymap
   is fully copied into xkbcommon's own storage during the call).
-- The `modifiers` event's `layout` parameter (7th) is passed 0: the effective layout used for the keymap
-  tables is the `group` argument, and `current_layout` tracks it.
+- `xkb_state_update_mask` (signature `(state, mods_depressed, mods_latched, mods_locked, mods_effective, group, group_lock)`) is called with `0, 0, group` for its last three parameters
+  (`mods_effective` = 0, `group` = 0, `group_lock` = the event's `group`); the layout used for the
+  keymap tables is the event's `group`, which `current_layout` tracks.
 - Do not add a `wl_compositor`/surface binding: the reference never creates a surface; key events are
   simply not consumed (R06).
 
@@ -618,9 +625,11 @@ session.
 
 1. `wl_seat` version negotiation caps at 7 "at time of writing" (33.0.1). If the port targets newer
    libwayland, keeping the cap is behaviour-safe (the protocol is additive); confirm at port time.
-1. The D-1b contract (inert, zeroed tables, no crash after a failed parse) is stated as observable
-   behaviour; it does **not** depend on which xkbcommon NULL-guards the binding relies on — the port
-   keeps the same outcome either way.
+1. The D-1b port contract (inert, zeroed tables, no crash after a failed parse) does **not** depend
+   on whether xkbcommon's entry points NULL-guard — the port guards the rebuild/mask update itself
+   and keeps the same outcome either way. The reference-side inert outcome rests on the D-1b
+   assumption (xkbcommon source not available on this machine; if the guards are absent the reference
+   crashes on an unparseable keymap).
 1. Whether a real compositor ever sends a `keymap` event with `size == 0` (the reference mmaps a 0-byte
    region, which succeeds on Linux, and then parses an empty string — parse failure, D-1b). Unverified
    against a live compositor; the D-1b contract covers it either way.

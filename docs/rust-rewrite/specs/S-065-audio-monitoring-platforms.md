@@ -45,7 +45,10 @@ monitoring".
 - `reset`: backend-specific (each section pins it).
 - **Ignore mode**: a source with `OBS_SOURCE_DO_NOT_SELF_MONITOR` whose own `device_id` setting matches the
   monitoring device id is created with `ignore = true`: no stream/queue, **no callbacks added** by
-  `init_final`, `free` returns immediately. (The `devices_match` call is `devices_match(source_device_id, monitoring_device_id)`; a missing `device_id` setting is NULL → no match.)
+  `init_final`. `free` on an ignore monitor: win32 returns immediately (R12); osx has no ignore guard
+  and runs its full teardown, each step no-oping on the never-initialised monitor (R29). (The
+  `devices_match` call is `devices_match(source_device_id, monitoring_device_id)`; a missing `device_id`
+  setting is NULL → no match.)
 - **Callbacks are removed unconditionally** in `free` when a source is set — even for a monitor that never
   added them (the failed-create path), exactly like S-055 Q-3. `obs_source_remove_audio_capture_callback`
   on a never-added callback is a no-op in the reference (S-040), so this is harmless.
@@ -84,8 +87,8 @@ All logs of this backend carry the prefix `[audio monitoring: '<source name>'] `
 - **S-065-R06** `devices_match(id1, id2)`: false if either NULL. Independently, an argument equal to
   `"default"` is replaced by the default render endpoint id (R05, freshly resolved each time — no cache).
   Result: `strcmp(id1, id2) == 0`. **No `.monitor` suffix is involved** (the WASAPI endpoint is the render
-  endpoint itself — unlike PulseAudio, S-055 R34/Q-5). Two `"default"` arguments match iff a default
-  endpoint exists (both resolve to the same id; without one both resolve to `""` and still match).
+  endpoint itself — unlike PulseAudio, S-055 R34/Q-5). Two `"default"` arguments **always** match: with
+  a default endpoint both resolve to its id; without one both resolve to `""` and `strcmp("", "")` is 0.
 
 ### 4.2 Monitor struct
 
@@ -128,7 +131,7 @@ struct audio_monitor {
   1. `device->Activate(IID_IAudioClient, CLSCTX_ALL)` into `monitor->client`; `device` is released
      immediately after Activate (before the error check) → `Failed to activate device: %08lX`.
   1. `client->GetMixFormat(&wfex)` → `Failed to get mix format: %08lX`.
-  1. `client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, /*buffer duration*/ 10000000 /*= 1 s in 100 ns units*/, wfex, NULL)` → `Failed to initialize: %08lX`.
+  1. `client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, /*buffer duration*/ 10000000 /*= 1 s in 100 ns units*/, /*periodicity*/ 0, wfex, NULL)` (all six args) → `Failed to initialize: %08lX`.
   1. Resampler: `from = (engine rate, engine speakers, AUDIO_FORMAT_FLOAT_PLANAR)`,
      `to = (wfex->nSamplesPerSec, convert_speaker_layout(ext->dwChannelMask, wfex->nChannels), AUDIO_FORMAT_FLOAT)` (packed). `monitor->sample_rate = wfex->nSamplesPerSec`,
      `monitor->channels = wfex->nChannels`. Creation failure: **no log**, return false (the resampler is
@@ -273,8 +276,8 @@ struct audio_monitor {
 - **S-065-R24** `audio_monitor_init(monitor, source)` (in order; `info` = engine audio output info,
   S-044):
   1. `channels = get_audio_channels(info->speakers)` (S-013-R07 — unknown layout → 0 channels; the ASBD
-     below then describes a 0-channel format, R24a).
-  1. ASBD: `mSampleRate = info->samples_per_sec`, `kAudioFormatLinearPCM`,
+     below (R24b) then describes a 0-channel format).
+  1. ASBD (R24b): `mSampleRate = info->samples_per_sec`, `kAudioFormatLinearPCM`,
      `kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked`, `mBytesPerFrame = mBytesPerPacket = 4 * channels`, `mFramesPerPacket = 1`, `mChannelsPerFrame = channels`, `mBitsPerChannel = 32`. The
      queue therefore plays at **engine** rate — CoreAudio does any conversion to the hardware rate;
      unlike WASAPI there is no resample to the device rate.
@@ -284,7 +287,7 @@ struct audio_monitor {
   1. `uid = obs->audio.monitoring_device_id`. If `!uid || !*uid`: return false — **no log** (WASAPI logs
      "No device ID set"; CoreAudio does not — Q-4).
   1. Ignore mode (S-065-R24a, §2) — **no log** (Q-1).
-  1. `AudioQueueNewOutput(&desc, buffer_audio, monitor, NULL, NULL, 0)` → fail: `AudioStreamBasic Description` (the `success` call-argument — keep the exact text, Q-8).
+  1. `AudioQueueNewOutput(&desc, buffer_audio, monitor, NULL, NULL, 0)` → fail: `AudioStreamBasicDescription` (the `success` call-argument — keep the exact text, Q-8).
   1. If `uid != "default"`: `CFStringCreateWithBytes(uid, UTF8)` →
      `AudioQueueSetProperty(queue, kAudioQueueProperty_CurrentDevice, &cf_uid, sizeof(cf_uid))` → CFRelease
      (fail: `set current device`). ("default" uses the system default output implicitly.)
