@@ -65,7 +65,7 @@ obsvideo=23, pipewire=56, pyscript=25, rtmp=35, rtmpservices=28,
 scenemath=40, scripting=14, textft2=22, transitions=16, videofilters=27,
 wincapture=28. The per-file list is `python3 tools/fixture_audit.py --json`.
 
-### `test/fixtures/` (36 files)
+### `test/fixtures/` (33 files)
 
 | Set                          | Count | Reference mechanism                                                                                                                                                                                                                     |
 | ---------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
