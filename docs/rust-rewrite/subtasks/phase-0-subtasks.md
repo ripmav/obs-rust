@@ -163,7 +163,7 @@ Facts verified in this checkout that shape Phase 0:
 ### P0-11 `.gitattributes`
 
 - [x] **P0-11.1 Create file** — Files: `.gitattributes` (new). Add `*.text -text` and `*.golden -text`. Done when: `git check-attr` shows `-text` on a sample.
-- [ ] **P0-11.2 Fixture audit**
+- [x] **P0-11.2 Fixture audit** — 2026-12-05 (E18S2): every committed fixture justified — audit doc `docs/rust-rewrite/fixture-audit.md`, re-run `python3 tools/fixture_audit.py` (exit 0 = 1618/1618 files referenced or justified). Deleted 2 unused vectors (`vectors/filtersrest/{00-t,10-probe}.expected`); referenced: 1574 vectors (1571 by `run.sh` script-name construction + 3 digest goldens consumed by Rust tests), 33 `test/fixtures/` files, 11 `test/test-input/` files.
   - Re-scoped 2026-12-03 to M3 (WP-50, E18S2): fixture audit; byte-exact fixture coverage meanwhile provided by the conformance vectors + the P0-18 corpus.
   - Files: `test/cmocka/` (`test_bitstream.c` 36, `test_darray.c` 31, `test_os_path.c` 53, `test_serializer.c` 36), `frontend/data/locale/` (77 `.ini` files), `libobs/data/` (22 `.effect` files)
   - Steps: find fixtures compared byte-for-byte and add them.
