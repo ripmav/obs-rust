@@ -7,8 +7,7 @@ Windows parity (WP-38, P1-05.3 + review finding 5)
 
 | Story                                                        | I want                                                                                                | Acceptance                                          | Status |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------ |
-| **E8S1** `threading-windows` port (P1-05.3)                  | events/semaphores as `HANDLE`s (`CreateEvent`/`CreateSemaphore`, `WaitForSingleObject`), no SRW locks | behaviour matches `threading-windows.c`; documented | open   |
-| **E8S2** Windows `dl`/`pipe`/`os_proc` variants (P1-11 3-OS) | the POSIX-only modules gain Windows implementations                                                   | Windows CI green for the three modules              | open   |
-| **E8S3** Windows CI green (P1-05.3)                          | the whole threading area passes on the Windows runner                                                 | `test (windows-latest)` green incl. the new modules | open   |
-
+| **E8S1** `threading-windows` port (P1-05.3)                  | events/semaphores as `HANDLE`s (`CreateEvent`/`CreateSemaphore`, `WaitForSingleObject`), no SRW locks | behaviour matches `threading-windows.c`; documented | done |
+| **E8S2** Windows `dl`/`pipe`/`os_proc` variants (P1-11 3-OS) | the POSIX-only modules gain Windows implementations                                                   | Windows CI green for the three modules              | done |
+| **E8S3** Windows CI green (P1-05.3)                          | the whole threading area passes on the Windows runner                                                 | `test (windows-latest)` green incl. the new modules | done |
 ______________________________________________________________________

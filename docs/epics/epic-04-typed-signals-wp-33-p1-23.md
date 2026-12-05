@@ -7,6 +7,6 @@ Typed signals (WP-33, P1-23)
 
 | Story                                      | I want                                                    | Acceptance                                                               | Status |
 | ------------------------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------ | ------ |
-| **E4S1** `Signal<A>` + `Connection` design | design addendum (ADR) for the typed API                   | ADR addendum accepted; lock structure and S-004 Q-2 semantics documented | open   |
-| **E4S2** Calldata bridge                   | typed args to/from `calldata` (S-002 byte layout)         | round-trip test passes (Rust → calldata → Rust, all type families)       | open   |
-| **E4S3** Docs & tests                      | crate-level docs and usage tests for `crates/obs-signal/` | docs + tests merged; example compiles against the public API             | open   |
+| **E4S1** `Signal<A>` + `Connection` design | design addendum (ADR) for the typed API                   | ADR addendum accepted; lock structure and S-004 Q-2 semantics documented | done |
+| **E4S2** Calldata bridge                   | typed args to/from `calldata` (S-002 byte layout)         | round-trip test passes (Rust → calldata → Rust, all type families)       | done |
+| **E4S3** Docs & tests                      | crate-level docs and usage tests for `crates/obs-signal/` | docs + tests merged; example compiles against the public API             | done |
