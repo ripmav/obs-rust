@@ -1,7 +1,8 @@
 # Test matrix: darray (obs-util)
 
 - Test files: `crates/obs-util/src/darray.rs` (unit + property tests),
-  `crates/obs-util/tests/leak_counters.rs` (process-wide counter / drop-leak)
+  `crates/obs-util/tests/leak_counters.rs` (process-wide counter / drop-leak),
+  `test/cmocka/test_darray.c` (cmocka, C-ABI shape against the staticlib)
 - Task: P1-03 (spec S-005, darray half; `deque` half landed with P1-04)
 - Golden files: none (byte-level expectations are inline from S-005 rules)
 
