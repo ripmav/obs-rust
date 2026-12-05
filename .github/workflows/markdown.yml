@@ -35,4 +35,7 @@ jobs:
       - name: install mdformat
         run: pip install "mdformat==0.7.22" "mdformat-tables==1.0.0"
       - name: check
-        run: mdformat --check .
+        # .okf/ is excluded: OKF concepts require YAML frontmatter (--- ... ---)
+        # and plain mdformat (no mdformat-frontmatter plugin) mangles it.
+        # The bundle's conformance is checked by okf_validate instead.
+        run: mdformat --check . --exclude '.okf/**'

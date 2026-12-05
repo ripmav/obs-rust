@@ -13,5 +13,8 @@
 # Rust (P0-07 workspace)
 /target
 
+# graphify (regenerated locally via /graphify — derived artifacts + caches, not source)
+/graphify-out/
+
 # Python (P0-18 corpus tooling: anonymise.py / generate_corpus.py)
 __pycache__/
