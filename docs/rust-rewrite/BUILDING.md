@@ -87,7 +87,7 @@ sudo apt-get install -y \
   libxcb-xfixes0-dev libxcb-randr0-dev libxcb-shm0-dev \
   libxcb-xinerama0-dev libxcb-composite0-dev \
   libdrm-dev libasound2-dev libv4l-dev libudev-dev \
-  libmbedtls-dev libfreetype-dev libfontconfig-dev \
+  libmbedtls-dev libjansson-dev libfreetype-dev libfontconfig-dev \
   libdatachannel-dev \
   swig libluajit-5.1-dev python3-dev
 ```
