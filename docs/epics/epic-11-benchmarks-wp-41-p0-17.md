@@ -7,4 +7,4 @@ Benchmarks (WP-41, P0-17)
 
 | Story                                   | I want                                                                                      | Acceptance                                                     | Status |
 | --------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------ |
-| **E11S1** Criterion + C baseline + gate | Criterion harness, C baseline runner, `benchmarks.md` with machine spec, 2% regression gate | gate wired in CI; first baseline recorded for the ported areas | done |
+| **E11S1** Criterion + C baseline + gate | Criterion harness, C baseline runner, `benchmarks.md` with machine spec, 2% regression gate | gate wired in CI; first baseline recorded for the ported areas | done   |
