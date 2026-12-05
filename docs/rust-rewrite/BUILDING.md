@@ -77,18 +77,21 @@ the conformance subset:
 
 ```sh
 sudo apt-get install -y \
-  ninja-build \
+  ninja-build extra-cmake-modules \
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-  libswresample-dev libavdevice-dev \
+  libswresample-dev libavdevice-dev libavfilter-dev \
   libx264-dev \
   qt6-base-dev qt6-svg-dev \
   libpipewire-0.3-dev libwayland-dev libxkbcommon-dev \
   libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xinput-dev \
   libxcb-xfixes0-dev libxcb-randr0-dev libxcb-shm0-dev \
   libxcb-xinerama0-dev libxcb-composite0-dev \
-  libdrm-dev libasound2-dev libv4l-dev libudev-dev \
-  libmbedtls-dev libjansson-dev libfreetype-dev libfontconfig-dev \
-  libdatachannel-dev \
+  libgl1-mesa-dev libegl1-mesa-dev libdrm-dev \
+  libasound2-dev libv4l-dev libudev-dev libspeexdsp-dev \
+  libva-dev libpci-dev \
+  libmbedtls-dev libjansson-dev nlohmann-json3-dev \
+  libfreetype-dev libfontconfig-dev \
+  libdatachannel-dev librist-dev libsrt-dev \
   swig libluajit-5.1-dev python3-dev
 ```
 
@@ -97,18 +100,24 @@ is a hard configure-time requirement):
 
 | Dependency                                                                           | Where in the pinned tree (33.0.1)                                                                                       | Package                                                       |
 | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| FFmpeg ≥ 8.0 (avcodec, avdevice, avformat, avutil, swscale, swresample)              | `libobs/CMakeLists.txt`, `frontend/CMakeLists.txt`, `plugins/obs-ffmpeg`, `plugins/linux-v4l2`, `shared/media-playback` | `libav*-dev`                                                  |
+| ECM (Extra CMake Modules)                                                            | `cmake/linux/ecmconfig.cmake` (via `cmake/linux/defaults.cmake`)                                                        | `extra-cmake-modules`                                         |
+| FFmpeg ≥ 8.0 (avcodec, avdevice, avfilter, avformat, avutil, swscale, swresample)    | `libobs/CMakeLists.txt`, `frontend/CMakeLists.txt`, `plugins/obs-ffmpeg`, `plugins/linux-v4l2`, `shared/media-playback` | `libav*-dev`                                                  |
 | x264                                                                                 | `plugins/obs-x264`                                                                                                      | `libx264-dev`                                                 |
 | Qt6 (Widgets, Network, Svg, Xml; + Gui, DBus on Linux)                               | `frontend`, `plugins/frontend-tools`, `shared/qt/*`                                                                     | `qt6-base-dev`, `qt6-svg-dev`                                 |
+| OpenGL + EGL (EGL under `ENABLE_WAYLAND`, default ON)                                | `deps/glad`, `libobs-opengl`                                                                                            | `libgl1-mesa-dev`, `libegl1-mesa-dev`                         |
 | PipeWire ≥ 0.3.33, Libdrm, Gio ≥ 2.76                                                | `plugins/linux-pipewire`                                                                                                | `libpipewire-0.3-dev`, `libdrm-dev`, `libglib2.0-dev`         |
 | PulseAudio (`ENABLE_PULSEAUDIO` default ON)                                          | `libobs/cmake/os-linux.cmake`, `plugins/linux-pulseaudio`                                                               | `libpulse-dev`                                                |
 | Wayland Client + Xkbcommon (`ENABLE_WAYLAND` default ON)                             | `libobs/cmake/os-linux.cmake`                                                                                           | `libwayland-dev`, `libxkbcommon-dev`                          |
 | X11, X11-XCB, XCB (Xinput optional; Xfixes/RandR/SHM/Xinerama/Composite for capture) | `libobs/cmake/os-linux.cmake`, `plugins/linux-capture`                                                                  | `libx11-dev`, `libx11-xcb-dev`, `libxcb1-dev`, `libxcb-*-dev` |
 | ALSA (`ENABLE_ALSA` default ON)                                                      | `plugins/linux-alsa`                                                                                                    | `libasound2-dev`                                              |
+| Libspeexdsp (`ENABLE_SPEEXDSP` default ON)                                           | `plugins/obs-filters`                                                                                                   | `libspeexdsp-dev`                                             |
 | Libv4l2 (+ Libudev, `ENABLE_UDEV` default ON)                                        | `plugins/linux-v4l2`                                                                                                    | `libv4l-dev`, `libudev-dev`                                   |
+| Libva, Libpci (+ Libdrm), Linux block                                                | `plugins/obs-ffmpeg` (Libpci also in `frontend`)                                                                        | `libva-dev`, `libpci-dev`                                     |
 | MbedTLS 3, ZLIB, jansson                                                             | `plugins/obs-outputs`, `libobs`, `plugins/rtmp-services`                                                                | `libmbedtls-dev`, `zlib1g-dev`, `libjansson-dev`              |
+| nlohmann_json ≥ 3.11                                                                 | `frontend` (plugin manager; WhatsNew with `ENABLE_BROWSER`)                                                             | `nlohmann-json3-dev`                                          |
 | CURL                                                                                 | `frontend`, `plugins/obs-webrtc`, `shared/file-updater`                                                                 | `libcurl4-openssl-dev`                                        |
 | LibDataChannel ≥ 0.20 (`ENABLE_WEBRTC` default ON)                                   | `plugins/obs-webrtc`                                                                                                    | `libdatachannel-dev`                                          |
+| Librist + Libsrt (`ENABLE_NEW_MPEGTS_OUTPUT` default ON)                             | `plugins/obs-ffmpeg`                                                                                                    | `librist-dev`, `libsrt-dev`                                   |
 | Freetype + Fontconfig (`ENABLE_FREETYPE` default ON)                                 | `plugins/text-freetype2`                                                                                                | `libfreetype-dev`, `libfontconfig-dev`                        |
 | SWIG 4, Luajit, Python ≥ 3.8 (`ENABLE_SCRIPTING` default ON)                         | `shared/obs-scripting/*`                                                                                                | `swig`, `libluajit-5.1-dev`, `python3-dev`                    |
 | SIMDe (header-only — pinned, see below)                                              | `libobs/CMakeLists.txt`                                                                                                 | (source, pinned)                                              |
