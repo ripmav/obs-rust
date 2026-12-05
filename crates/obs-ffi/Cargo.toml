@@ -10,7 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [build-dependencies]
-cc = "1.11.2"
+cc = { workspace = true }
 
 [dev-dependencies]
 # P1-13.3 (WP-37): the facade's scenario test emits through the macros.
