@@ -1,6 +1,6 @@
 # Test matrix: `bitstream` (obs-util)
 
-- Test files: `crates/obs-util/src/bitstream.rs` (unit tests), `crates/obs-ffi/src/abi_bitstream.rs` (C-ABI bridge tests)
+- Test files: `crates/obs-util/src/bitstream.rs` (unit tests), `crates/obs-ffi/src/abi_bitstream.rs` (C-ABI bridge tests), `test/cmocka/test_bitstream.c` (cmocka, C-ABI shape against the staticlib)
 - Task: P1-14.2 (spec S-010, R50–R54, Q-3, Q-4)
 - Golden files: none (C conformance vectors `test/conformance/scripts/serial/`)
 

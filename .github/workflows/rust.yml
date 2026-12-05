@@ -40,6 +40,22 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  test-matrix:
+    name: test-matrix (P0-20.4)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: every test file has a matching matrix
+        # P0-20.4 (E18S1): stdlib-only checker — a tests/*.rs or test_*.c
+        # without a matching docs/tests/ matrix reds this job. The
+        # --self-test line is the negative test (fixed synthetic tree).
+        run: |
+          python3 tools/test-matrix-check.py --self-test
+          python3 tools/test-matrix-check.py
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
