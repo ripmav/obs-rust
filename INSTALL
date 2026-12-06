@@ -1,0 +1,12 @@
+# Installing
+
+Build and run this repository from the build docs:
+`docs/rust-rewrite/BUILDING.md` (Linux, Windows, macOS).
+
+For a reproducible development shell, open the repository in a VS Code Dev
+Container (`.devcontainer/`): Dev Containers: *Reopen in Container* —
+`cargo test` and the conformance suite run inside it.
+
+A sibling OBS Studio checkout at `../obs-studio` is optional: only the
+C-reference conformance checks need it (they link it in with
+`tools/link-obs-source.sh`); the Rust workspace builds without it.
