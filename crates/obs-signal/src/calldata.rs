@@ -251,23 +251,31 @@ pub fn calldata_set_data(d: &mut Calldata, name: &[u8], data: &[u8]) {
             if !ensure(d, d.size + k) {
                 return; // R14: abandoned, no change
             }
-            // SAFETY: Calldata invariant — the write stays within `size + add` bytes (the reserved range).
+            // Shift the payload tail right by `k`. The tail (incl. the
+            // terminator) is exactly `d.size - (pos + W + cur)` bytes —
+            // the C `memmove` copies `size - pos` bytes from `pos`
+            // (field + payload + tail); copying the tail from
+            // `pos + W + cur` and rewriting the field/payload below is
+            // the same final state, one byte shorter (the C field copy
+            // is overwritten either way).
+            // SAFETY: Calldata invariant — `ensure` reserved `d.size + k` bytes; src `[pos + W + cur, d.size)` and dst `[pos + W + cur + k, d.size + k)` are within it and the forward copy (dst > src) handles the overlap.
             unsafe {
                 std::ptr::copy(
                     d.stack.add(pos + W + cur),
                     d.stack.add(pos + W + cur + k),
-                    d.size - (pos + W + cur) + 1,
+                    d.size - (pos + W + cur),
                 );
             }
             d.size += k;
         } else if cur > data.len() {
             let k = cur - data.len();
-            // SAFETY: Calldata invariant — the copy stays within `d.size + add` bytes (the reserved range).
+            // Same tail shift, left by `k` (backward copy, dst < src).
+            // SAFETY: Calldata invariant — src `[pos + W + cur, d.size)` and dst `[pos + W + cur - k, d.size - k)` are within the current allocation.
             unsafe {
                 std::ptr::copy(
                     d.stack.add(pos + W + cur),
                     d.stack.add(pos + W + cur - k),
-                    d.size - (pos + W + cur) + 1,
+                    d.size - (pos + W + cur),
                 );
             }
             d.size -= k;
@@ -715,6 +723,68 @@ mod tests {
         d.fixed = false;
         d.stack = std::ptr::null_mut();
         d.capacity = 0;
+    }
+
+    #[test]
+    fn r12_resize_at_r11_boundary() {
+        // P1-20.3 (the `calldata_ops` fuzzer finding): an R12 in-place
+        // resize shifted the tail **one byte long**
+        // (`d.size - (pos + W + cur) + 1`; the C `memmove` shifts
+        // `size - pos` bytes from `pos` — the extra byte being the
+        // field/payload region that is rewritten either way). The
+        // extra byte read (index `size`) is one past the allocation
+        // on a boundary shrink (`capacity == size`, e.g. an R11 first
+        // write with `total >= 128`), and the extra byte write (index
+        // `new_size`) is one past the allocation on a grow where
+        // `ensure` lands exactly at `new_size` (`new_size >= 2 *`
+        // `capacity`). The extra byte is outside the observable
+        // `[0, size)` either way — the bug is only sanitizer-visible;
+        // run under ASan/Miri. The byte-exact dumps below pin the
+        // final state.
+        let name = vec![b'n'; 40]; // name_len = 41
+        let mut d = Calldata::init();
+        // R11: total = 3W + 41 + 70 = 135 >= 128 -> capacity == size.
+        calldata_set_data(&mut d, &name, &[7u8; 70]);
+        assert_eq!(d.size, 135, "R11 total");
+        assert_eq!(d.capacity, 135, "R11 boundary: size == capacity");
+        // R12 shrink of the same record at the boundary (70 -> 30):
+        // the tail is the 8-byte terminator; the old `+1` count read
+        // `[127, 136)` — 9 bytes from `pos + W + cur` — out of the
+        // 135-byte allocation.
+        calldata_set_data(&mut d, &name, &[9u8; 30]);
+        assert_eq!(d.size, 95, "shrink: 135 - 40");
+        assert_eq!(d.capacity, 135, "shrink keeps capacity");
+        let mut exp: Vec<u8> = vec![41, 0, 0, 0, 0, 0, 0, 0];
+        exp.extend_from_slice(&name);
+        exp.push(0);
+        exp.extend_from_slice(&30u64.to_ne_bytes());
+        exp.extend_from_slice(&[9u8; 30]);
+        exp.extend_from_slice(&[0u8; W]);
+        assert_eq!(dump(&d), exp, "byte-exact after the boundary shrink");
+        assert!(calldata_get_data(&d, &name, &mut [0u8; 30]));
+        // A second record, then an R12 grow of the first (30 -> 205;
+        // `new_size` (293) >= 2 * capacity (270), and `ensure` lands
+        // exactly at `new_size`, so the grow branch exercises the
+        // boundary geometry): the tail (the "b" record, 2W + name_len(2)
+        // + 5 = 23 bytes, plus the 8-byte terminator = 31 bytes) shifts right.
+        calldata_set_data(&mut d, b"b", &[3u8; 5]);
+        assert_eq!(d.size, 95 + 23, "append total");
+        assert_eq!(d.capacity, 135, "append fits the boundary capacity");
+        calldata_set_data(&mut d, &name, &[5u8; 205]);
+        assert_eq!(d.size, 118 + 175, "grow: 118 + 175");
+        assert_eq!(d.capacity, 293, "ensured to max(2*135, 293)");
+        let mut exp: Vec<u8> = vec![41, 0, 0, 0, 0, 0, 0, 0];
+        exp.extend_from_slice(&name);
+        exp.push(0);
+        exp.extend_from_slice(&205u64.to_ne_bytes());
+        exp.extend_from_slice(&[5u8; 205]);
+        exp.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 0, b'b', 0]);
+        exp.extend_from_slice(&5u64.to_ne_bytes());
+        exp.extend_from_slice(&[3u8; 5]);
+        exp.extend_from_slice(&[0u8; W]);
+        assert_eq!(dump(&d), exp, "byte-exact after the grow");
+        assert!(calldata_get_data(&d, &name, &mut [0u8; 205]));
+        assert!(calldata_get_data(&d, b"b", &mut [0u8; 5]));
     }
 
     #[test]

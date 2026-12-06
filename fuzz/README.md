@@ -70,3 +70,42 @@ Findings (all fixed in the port, regression tests in
 Status: two 300 s runs (2,182,909 runs, aarch64, ASan+LSan) — zero
 crashes, leaks, or divergences. Matrix:
 [`docs/tests/dstr-fuzz.md`](../docs/tests/dstr-fuzz.md).
+
+## `calldata_ops` (P1-20.3)
+
+Random **op sequences** for `calldata`, Rust vs C. Each fuzz input is
+parsed as an op stream (`op, p1, p2` triples); the same sequence is
+applied to the Rust `obs_signal::calldata` port and to the pinned C
+`libobs/callback/calldata.c` (compiled into the harness by `build.rs`
+together with `c/calldata-shim.c` — the `static inline` header surface
+and the `blog` record; the bmem stubs are shared with `c/dstr-shim.c`).
+Two instances run in parallel — a **growable** one (R11 first write,
+R12 in-place resize, R13 append, Q-4 growth) and a **fixed** 256-byte
+one (R16, the R14 fixed overflow incl. the Q-4 strict boundary, R21).
+After **every** op the two states must agree: `size`, `capacity`,
+`fixed`, stack nullity, the bytes of `[0, size)` (Q-5), a bounded
+get-probe battery (all typed getters, `get_string`, `get_data` at
+0/1/8/actual/±1) and the overflow log line (C `blog` vs the port's
+log-sink emit, call-for-call). Runs under ASan+LSan. Caller-contract
+restrictions (re-init / free / C-string names) are documented in the
+target module.
+
+The 16 ops: `set_int`, `set_float`, `set_bool`, `set_ptr`,
+`set_string`, `set_string(NULL)`, `set_data` (growable), the same seven
+on the fixed instance, `clear`, and a lifecycle op (`free` + re-init,
+`init_fixed`, `init` unallocated-only).
+
+Finding (fixed in the port, regression test
+`r12_resize_at_r11_boundary` in `crates/obs-signal/src/calldata.rs`):
+
+- the R12 in-place resize shifted the tail one byte long (`size - (pos + W + cur) + 1` vs the C `memmove`'s `size - pos` from `pos`) —
+  a 1-byte heap OOB read on a shrink / OOB write on a grow once a
+  preceding write landed the stack exactly at the capacity (R11 first
+  write with `total >= 128`, or a grow with `new_size >= 2 * capacity`).
+  Not byte-observable in the C reference harness (the conformance
+  vectors could not see it) — pinned by the regression test + the
+  fuzzer + Miri.
+
+Status: two 300 s runs (191,085 + 103,653 runs, aarch64, ASan+LSan)
+— zero crashes, leaks, or divergences. Matrix:
+[`docs/tests/calldata-fuzz.md`](../docs/tests/calldata-fuzz.md).
