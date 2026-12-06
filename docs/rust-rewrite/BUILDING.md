@@ -1,7 +1,10 @@
-# Building on Linux
+# Building
 
-Linux build documentation for this repository (E17S1 / P0-12.1). `## Windows`
-and `## macOS` land with E17S2 (P0-12.2).
+Build documentation for this repository: Linux (E17S1 / P0-12.1) and
+Windows/macOS (E17S2 / P0-12.2). The Linux section is host-verified; the
+Windows and macOS sections are derived from the pinned 33.0.1 tree — see
+[Verification status](#verification-status) for what was run and what is still
+open.
 
 "Build this repo" on Linux is three things:
 
@@ -287,11 +290,234 @@ cmake --build --preset ubuntu
   E17S1 done-when. The dev host has no docker, so this was not executed
   here; the CI conformance job (fresh x86_64 VM on every PR) covers the
   conformance subset of this doc in the meantime.
+- **Windows/macOS sections (E17S2, 2026-12-06): derived from source, not
+  executed.** Both sections derive from the pinned 33.0.1 tree and its build
+  material — `CMakePresets.json` (the `windows-x64` / `windows-arm64` /
+  `macos` presets; dependency versions 2026-10-23 / 7871 with SHA-256
+  hashes), `cmake/windows/compilerconfig.cmake` (Windows SDK ≥ 10.0.20348
+  hard failure), `cmake/windows/buildspec.cmake` +
+  `cmake/common/buildspec_common.cmake` (prebuilt obs-deps / Qt6 / CEF
+  auto-download into `.deps/`), `cmake/macos/compilerconfig.cmake` (Xcode
+  generator required; SDK / Xcode ≥ 26.5 hard failures),
+  `cmake/macos/defaults.cmake` (ad-hoc codesigning default; Homebrew prefixes
+  ignored) and `cmake/macos/buildspec.cmake` (quarantine strip) — plus OBS's
+  own CI material (`.github/scripts/Build-Windows.ps1` + `.Wingetfile`,
+  `.build.zsh` + `.Brewfile` + `check_macos`,
+  `.github/workflows/build-project.yaml`: `windows-2025-vs2026` / `macos-26`
+  runners, Xcode 26.5). No Windows or macOS exists on the dev host, so none
+  of it was run.
+- **Outstanding verification (named, E17S2 done-when):** the fresh-VM tests —
+  a clean Windows VM (VS 2026 / Build Tools 2026) and a clean macOS VM
+  (Xcode 26.5) running the two sections' procedures end to end (pinned OBS
+  build + Rust gates). In the meantime the CI `test` job (fresh
+  `windows-latest` / `macos-latest` VM on every PR) covers the Rust-side gates
+  of both sections; the C conformance suite stays `ubuntu-latest`-only.
 
 ## Windows
 
-Coming in E17S2 (P0-12.2).
+Building this repo on Windows is the same three things as on Linux — with one
+difference: the C reference part of the conformance suite does not run here
+(POSIX-only, see the Conformance subsection below). The day-to-day gates are
+the Rust workspace (CI: `test (windows-latest)`), plus an optional build of
+the pinned OBS Studio itself.
+
+**Verified:** nothing has been executed on Windows — the dev host is Debian
+Linux with no Windows and no VMs. This section is derived from the pinned
+33.0.1 tree and OBS's own build scripts (sources under [Verification
+status](#verification-status)); the fresh-VM test is the open step.
+
+### Prerequisites
+
+- `git`
+- **Visual Studio 2026 or Build Tools 2026**, “Desktop development with C++”
+  workload (MSVC compiler + Windows SDK ≥ 10.0.20348 — the pinned tree
+  hard-fails below that, `cmake/windows/compilerconfig.cmake`; the pinned
+  `windows-x64` preset configures with SDK 10.0.26100.0). OBS's own CI builds
+  on the `windows-2025-vs2026` runner with exactly this preinstalled.
+- `cmake` ≥ 3.28 and **7-Zip** — the two packages OBS's own CI installs via
+  winget (the pinned tree's `.github/scripts/.Wingetfile` lists nothing
+  else): `winget install --silent cmake` + `winget install --silent 7zip.7zip`.
+- PowerShell 7.2+, only if you use OBS's `Build-Windows.ps1` build script.
+- Rust via `rustup`. `rust-toolchain.toml` pins `stable` with the `rustfmt`
+  and `clippy` components (ADR 0005 rule 2: MSRV = latest stable); the first
+  `cargo` invocation in the repo installs it automatically.
+
+### Dependencies: prebuilt obs-deps (no vcpkg)
+
+The subtask's “vcpkg or prebuilt deps” question resolves to **prebuilt
+deps**: the pinned 33.0.1 tree contains no vcpkg reference at all. Every
+third-party C/C++ library ships as `obs-deps` prebuilt archives
+(obsproject/obs-deps), which CMake **downloads automatically at configure
+time** into `<obs-studio>/.deps/` — there is no manual dependency-install
+step. The pinned tree's `CMakePresets.json` (`dependencies` preset) pins:
+
+| Archive (extracted under `.deps/`)    | Pinned     | Notes                                                                                                       |
+| ------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| `windows-deps-2026-10-23-x64.zip`     | 2026-10-23 | All third-party C/C++ libraries (FFmpeg, x264, jansson, simde, …)                                           |
+| `windows-deps-qt6-2026-10-23-x64.zip` | 2026-10-23 | Qt 6 (frontend)                                                                                             |
+| `cef_binary_7871_windows_x64.zip`     | 7871       | Only when `ENABLE_BROWSER` is ON (the pinned Windows presets set it true); skip with `-DENABLE_BROWSER=OFF` |
+
+Each download is SHA-256 checked against the hashes in `CMakePresets.json`,
+and CMake appends the extracted prefixes to `CMAKE_PREFIX_PATH`
+(`cmake/common/buildspec_common.cmake`), so the `cmake/finders/` modules pick
+them up. (The Win32/x86 path in `cmake/windows/buildspec.cmake` fetches the
+prebuilt deps only — the pinned presets target x64 and arm64.)
+
+### Getting the pinned OBS reference
+
+Same commands as the Linux section (clone, `git checkout 33.0.1`, apply
+`test/conformance/obs-enable-rust.patch`). `tools/link-obs-source.sh` is bash
+— run it in Git Bash (it creates symlinks; Windows Developer Mode enables
+them). The Rust workspace gates below do **not** need the OBS checkout; only
+the C-side steps (conformance, header diff) do.
+
+### Conformance
+
+Plainly stated: **the C conformance build does not run on Windows in this
+repo.** The CI conformance job runs on `ubuntu-latest` only; `run.sh` is a
+bash script that compiles the POSIX reference sources (e.g.
+`libobs/util/threading-posix.c`), and the committed vectors' assumptions are
+stated as a “POSIX build of the reference (Linux)”
+(`test/conformance/README.md`). There is no Windows recipe to document — the
+Rust-side gates below are what CI runs on `windows-latest`.
+
+### Rust workspace
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace
+cargo test --workspace
+```
+
+The fmt/clippy lines are the `lint` job's commands (OS-independent); the test
+run is what CI's `test (windows-latest)` job does — with nextest 0.9.151,
+`cargo nextest run --workspace --profile ci` (the `ci` profile only disables
+fail-fast and writes the junit artifact; plain `cargo test` is equivalent).
+
+### Building the pinned OBS (optional)
+
+```sh
+git -C ../obs-studio submodule update --init --recursive   # obs-browser, obs-websocket, libdshowcapture
+cd ../obs-studio
+cmake --preset windows-x64
+cmake --build --preset windows-x64 --config RelWithDebInfo --parallel
+```
+
+- `windows-x64` is OBS's own preset (`CMakePresets.json`): “Visual Studio 18
+  2026” generator, SDK 10.0.26100.0, `ENABLE_BROWSER: true`. The first
+  configure downloads the archives above (one-time, hash-checked); later
+  configures skip when the hashes match. The submodules are hard-required:
+  `plugins/CMakeLists.txt` fails configure without `obs-browser` /
+  `obs-websocket`, and the Windows-only `win-dshow` plugin links
+  `libdshowcapture`.
+- `windows-arm64` is the arm64 counterpart (with `ENABLE_AJA`,
+  `ENABLE_SCRIPTING` and `ENABLE_VST` off).
+- OBS's own CI uses the `windows-ci-*` preset variants (adds
+  `CMAKE_COMPILE_WARNING_AS_ERROR`).
+- With the D3 patch applied, `-DOBS_ENABLE_RUST=ON` swaps the ported leaf
+  modules to the Rust staticlib (same note as the Linux section).
 
 ## macOS
 
-Coming in E17S2 (P0-12.2).
+Building this repo on macOS is the same three things as on Linux — with the
+same difference as Windows: the C reference part of the conformance suite
+does not run here (POSIX-only, see the Conformance subsection below). The
+day-to-day gates are the Rust workspace (CI: `test (macos-latest)`), plus an
+optional build of the pinned OBS Studio itself.
+
+**Verified:** nothing has been executed on macOS — the dev host is Debian
+Linux with no macOS and no VMs. (Same derivation story as the Windows
+section; sources under [Verification status](#verification-status),
+fresh-VM test open.)
+
+### Prerequisites
+
+- **macOS ≥ 26.0** and **Xcode 26.5** — the pinned tree hard-fails below the
+  macOS 26.5 SDK / Xcode 26.5 (`cmake/macos/compilerconfig.cmake`) and
+  requires the Xcode generator (same file). OBS's own CI builds on `macos-26`
+  runners with `xcode-select` pointed at Xcode 26.5.
+- `cmake` ≥ 3.28 and `git` — the Homebrew packages OBS's own CI installs
+  (`brew install cmake git`; `.github/scripts/.Brewfile` also lists `jq` and
+  `xcbeautify`, CI log-tooling extras, not needed for a local build).
+- Rust via `rustup`. (Same `rust-toolchain.toml` note as the other sections.)
+
+**Homebrew is for tools only — no libraries.**
+`cmake/macos/defaults.cmake` explicitly ignores Homebrew prefixes for
+dependency detection (`CMAKE_IGNORE_PREFIX_PATH /opt/homebrew /usr/local`);
+every C dependency comes from the prebuilt obs-deps below.
+
+### Dependencies: prebuilt obs-deps
+
+Same mechanism as Windows (same `CMakePresets.json` `dependencies` preset:
+auto-download at configure time into `<obs-studio>/.deps/`, SHA-256 checked,
+extracted prefixes appended to `CMAKE_PREFIX_PATH`):
+
+| Archive (extracted under `.deps/`)                         | Pinned     | Notes                                                                                                                     |
+| ---------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `macos-deps-2026-10-23-universal.tar.xz`                   | 2026-10-23 | All third-party C/C++ libraries, universal (arm64 + x86_64) — incl. the Sparkle updater framework                         |
+| `macos-deps-qt6-2026-10-23-universal.tar.xz`               | 2026-10-23 | Qt 6 (frontend)                                                                                                           |
+| `cef_binary_7871_macos_arm64.tar.xz` / `..._x86_64.tar.xz` | 7871       | One per architecture, only when `ENABLE_BROWSER` is ON (the pinned preset sets it true); skip with `-DENABLE_BROWSER=OFF` |
+
+CMake also strips the macOS quarantine xattrs from the extracted deps
+automatically (`cmake/macos/buildspec.cmake`).
+
+### Getting the pinned OBS reference
+
+Same commands as the Linux section (clone, `git checkout 33.0.1`, apply
+`test/conformance/obs-enable-rust.patch`, `tools/link-obs-source.sh`) — native
+bash, no caveats. The Rust workspace gates below do **not** need the OBS
+checkout; only the C-side steps (conformance, header diff) do.
+
+### Conformance
+
+Plainly stated: **the C conformance build does not run on macOS in this
+repo** — same reasons as Windows (CI `ubuntu-latest` only; POSIX reference
+sources; “POSIX build of the reference (Linux)” vectors). The Rust-side gates
+below are what CI runs on `macos-latest`.
+
+### Rust workspace
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace
+cargo test --workspace
+```
+
+The fmt/clippy lines are the `lint` job's commands (OS-independent); the test
+run is what CI's `test (macos-latest)` job does — with nextest 0.9.151,
+`cargo nextest run --workspace --profile ci` (the `ci` profile only disables
+fail-fast and writes the junit artifact; plain `cargo test` is equivalent).
+
+### Building the pinned OBS (optional)
+
+```sh
+git -C ../obs-studio submodule update --init --recursive   # obs-browser, obs-websocket
+cd ../obs-studio
+cmake --preset macos -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build build_macos --config RelWithDebInfo
+```
+
+- `macos` is OBS's own preset (`CMakePresets.json`): Xcode generator,
+  deployment target 13.0, `ENABLE_BROWSER: true`. Single-architecture builds
+  only — pass `-DCMAKE_OSX_ARCHITECTURES=arm64` or `x86_64` (OBS's CI is a
+  two-architecture matrix; the universal deps archives cover both). The
+  resulting app runs on macOS 13+; the *build* needs the 26.x host above.
+- Code signing: local builds are ad-hoc signed by default
+  (`OBS_CODESIGN_IDENTITY` defaults to `-`, `cmake/macos/defaults.cmake`);
+  Developer ID / provisioning profile only for signing and distribution, via
+  the preset's `CODESIGN_IDENT` / `CODESIGN_TEAM` / `PROVISIONING_PROFILE`
+  env vars.
+- The build enables Swift (`enable_language(Swift)` in
+  `cmake/macos/compilerconfig.cmake`) — that comes with Xcode.
+- With the D3 patch applied, `-DOBS_ENABLE_RUST=ON` swaps the ported leaf
+  modules to the Rust staticlib (same note as the Linux section).
+
+OBS's own CI uses the `macos-ci` preset variant and drives `xcodebuild`
+directly from `build_macos` (`cmake --build` is the equivalent wrapper):
+
+```sh
+xcodebuild -project obs-studio.xcodeproj -target obs-studio \
+  -configuration RelWithDebInfo build
+```
