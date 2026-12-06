@@ -91,7 +91,7 @@ restrictions (re-init / free / C-string names) are documented in the
 target module.
 
 The 16 ops: `set_int`, `set_float`, `set_bool`, `set_ptr`,
-`set_string`, `set_string(NULL)`, `set_data` (growable), the same six
+`set_string`, `set_string(NULL)`, `set_data` (growable), the same seven
 on the fixed instance, `clear`, and a lifecycle op (`free` + re-init,
 `init_fixed`, `init` unallocated-only).
 
