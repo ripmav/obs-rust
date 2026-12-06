@@ -39,6 +39,23 @@ loaders must handle all of them:
 | 29–32 era (version 1, absolute coordinates) | `public-superbacked-screen-capture`, `public-flow-toggl-demo`, `syn-v1-absolute` | no `version`/`version: 1`, items without the `*_rel` keys, 33-style source entries                                                                                                                                             |
 | pre-29 legacy                               | `public-opencomputer-legacy`                                                     | old source shape (`mute` instead of `muted`, no `uuid`/`hotkeys`), old scene-item shape — what the 33.0.1 `OBSImporter` migrates                                                                                               |
 
+**Committed byte format (P1-24.3):** every corpus file (the 24 scene files
+and the 4 `data-dump/` fixtures) is stored in the port's canonical 33.0.1
+form — the `json_dumps(root, JSON_PRESERVE_ORDER | JSON_INDENT(4))` text the
+pinned frontend writes through `obs_data_save_json_pretty_safe` (4-space
+indent, a space after `:`, jansson escapes and real-number spelling, **no**
+trailing newline). `crates/obs-data/tests/corpus_roundtrip.rs` asserts
+`save(load(f)) == f` byte-for-byte for all of them. Two files keep data that
+the C load path drops — `scenes/syn-image-text-color.json` (`files`: 2
+strings) and `data-dump/unicode.json` (`numbers`: 6 scalars, `nested_arrays`
+: 3 arrays) contain non-object array elements, which `obs_data_add_json_array`
+discards (QUIRK Q3, `libobs/obs-data.c`; pinned by the `19-roundtrip`
+vector) — the test pins their exact post-drop round trip instead of faking
+byte-identity. Note: `generate_corpus.py` re-emits Python style
+(`json.dumps(indent=4)` + trailing newline); after regenerating the syn
+files, re-save them with the port's pretty output to restore the canonical
+bytes (parsed data unchanged).
+
 ## Files, provenance and id coverage
 
 Source / filter / transition ids per file (extracted from the committed

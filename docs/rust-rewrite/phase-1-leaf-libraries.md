@@ -4,6 +4,8 @@ Goal: replace the dependency-free building blocks with Rust crates, exposed thro
 
 **Status 2026-11-28 (WP-46, Phase-1 review, verified against `main` at `a07a0f6`):** 23 of 33 parents done (all subtasks ticked — P1-01–05, 08, 10–15, 17, 18, 21–23, 26, 28, 29, 31–33). Open: P1-06 (P1-06.2/.3), P1-07 (P1-07.4), P1-09 (P1-09.4/.5), P1-16 (P1-16.4), P1-19 (P1-19.3), P1-20 (P1-20.3), P1-24 (P1-24.3), P1-25 (P1-25.6), P1-27 (P1-27.2/.3/.6), P1-30 (P1-30.2/.3, flip 2026-12-12) — each owned by a documented finding in [`PHASE-1-REVIEW.md`](PHASE-1-REVIEW.md) §Findings. Effort-estimate retro in [`PHASE-1-REVIEW.md`](PHASE-1-REVIEW.md) §Parent ticks. Per-subtask checkboxes in [`subtasks/phase-1-subtasks.md`](subtasks/phase-1-subtasks.md) are authoritative.
 
+**Status 2026-12-06 (P1-24.3, branch `feat/p1-24-3-corpus-roundtrip`):** 24 of 33 parents done — P1-24 fully ticked (P1-24.3 corpus round trip landed: `crates/obs-data/tests/corpus_roundtrip.rs` asserts `save(load(f)) == f` byte-for-byte for all 28 `test/fixtures` files in the canonical 33.0.1 pretty-JSON form; 26 byte-identical, 2 kept with their exact C-pinned QUIRK Q3 residual — non-object array elements C's load drops). Open as of the line above, minus P1-24.
+
 Pattern for every task: (1) Rust crate with a safe API, (2) `extern "C"` shim with the exact C signature, (3) `cbindgen` check that the generated header is compatible with the existing one, (4) goldens from P0-14 pass, (5) C file kept but excluded from the build when `OBS_ENABLE_RUST=ON`.
 
 ## A. `obs-util` (`libobs/util/`)
@@ -40,7 +42,7 @@ Pattern for every task: (1) Rust crate with a safe API, (2) `extern "C"` shim wi
 
 ## D. `obs-data` (`libobs/obs-data.c`, `obs-properties.c`)
 
-- [ ] **P1-24 JSON engine** (M): replace the `jansson` use in `obs-data.c` with `serde_json` (`deps/json11` belongs to the frontend, Phase 6), preserving key order and number formatting that the saved JSON relies on. Done when: 20 real collections round-trip byte-identical.
+- [x] **P1-24 JSON engine** (M): replace the `jansson` use in `obs-data.c` with `serde_json` (`deps/json11` belongs to the frontend, Phase 6), preserving key order and number formatting that the saved JSON relies on. Done when: 20 real collections round-trip byte-identical.
 - [ ] **P1-25 `obs_data_t` core** (L): ref-counted object with typed get/set, defaults, `obs_data_item_*`, `obs_data_array`, `obs_data_set_*_default`, `obs_data_erase`, `obs_data_apply`, `obs_data_get_json`. Done when: C reference dump matches for the corpus.
 - [x] **P1-26 `obs_data` autoselect and `obs_data_set_*_array` ownership** (S): reference-count semantics tests (no leaks, no double free) under Miri and ASan. Done when: Miri and ASan are clean on the refcount corpus.
 - [ ] **P1-27 `obs_properties`** (L): `obs-properties.c/h`: all property kinds (list, path, editable list, font, group, button, color), modified callbacks, `obs_property_list_*`. Done when: ABI plugin test (P0-15) exercises each kind.
