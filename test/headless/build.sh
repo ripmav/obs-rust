@@ -24,9 +24,11 @@
 #   FFMPEG_PREFIX  FFmpeg >= 8 prefix (default: built from source at
 #                  $OUT/ffmpeg-pfx, pinned n8.1.4 — libobs hard-requires
 #                  FFmpeg 8.0 and no linux obs-deps prebuilt exists)
-#   JANSSON        optional jansson prefix appended to CMAKE_PREFIX_PATH
-#                  (CI passes the pinned 2.15.1 prefix; the distro package
-#                  is fine for a full build — BUILDING.md)
+#   JANSSON        optional jansson prefix (CI passes the pinned 2.15.1
+#                  prefix; the distro package is fine for a full build —
+#                  BUILDING.md). Reached through PKG_CONFIG_PATH, NOT as
+#                  a second CMAKE_PREFIX_PATH entry: see the CMake-4 note
+#                  at the configure call below.
 #   CC             C compiler (default: cc)
 #
 # rust mode builds the staticlib itself when missing:
@@ -144,7 +146,15 @@ cmake_opts=(
 	-DCMAKE_BUILD_TYPE=Release
 	-DCMAKE_INSTALL_PREFIX="$OUT/prefix"
 	-DSIMDe_INCLUDE_DIR="$SIMDE"
-	-DCMAKE_PREFIX_PATH="$FFMPEG_PREFIX${JANSSON:+:$JANSSON}"
+	# CMake 4.x find_path/find_library MISS the first entry of a
+	# multi-entry CMAKE_PREFIX_PATH (reproduced on 4.4.5 and 4.5.0 with a
+	# 4-line project: any second entry — even a non-existent one — breaks
+	# the search for the first), so only the FFmpeg prefix goes here.
+	# The jansson prefix goes through PKG_CONFIG_PATH below (both finders
+	# prefer pkg-config; OBS's Findjansson is module-mode and ignores
+	# jansson_DIR). FFmpeg's own .pc files are useless to the finder
+	# (n8.x installs them as lib*.pc while the finder queries avutil.pc).
+	-DCMAKE_PREFIX_PATH="$FFMPEG_PREFIX"
 	-DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF -DENABLE_NVENC=OFF -DENABLE_QSV11=OFF
 	-DENABLE_VLC=OFF -DENABLE_BROWSER=OFF -DENABLE_SCRIPTING=OFF
 	-DENABLE_NEW_MPEGTS_OUTPUT=OFF
@@ -152,7 +162,12 @@ cmake_opts=(
 if [ "$mode" = rust ]; then
 	cmake_opts+=(-DOBS_ENABLE_RUST=ON -DOBS_RUST_FFI_LIB="$root/target/release/libobs_ffi.a")
 fi
-CC="${CC:-cc}" cmake -G Ninja -S "$src" -B "$builddir" "${cmake_opts[@]}"
+if [ -n "$JANSSON" ]; then
+	CC="${CC:-cc}" PKG_CONFIG_PATH="$JANSSON/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
+		cmake -G Ninja -S "$src" -B "$builddir" "${cmake_opts[@]}"
+else
+	CC="${CC:-cc}" cmake -G Ninja -S "$src" -B "$builddir" "${cmake_opts[@]}"
+fi
 
 # --- build (smoke targets only) ------------------------------------------------
 cmake --build "$builddir" -j"$(nproc)" \
