@@ -424,7 +424,11 @@ has no corpus (the `config/` format vectors cover the format). P1-20.3:
 the calldata fuzz half is undelivered (the recipe half landed in WP-43).
 P1-24.3: the scene collections round-trip byte-exact via the sorted-JSON
 canonical form, not byte-identical against the original jansson
-insertion-ordered files. Acceptable: all three are test-coverage gaps with
+insertion-ordered files — **closed 2026-12-06** (branch
+`feat/p1-24-3-corpus-roundtrip`): `save(load(f)) == f` byte-for-byte for all
+28 corpus files in the canonical 33.0.1 pretty-JSON form (26 byte-identical;
+the 2 files holding non-object array elements keep their exact C-pinned Q3
+drop — ODD L99). Acceptable: all three are test-coverage gaps with
 named follow-ups, not behavior gaps — the ports match C in every delivered
 vector (534 ok × 2 modes, 3 golden ref-dump suites on 3 OSes).
 
