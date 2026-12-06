@@ -2,3 +2,4 @@
 *.golden -text
 test/conformance/scripts/**/*.script -text
 test/conformance/vectors/**/*.expected -text
+test/fixtures/**/*.json -text
