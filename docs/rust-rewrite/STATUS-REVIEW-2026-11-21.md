@@ -138,10 +138,10 @@ Not started crates: `obs-core`, `obs-graphics`, `obs-media-io` are 11-line stubs
 ### Minor
 
 9. **[minor] `unwrap()`/`expect()` in non-test library code**: `profiler.rs` 20, `task_queue.rs` 15, `json.rs` 8, `signal.rs` 6, `bmem.rs` 4, `config.rs` 3, `os_str.rs` 3, `dl.rs` 2. Check each is a justified invariant (lock poisoning is probably fine) and consider `clippy::unwrap_used` outside tests.
-1. **[minor] Test run artefacts committed** in `test/conformance/` root: `a.txt`, `b.txt`, `bad.txt`, `bom.txt`, `e.txt`, `log.txt`, `new.txt`, `nul-byte.txt`, `u.txt`, `w.txt`, `mp4-out.bin`, `serial-*`. They look like outputs of the runner; confirm and gitignore or move into `vectors/`.
-1. **[minor] `[workspace.dependencies]` is empty**; versions are repeated per crate (`libc`, `parking_lot`, `crc32fast`, `blake2`, `cc`). Centralise them.
+1. **[resolved] Test run artefacts committed** in `test/conformance/` root: `a.txt`, `b.txt`, `bad.txt`, `bom.txt`, `e.txt`, `log.txt`, `new.txt`, `nul-byte.txt`, `u.txt`, `w.txt`, `mp4-out.bin`, `serial-*`. They look like outputs of the runner; confirm and gitignore or move into `vectors/`. E18S3 (2026-12-05): audit confirmed every listed file is runner output (the textft2 `file`/`filehex` commands, and the serial/mp4 runners' `CONFORMANCE_TMPDIR`-with-CWD-fallback); none is referenced as an input fixture — deleted, 34 files.
+1. **[resolved] `[workspace.dependencies]` is empty**; versions are repeated per crate (`libc`, `parking_lot`, `crc32fast`, `blake2`, `cc`). Centralise them. E18S3 (2026-12-05): all five moved to root `[workspace.dependencies]` with `workspace = true` references; versions unchanged, no other external version is shared by ≥2 crates.
 1. **[minor] Miri scope.** CI runs Miri only on `--lib` for four crates, which skips the re-exec tests and `obs-properties`/`obs-util-small`/`obs-hotkey-names`. Add those crates.
-1. **[minor] `CODEOWNERS`** uses a placeholder team `@obs-rust/abi` (the file says so); set real handles.
+1. **[resolved] `CODEOWNERS`** uses a placeholder team `@obs-rust/abi` (the file says so); set real handles. E18S3 (2026-12-05): placeholder replaced with `@ripmav` (the repo owner; flagged for adjustment if dedicated ABI owners are intended).
 1. **[minor] `docs/rust-rewrite/README.md`** says "56 specs written, S-001...S-060" but `specs/` holds 81 files up to S-087; update counts.
 1. **[minor] `cargo deny`, `cargo audit` and Miri** were not run in this review; they need to be confirmed green in CI on `main`.
 
