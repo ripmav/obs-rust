@@ -1,0 +1,7 @@
+{
+  "name": "obs-rust (conformance shell)",
+  "dockerFile": "Dockerfile",
+  "workspaceFolder": "/workspace",
+  "remoteUser": "dev",
+  "postCreateCommand": "[ -d ../obs-studio ] && tools/link-obs-source.sh || echo 'no OBS checkout at ../obs-studio: C-reference conformance checks unavailable, the Rust workspace builds without it (mount ../obs-studio into /obs-studio to enable them)'"
+}
