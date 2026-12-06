@@ -217,7 +217,7 @@ index 71459cb..00fbf8b 100644
      graphics/vec4.h
  )
  
-@@ -261,6 +271,15 @@ target_link_libraries(
+@@ -261,6 +271,20 @@ target_link_libraries(
    PUBLIC SIMDe::SIMDe Threads::Threads
  )
  
@@ -228,6 +228,11 @@ index 71459cb..00fbf8b 100644
 +  add_library(obs::rust-ffi STATIC IMPORTED GLOBAL)
 +  set_target_properties(obs::rust-ffi PROPERTIES IMPORTED_LOCATION "${OBS_RUST_FFI_LIB}")
 +  target_link_libraries(libobs PRIVATE obs::rust-ffi)
++  # The Rust staticlib also contains the ported file updater
++  # (shared/file-updater, P1-33.2), and its libcurl references land in
++  # libobs — link the same CURL target shared/file-updater uses.
++  find_package(CURL REQUIRED)
++  target_link_libraries(libobs PRIVATE CURL::libcurl)
 +endif()
 +
  if(OS_WINDOWS)

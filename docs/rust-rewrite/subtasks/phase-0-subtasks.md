@@ -233,16 +233,21 @@ Facts verified in this checkout that shape Phase 0:
 
 ### P0-16 Headless smoke test
 
-- [ ] **P0-16.1 Host program** — Files: `test/headless/main.c` (new), `test/headless/CMakeLists.txt` (new). No UI; `obs_startup`, `obs_reset_video` 1280x720@30, `obs_reset_audio` 48k stereo. Done when: starts on a machine without display (null/software graphics).
+- [x] **P0-16.1 Host program** — Files: `test/headless/main.c` (new), `test/headless/CMakeLists.txt` (new). No UI; `obs_startup`, `obs_reset_video` 1280x720@30, `obs_reset_audio` 48k stereo. Done when: starts on a machine without display (null/software graphics).
   - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
-- [ ] **P0-16.2 Scene** — Files: `test/headless/main.c` (extend). Colour source + text (freetype) source in a scene set as output 0. Done when: scene renders a non-black frame.
+  - Delivered (2026-12-06, E19S1): `test/headless/` host + `build.sh` (c/rust modes) + `validate.py` + README; starts display-less under `xvfb-run`/llvmpipe, clean shutdown (exit 0). 33.0.1 API verified against the pinned tree (module/encoder/canvas APIs changed since 30.x — see the README notes).
+- [x] **P0-16.2 Scene** — Files: `test/headless/main.c` (extend). Colour source + text (freetype) source in a scene set as output 0. Done when: scene renders a non-black frame.
   - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
-- [ ] **P0-16.3 Record** — Files: `test/headless/main.c` (extend); encoders from `plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux.c` (1201), `plugins/obs-x264/obs-x264.c` (865), `plugins/obs-libfdk/obs-libfdk.c` (327). `ffmpeg_muxer` + x264 + AAC for 5 s to MKV. Done when: file non-empty.
+  - Delivered (2026-12-06, E19S1): `color_source` (0x00C853) + `text_ft2_source` in a scene bound to the main canvas channel 0 with `obs_set_output_source(0, …)` (the frontend TestMode pattern); the mid-file frame validates non-black with the colour's hue (mean rgb ≈ (0, 198, 81) measured).
+- [x] **P0-16.3 Record** — Files: `test/headless/main.c` (extend); encoders from `plugins/obs-ffmpeg/ffmpeg-mux/ffmpeg-mux.c` (1201), `plugins/obs-x264/obs-x264.c` (865), `plugins/obs-libfdk/obs-libfdk.c` (327). `ffmpeg_muxer` + x264 + AAC for 5 s to MKV. Done when: file non-empty.
   - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
-- [ ] **P0-16.4 Validate** — `ffprobe` JSON: duration 4.5–5.5 s, h264, 1280x720, one audio stream.
+  - Delivered (2026-12-06, E19S1): `ffmpeg_muxer` + `obs_x264` (CRF 28/ultrafast) + `ffmpeg_aac` (native — the pinned FFmpeg 8 prefix is GPL; `fdk_aac` kept as a coded fallback, not built) → ~15 KB non-empty MKV; the muxer's `obs-ffmpeg-mux` helper binary is built and lands in the rundir `bin/` (it is spawned from the exe dir — a target the old target list missed).
+- [x] **P0-16.4 Validate** — `ffprobe` JSON: duration 4.5–5.5 s, h264, 1280x720, one audio stream.
   - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
-- [ ] **P0-16.5 CI job** — Files: `.github/workflows/`. Run under `xvfb-run` on Linux; document Windows/macOS equivalents.
+  - Delivered (2026-12-06, E19S1): `test/headless/validate.py` (stdlib + ffprobe JSON): duration 4.76–4.80 s measured (window 4.5–5.5), exactly one video stream h264 1280x720, exactly one audio stream (aac), plus the non-black frame check (mid-file frame, max pixel + colour-hue dominance). All four checks pass in a run — both modes, twice each (c on the clean 33.0.1 pin; rust on the swap).
+- [x] **P0-16.5 CI job** — Files: `.github/workflows/`. Run under `xvfb-run` on Linux; document Windows/macOS equivalents.
   - Re-scoped 2026-12-03 to M3 (WP-51, E19S1/S2): headless smoke + CI job; libobs-level headless verification meanwhile exists via test/abi-host (WP-40) and the swap conformance.
+  - Delivered (2026-12-06, E19S2): `.github/workflows/headless.yml` — path-gated (smoke files, `crates/**`, the swap patch), `ubuntu-latest`, rust mode under `xvfb-run`, reusing the WP-27 checkout pattern (pinned 33.0.1 + `tools/link-obs-source.sh` + pinned simde/jansson) + FFmpeg 8 from source (no linux obs-deps prebuilt; distro FFmpeg is 7.x). Windows/macOS equivalents documented in the workflow header (run the host directly — no display server required). Honest tail: the job's first real run is this PR's own CI (the host runs both modes green on the dev host, 2× each).
 
 ### P0-17 Benchmark harness
 
