@@ -749,7 +749,8 @@ mod tests {
         assert_eq!(d.capacity, 135, "R11 boundary: size == capacity");
         // R12 shrink of the same record at the boundary (70 -> 30):
         // the tail is the 8-byte terminator; the old `+1` count read
-        // `[78, 136)` out of the 135-byte allocation.
+        // `[127, 136)` — 9 bytes from `pos + W + cur` — out of the
+        // 135-byte allocation.
         calldata_set_data(&mut d, &name, &[9u8; 30]);
         assert_eq!(d.size, 95, "shrink: 135 - 40");
         assert_eq!(d.capacity, 135, "shrink keeps capacity");
@@ -764,8 +765,8 @@ mod tests {
         // A second record, then an R12 grow of the first (30 -> 205;
         // `new_size` (293) >= 2 * capacity (270), and `ensure` lands
         // exactly at `new_size`, so the grow branch exercises the
-        // boundary geometry): the tail (the "b" record
-        // + terminator, 2W + name_len(2) + 5 = 23 bytes) shifts right.
+        // boundary geometry): the tail (the "b" record, 2W + name_len(2)
+        // + 5 = 23 bytes, plus the 8-byte terminator = 31 bytes) shifts right.
         calldata_set_data(&mut d, b"b", &[3u8; 5]);
         assert_eq!(d.size, 95 + 23, "append total");
         assert_eq!(d.capacity, 135, "append fits the boundary capacity");
