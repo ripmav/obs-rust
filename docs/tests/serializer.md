@@ -1,6 +1,6 @@
 # Test matrix: `serializer` family (obs-util)
 
-- Test files: `crates/obs-util/src/serializer.rs` (unit tests), `crates/obs-ffi/src/abi_serializer.rs` (C-ABI bridge tests)
+- Test files: `crates/obs-util/src/serializer.rs` (unit tests), `crates/obs-ffi/src/abi_serializer.rs` (C-ABI bridge tests), `test/cmocka/test_serializer.c` (cmocka, C-ABI shape against the staticlib)
 - Task: P1-14.2 (spec S-010, R20–R44, Q-8, Q-9)
 - Golden files: none (C conformance vectors `test/conformance/scripts/serial/`)
 

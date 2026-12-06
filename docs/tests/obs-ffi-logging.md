@@ -12,6 +12,8 @@ variadics — primer §5.5); Rust logs through `blog(level, msg)` =
 the conformance vectors `test/conformance/scripts/bmem/` (`log`, `fatal`)
 stay unticked (C checkout).
 
+- Test files: `crates/obs-ffi/src/lib.rs` (in-process unit tests), `crates/obs-ffi/tests/logging_scenarios.rs` (child-process scenario tests)
+
 | Area                                                                                                                                                                                                                 | Pinned by test                                               | Conformance vector                  |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------- |
 | **constants (R20)**                                                                                                                                                                                                  |                                                              |                                     |
