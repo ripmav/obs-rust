@@ -762,8 +762,9 @@ mod tests {
         assert_eq!(dump(&d), exp, "byte-exact after the boundary shrink");
         assert!(calldata_get_data(&d, &name, &mut [0u8; 30]));
         // A second record, then an R12 grow of the first (30 -> 205;
-        // `ensure` grows the allocation before the shift, so the grow
-        // branch is exercised off-boundary): the tail (the "b" record
+        // `new_size` (293) >= 2 * capacity (270), and `ensure` lands
+        // exactly at `new_size`, so the grow branch exercises the
+        // boundary geometry): the tail (the "b" record
         // + terminator, 2W + name_len(2) + 5 = 23 bytes) shifts right.
         calldata_set_data(&mut d, b"b", &[3u8; 5]);
         assert_eq!(d.size, 95 + 23, "append total");

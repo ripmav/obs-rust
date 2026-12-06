@@ -40,8 +40,9 @@ void blog(int log_level, const char *format, ...)
 {
 	fz_blog_n++;
 	fz_blog_lvl = log_level;
-	memcpy(fz_blog_msg_buf, format, FZ_BLOG_MSG_CAP - 1);
-	fz_blog_msg_buf[FZ_BLOG_MSG_CAP - 1] = 0;
+	size_t n = strnlen(format, FZ_BLOG_MSG_CAP - 1);
+	memcpy(fz_blog_msg_buf, format, n);
+	fz_blog_msg_buf[n] = 0;
 }
 
 void fz_blog_reset(void)
