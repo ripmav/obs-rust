@@ -1,6 +1,6 @@
 [package]
 name = "obs-rust-fuzz"
-description = "cargo-fuzz targets (P1-02.4: dstr random op sequences vs the C reference)."
+description = "cargo-fuzz targets (P1-02.4: dstr, P1-20.3: calldata — random op sequences vs the C reference)."
 version = "0.0.0"
 edition = "2024"
 license = "GPL-2.0-or-later"
@@ -14,6 +14,7 @@ cargo-fuzz = true
 
 [dependencies]
 obs-util = { path = "../crates/obs-util" }
+obs-signal = { path = "../crates/obs-signal" }
 libfuzzer-sys = "0.4"
 
 [build-dependencies]
@@ -22,3 +23,7 @@ cc = "1.11.2"
 [[bin]]
 name = "dstr_ops"
 path = "fuzz_targets/dstr_ops.rs"
+
+[[bin]]
+name = "calldata_ops"
+path = "fuzz_targets/calldata_ops.rs"
