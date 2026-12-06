@@ -79,6 +79,42 @@ fn count_dropped(v: &Json) -> usize {
     }
 }
 
+/// Where `a` and `b` first diverge: the byte offset plus a short
+/// human-readable context window on each side (±16 bytes, non-printables
+/// shown as \xNN). Round-trip failure messages use this to point at the
+/// offending byte instead of dumping the full (tens-of-KB) arrays.
+fn first_divergence(a: &[u8], b: &[u8]) -> String {
+    // index of the first differing byte; when one slice is a strict prefix
+    // of the other, that is the shorter slice's length (where it ends).
+    let n = a
+        .iter()
+        .zip(b.iter())
+        .position(|(x, y)| x != y)
+        .unwrap_or_else(|| a.len().min(b.len()));
+    let (lo_a, hi_a, ctx_a) = ctx_window(a, n);
+    let (lo_b, hi_b, ctx_b) = ctx_window(b, n);
+    format!(
+        "first divergence at byte {n}\n  left [{}..{}]: {ctx_a}\n  right [{}..{}]: {ctx_b}",
+        lo_a, hi_a, lo_b, hi_b
+    )
+}
+
+/// Render `b[lo..hi]` — the ±16-byte window around `center` — as text,
+/// with non-printable bytes escaped as \xNN.
+fn ctx_window(b: &[u8], center: usize) -> (usize, usize, String) {
+    let lo = center.saturating_sub(16);
+    let hi = center.saturating_add(16).min(b.len());
+    let mut s = String::new();
+    for &c in &b[lo..hi] {
+        if (0x20..0x7f).contains(&c) {
+            s.push(c as char);
+        } else {
+            s.push_str(&format!("\\x{:02x}", c));
+        }
+    }
+    (lo, hi, s)
+}
+
 #[test]
 fn corpus_round_trip_byte_identical() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -121,10 +157,11 @@ fn corpus_round_trip_byte_identical() {
                     json::render(&q3_filter(&doc), true),
                     "{label}/{name}: the Q3 round-trip residual changed"
                 );
-                assert_eq!(
-                    bytes,
-                    json::render(&doc, true).as_bytes(),
-                    "{label}/{name}: the fixture left the canonical form"
+                let canonical = json::render(&doc, true);
+                assert!(
+                    bytes.as_slice() == canonical.as_bytes(),
+                    "{label}/{name}: the fixture left the canonical form\n{}",
+                    first_divergence(bytes.as_slice(), canonical.as_bytes())
                 );
                 let dropped = count_dropped(&doc);
                 assert!(dropped > 0, "{label}/{name}: Q3 no longer exercised");
@@ -134,10 +171,10 @@ fn corpus_round_trip_byte_identical() {
                     dropped
                 );
             } else {
-                assert_eq!(
-                    saved.as_bytes(),
-                    bytes.as_slice(),
-                    "{label}/{name}: save(load(f)) != f"
+                assert!(
+                    saved.as_bytes() == bytes.as_slice(),
+                    "{label}/{name}: save(load(f)) != f\n{}",
+                    first_divergence(saved.as_bytes(), bytes.as_slice())
                 );
                 identical += 1;
                 println!("OK {label}/{name} {} bytes", bytes.len());
