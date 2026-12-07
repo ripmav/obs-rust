@@ -31,11 +31,13 @@
 //! `obs_properties_remove_by_name` frees the removed property the same way
 //! (a removed group destroys its content subtree, S-015 R06/R12).
 //!
-//! Strings: the C getters return pointers stable until the property is
-//! modified or destroyed. The safe crate returns owned copies, so each
-//! `CProp` keeps C-owned (`bstrdup`) copies of its string fields,
-//! refreshed by every setter that changes them and freed with the
-//! property.
+//! Strings: the C getters return pointers valid until that same attribute
+//! is changed, removed, or the property is destroyed (S-015 §3.3): each
+//! attribute keeps its own C-owned (`bstrdup`) allocation — a scalar
+//! setter frees and re-stores its own field, a list/option add stores
+//! only the new pair, an insert moves the stored tuples (the allocations
+//! stay), a remove frees exactly the removed pair, a clear frees all. The
+//! safe crate returns owned copies, so the `CProp` owns the allocations.
 //!
 //! The two S-015 warnings the crate documents but cannot emit (it has no
 //! logger — `model.rs` R09/R27) are wired here, the FFI layer: the R09
@@ -61,9 +63,8 @@ use obs_properties::{
     ButtonType, ComboFormat, ComboType, GroupType, MediaFps, ObsProperties, ObsProperty, PathType,
     PropType, SettingsHandle, TextInfoType, TextType, frame_rate_clear, frame_rate_fps_range_max,
     frame_rate_fps_range_min, frame_rate_fps_ranges_clear, frame_rate_fps_ranges_count,
-    frame_rate_option_description, frame_rate_option_name, frame_rate_options_clear,
-    frame_rate_options_count, group_content, group_type, properties_add_bool,
-    properties_add_button2, properties_add_color, properties_add_color_alpha,
+    frame_rate_options_clear, frame_rate_options_count, group_content, group_type,
+    properties_add_bool, properties_add_button2, properties_add_color, properties_add_color_alpha,
     properties_add_editable_list, properties_add_float, properties_add_float_slider,
     properties_add_font, properties_add_frame_rate, properties_add_group, properties_add_int,
     properties_add_int_slider, properties_add_list, properties_add_path, properties_add_text,
@@ -81,14 +82,14 @@ use obs_properties::{
     property_list_insert_bool, property_list_insert_float, property_list_insert_int,
     property_list_insert_string, property_list_item_bool, property_list_item_count,
     property_list_item_disable, property_list_item_disabled, property_list_item_float,
-    property_list_item_int, property_list_item_name, property_list_item_remove,
-    property_list_item_string, property_list_type, property_long_description, property_modified,
-    property_name, property_next, property_path_default_path, property_path_filter,
-    property_path_type, property_set_description, property_set_enabled,
-    property_set_long_description, property_set_modified_callback, property_set_modified_callback2,
-    property_set_visible, property_text_info_type, property_text_info_word_wrap,
-    property_text_monospace, property_text_set_info_type, property_text_set_info_word_wrap,
-    property_text_set_monospace, property_text_type, property_visible,
+    property_list_item_int, property_list_item_remove, property_list_type,
+    property_long_description, property_modified, property_name, property_next,
+    property_path_default_path, property_path_filter, property_path_type, property_set_description,
+    property_set_enabled, property_set_long_description, property_set_modified_callback,
+    property_set_modified_callback2, property_set_visible, property_text_info_type,
+    property_text_info_word_wrap, property_text_monospace, property_text_set_info_type,
+    property_text_set_info_word_wrap, property_text_set_monospace, property_text_type,
+    property_visible,
 };
 use obs_properties::{
     property_frame_rate_fps_range_add as prop_fps_range_add,
@@ -477,7 +478,7 @@ impl CProp {
         } else {
             None
         };
-        let mut cp = CProp {
+        let cp = CProp {
             handle: h.clone(),
             modified: None,
             modified2: None,
@@ -499,23 +500,53 @@ impl CProp {
             items: vec![],
             options: vec![],
         };
-        if ty == PropType::LIST {
-            rebuild_items(&mut cp);
-        }
-        if ty == PropType::FRAME_RATE {
-            rebuild_options(&mut cp);
-        }
+        // A fresh list/frame-rate property starts with no items/options
+        // (the crate's add functions), so there are no string copies to
+        // store yet — each mutation stores/frees its own pair (S-015
+        // §3.3).
         cp
     }
 }
 
-/// Rebuild the `CProp`'s list-item string copies from the crate (called
-/// after every list mutation; no-op on a non-LIST).
-fn rebuild_items(cp: &mut CProp) {
-    let h = &cp.handle;
-    if property_get_type(h) != PropType::LIST {
-        return;
+/// Store the C-owned copies of one new list item's strings and append the
+/// pair (mirror of C's `add_item`: only the new item is `bstrdup`ed — the
+/// existing items' allocations stay untouched, S-015 §3.3). `val` is
+/// `None` for the non-STRING formats (C's `item.str` is NULL then).
+fn push_item(cp: &mut CProp, name: Option<&str>, val: Option<&str>) {
+    // SAFETY: `store`.
+    let n = unsafe { store(name) };
+    // SAFETY: `store` (NULL for the non-STRING formats, like C's `item.str`).
+    let v = unsafe { store(val) };
+    cp.items.push((n, v));
+}
+
+/// As [`push_item`], but insert the pair at `idx` (mirror of C's
+/// `insert_item`: `da_insert` moves the stored tuples, the allocations
+/// stay).
+fn insert_item(cp: &mut CProp, idx: usize, name: Option<&str>, val: Option<&str>) {
+    // SAFETY: `store`.
+    let n = unsafe { store(name) };
+    // SAFETY: `store` (NULL for the non-STRING formats, like C's `item.str`).
+    let v = unsafe { store(val) };
+    cp.items.insert(idx, (n, v));
+}
+
+/// Free exactly the removed item's pair (mirror of C's `list_item_free` on
+/// the erased element only; out of range is a no-op, like the crate).
+fn remove_item(cp: &mut CProp, idx: usize) {
+    if idx < cp.items.len() {
+        let (n, v) = cp.items.remove(idx);
+        // SAFETY: stored C allocations (or NULL).
+        unsafe {
+            bfree(n);
+            bfree(v);
+        }
     }
+}
+
+/// Free every stored item pair (mirror of C's `list_data_free` on
+/// `obs_property_list_clear`).
+fn clear_items(cp: &mut CProp) {
     for (n, v) in cp.items.drain(..) {
         // SAFETY: stored C allocations (or NULL).
         unsafe {
@@ -523,42 +554,39 @@ fn rebuild_items(cp: &mut CProp) {
             bfree(v);
         }
     }
-    let is_string = property_list_format(h) == ComboFormat::STRING;
-    let count = property_list_item_count(h);
-    for i in 0..count {
-        // SAFETY: `store`.
-        let name = unsafe { store(property_list_item_name(h, i).as_deref()) };
-        let val = if is_string {
-            // SAFETY: `store` (STRING format only — C's `item.str` is NULL otherwise).
-            unsafe { store(property_list_item_string(h, i).as_deref()) }
-        } else {
-            std::ptr::null_mut()
-        };
-        cp.items.push((name, val));
-    }
 }
 
-/// Rebuild the `CProp`'s frame-rate option string copies (called after
-/// every option mutation; no-op on a non-FRAME_RATE).
-fn rebuild_options(cp: &mut CProp) {
-    let h = &cp.handle;
-    if property_get_type(h) != PropType::FRAME_RATE {
-        return;
-    }
+/// Store the C-owned copies of one new frame-rate option's strings and
+/// append the pair (mirror of C's `da_push_back_new`: only the new option
+/// is `bstrdup`ed — the existing options' allocations stay untouched,
+/// S-015 §3.3).
+fn push_option(cp: &mut CProp, name: Option<&str>, desc: Option<&str>) {
+    // SAFETY: `store`.
+    let n = unsafe { store(name) };
+    // SAFETY: `store`.
+    let d = unsafe { store(desc) };
+    cp.options.push((n, d));
+}
+
+/// As [`push_option`], but insert the pair at `idx` (mirror of C's
+/// `da_insert_new`: the stored tuples move, the allocations stay).
+fn insert_option(cp: &mut CProp, idx: usize, name: Option<&str>, desc: Option<&str>) {
+    // SAFETY: `store`.
+    let n = unsafe { store(name) };
+    // SAFETY: `store`.
+    let d = unsafe { store(desc) };
+    cp.options.insert(idx, (n, d));
+}
+
+/// Free every stored option pair (mirror of C's
+/// `frame_rate_data_options_free` on the clears).
+fn clear_options(cp: &mut CProp) {
     for (n, v) in cp.options.drain(..) {
         // SAFETY: stored C allocations (or NULL).
         unsafe {
             bfree(n);
             bfree(v);
         }
-    }
-    let count = frame_rate_options_count(h);
-    for i in 0..count {
-        // SAFETY: `store`.
-        let name = unsafe { store(frame_rate_option_name(h, i).as_deref()) };
-        // SAFETY: `store`.
-        let desc = unsafe { store(frame_rate_option_description(h, i).as_deref()) };
-        cp.options.push((name, desc));
     }
 }
 
@@ -1946,8 +1974,15 @@ pub unsafe extern "C" fn obs_property_list_add_string(
     let Some(cp) = prop_of_mut(p) else {
         return 0;
     };
-    let r = property_list_add_string(&cp.handle, cstr(name).as_deref(), cstr(val).as_deref());
-    rebuild_items(cp);
+    let n = cstr(name);
+    let v = cstr(val);
+    let r = property_list_add_string(&cp.handle, n.as_deref(), v.as_deref());
+    // C's `add_item` stores only the new item (S-015 §3.3); the crate's
+    // guard is the same format check (Q-3 makes the return value
+    // ambiguous).
+    if property_list_format(&cp.handle) == ComboFormat::STRING {
+        push_item(cp, n.as_deref(), v.as_deref());
+    }
     r
 }
 
@@ -1964,8 +1999,13 @@ pub unsafe extern "C" fn obs_property_list_add_bool(
     let Some(cp) = prop_of_mut(p) else {
         return 0;
     };
-    let r = property_list_add_bool(&cp.handle, cstr(name).as_deref(), val as i32);
-    rebuild_items(cp);
+    let n = cstr(name);
+    let r = property_list_add_bool(&cp.handle, n.as_deref(), val as i32);
+    // C's `add_item` stores only the new item (S-015 §3.3); `val` is NULL
+    // for a BOOL list (C's `item.str`).
+    if property_list_format(&cp.handle) == ComboFormat::BOOL {
+        push_item(cp, n.as_deref(), None);
+    }
     r
 }
 
@@ -1982,8 +2022,13 @@ pub unsafe extern "C" fn obs_property_list_add_int(
     let Some(cp) = prop_of_mut(p) else {
         return 0;
     };
-    let r = property_list_add_int(&cp.handle, cstr(name).as_deref(), val);
-    rebuild_items(cp);
+    let n = cstr(name);
+    let r = property_list_add_int(&cp.handle, n.as_deref(), val);
+    // C's `add_item` stores only the new item (S-015 §3.3); `val` is NULL
+    // for an INT list (C's `item.str`).
+    if property_list_format(&cp.handle) == ComboFormat::INT {
+        push_item(cp, n.as_deref(), None);
+    }
     r
 }
 
@@ -2000,8 +2045,13 @@ pub unsafe extern "C" fn obs_property_list_add_float(
     let Some(cp) = prop_of_mut(p) else {
         return 0;
     };
-    let r = property_list_add_float(&cp.handle, cstr(name).as_deref(), val);
-    rebuild_items(cp);
+    let n = cstr(name);
+    let r = property_list_add_float(&cp.handle, n.as_deref(), val);
+    // C's `add_item` stores only the new item (S-015 §3.3); `val` is NULL
+    // for a FLOAT list (C's `item.str`).
+    if property_list_format(&cp.handle) == ComboFormat::FLOAT {
+        push_item(cp, n.as_deref(), None);
+    }
     r
 }
 
@@ -2020,8 +2070,16 @@ pub unsafe extern "C" fn obs_property_list_insert_string(
     let Some(cp) = prop_of_mut(p) else {
         return;
     };
-    property_list_insert_string(&cp.handle, idx, cstr(name).as_deref(), cstr(val).as_deref());
-    rebuild_items(cp);
+    let n = cstr(name);
+    let v = cstr(val);
+    // C's `insert_item` stores only the new item (S-015 §3.3); the
+    // crate's guard is the same format + `idx <= count` check (D-5).
+    if property_list_format(&cp.handle) == ComboFormat::STRING
+        && idx <= property_list_item_count(&cp.handle)
+    {
+        insert_item(cp, idx, n.as_deref(), v.as_deref());
+    }
+    property_list_insert_string(&cp.handle, idx, n.as_deref(), v.as_deref());
 }
 
 /// `EXPORT void obs_property_list_insert_bool(obs_property_t *p, const char *name, bool val, size_t idx)`
@@ -2038,8 +2096,15 @@ pub unsafe extern "C" fn obs_property_list_insert_bool(
     let Some(cp) = prop_of_mut(p) else {
         return;
     };
-    property_list_insert_bool(&cp.handle, idx, cstr(name).as_deref(), val as i32);
-    rebuild_items(cp);
+    let n = cstr(name);
+    // C's `insert_item` stores only the new item (S-015 §3.3); `val` is
+    // NULL for a BOOL list (C's `item.str`).
+    if property_list_format(&cp.handle) == ComboFormat::BOOL
+        && idx <= property_list_item_count(&cp.handle)
+    {
+        insert_item(cp, idx, n.as_deref(), None);
+    }
+    property_list_insert_bool(&cp.handle, idx, n.as_deref(), val as i32);
 }
 
 /// `EXPORT void obs_property_list_insert_int(obs_property_t *p, const char *name, long long val, size_t idx)`
@@ -2056,8 +2121,15 @@ pub unsafe extern "C" fn obs_property_list_insert_int(
     let Some(cp) = prop_of_mut(p) else {
         return;
     };
-    property_list_insert_int(&cp.handle, idx, cstr(name).as_deref(), val);
-    rebuild_items(cp);
+    let n = cstr(name);
+    // C's `insert_item` stores only the new item (S-015 §3.3); `val` is
+    // NULL for an INT list (C's `item.str`).
+    if property_list_format(&cp.handle) == ComboFormat::INT
+        && idx <= property_list_item_count(&cp.handle)
+    {
+        insert_item(cp, idx, n.as_deref(), None);
+    }
+    property_list_insert_int(&cp.handle, idx, n.as_deref(), val);
 }
 
 /// `EXPORT void obs_property_list_insert_float(obs_property_t *p, const char *name, double val, size_t idx)`
@@ -2074,8 +2146,15 @@ pub unsafe extern "C" fn obs_property_list_insert_float(
     let Some(cp) = prop_of_mut(p) else {
         return;
     };
-    property_list_insert_float(&cp.handle, idx, cstr(name).as_deref(), val);
-    rebuild_items(cp);
+    let n = cstr(name);
+    // C's `insert_item` stores only the new item (S-015 §3.3); `val` is
+    // NULL for a FLOAT list (C's `item.str`).
+    if property_list_format(&cp.handle) == ComboFormat::FLOAT
+        && idx <= property_list_item_count(&cp.handle)
+    {
+        insert_item(cp, idx, n.as_deref(), None);
+    }
+    property_list_insert_float(&cp.handle, idx, n.as_deref(), val);
 }
 
 /// `EXPORT const char *obs_property_list_item_name(obs_property_t *p, size_t idx)`
@@ -2207,7 +2286,8 @@ pub unsafe extern "C" fn obs_property_list_item_remove(p: *mut c_void, idx: usiz
         return;
     };
     property_list_item_remove(&cp.handle, idx);
-    rebuild_items(cp);
+    // C frees only the removed item (S-015 §3.3).
+    remove_item(cp, idx);
 }
 
 /// `EXPORT void obs_property_list_clear(obs_property_t *p)`
@@ -2220,7 +2300,8 @@ pub unsafe extern "C" fn obs_property_list_clear(p: *mut c_void) {
         return;
     };
     property_list_clear(&cp.handle);
-    rebuild_items(cp);
+    // C frees every item (S-015 §3.3).
+    clear_items(cp);
 }
 
 /// `EXPORT bool obs_property_list_item_disabled(obs_property_t *p, size_t idx)`
@@ -2403,8 +2484,14 @@ pub unsafe extern "C" fn obs_property_frame_rate_option_add(
     let Some(cp) = prop_of_mut(p) else {
         return usize::MAX;
     };
-    let r = prop_option_add(&cp.handle, cstr(name).as_deref(), cstr(desc).as_deref());
-    rebuild_options(cp);
+    let n = cstr(name);
+    let d = cstr(desc);
+    let r = prop_option_add(&cp.handle, n.as_deref(), d.as_deref());
+    // C stores only the new option (S-015 §3.3); the crate's guard is the
+    // same type check.
+    if property_get_type(&cp.handle) == PropType::FRAME_RATE {
+        push_option(cp, n.as_deref(), d.as_deref());
+    }
     r
 }
 
@@ -2423,13 +2510,16 @@ pub unsafe extern "C" fn obs_property_frame_rate_option_insert(
     let Some(cp) = prop_of_mut(p) else {
         return;
     };
-    prop_option_insert(
-        &cp.handle,
-        idx,
-        cstr(name).as_deref(),
-        cstr(desc).as_deref(),
-    );
-    rebuild_options(cp);
+    let n = cstr(name);
+    let d = cstr(desc);
+    // C stores only the new option (S-015 §3.3); the crate's guard is the
+    // same type + `idx <= count` check (D-5).
+    if property_get_type(&cp.handle) == PropType::FRAME_RATE
+        && idx <= frame_rate_options_count(&cp.handle)
+    {
+        insert_option(cp, idx, n.as_deref(), d.as_deref());
+    }
+    prop_option_insert(&cp.handle, idx, n.as_deref(), d.as_deref());
 }
 
 /// `EXPORT void obs_property_frame_rate_options_clear(obs_property_t *p)`
@@ -2442,7 +2532,8 @@ pub unsafe extern "C" fn obs_property_frame_rate_options_clear(p: *mut c_void) {
         return;
     };
     frame_rate_options_clear(&cp.handle);
-    rebuild_options(cp);
+    // C frees every option (S-015 §3.3).
+    clear_options(cp);
 }
 
 /// `EXPORT size_t obs_property_frame_rate_fps_ranges_count(obs_property_t *p)`
@@ -2549,7 +2640,8 @@ pub unsafe extern "C" fn obs_property_frame_rate_clear(p: *mut c_void) {
         return;
     };
     frame_rate_clear(&cp.handle);
-    rebuild_options(cp);
+    // C frees every option (S-015 §3.3).
+    clear_options(cp);
 }
 
 /// `EXPORT enum obs_group_type obs_property_group_type(obs_property_t *p)`
@@ -2956,6 +3048,70 @@ mod tests {
             // (priv, props, prop) — v2 ran after the NULL clear of v1.
             assert_eq!(log[0].1, p as usize);
             assert_eq!(log[1].2, p as usize);
+            obs_properties_destroy(c);
+        }
+    }
+
+    #[test]
+    fn mutation_keeps_untouched_string_allocations() {
+        // Regression (P1-27.6 bug review round 1): a list/option mutation
+        // used to drain and re-store every stored C string, so the
+        // `const char *` of an untouched item dangled after an unrelated
+        // add (C keeps the same allocation — S-015 §3.3: a string stays
+        // valid until THAT SAME attribute is changed, removed, or the
+        // property is destroyed). Address equality is the sharp assertion
+        // (contents alone cannot catch a reused allocation); run in
+        // release too (the F-2 pattern — the old bug needed release).
+        // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
+        unsafe {
+            let c = obs_properties_create();
+            // A LIST of STRING format (OBS_COMBO_TYPE_LIST=2,
+            // OBS_COMBO_FORMAT_STRING=3).
+            let l = obs_properties_add_list(c, s("l").cast_const(), std::ptr::null_mut(), 2, 3);
+            assert!(!l.is_null());
+            obs_property_list_add_string(l, s("first").cast_const(), s("1").cast_const());
+            let n0 = obs_property_list_item_name(l, 0);
+            let v0 = obs_property_list_item_string(l, 0);
+            assert!(!n0.is_null() && !v0.is_null());
+            // add: the untouched item 0 keeps its name + value allocations.
+            obs_property_list_add_string(l, s("second").cast_const(), s("2").cast_const());
+            let n2 = obs_property_list_item_name(l, 1);
+            assert_eq!(obs_property_list_item_name(l, 0), n0);
+            assert_eq!(obs_property_list_item_string(l, 0), v0);
+            assert_eq!(cstr(n0).as_deref(), Some("first"));
+            assert_eq!(cstr(v0).as_deref(), Some("1"));
+            // insert at 0: "first" moves to 1, "second" to 2 — same
+            // allocations.
+            obs_property_list_insert_string(l, 0, s("zero").cast_const(), s("0").cast_const());
+            let nz = obs_property_list_item_name(l, 0);
+            assert_eq!(obs_property_list_item_name(l, 1), n0);
+            assert_eq!(obs_property_list_item_string(l, 1), v0);
+            assert_eq!(obs_property_list_item_name(l, 2), n2);
+            assert_eq!(cstr(n0).as_deref(), Some("first"));
+            // remove item 1: item 0's allocation is untouched.
+            obs_property_list_item_remove(l, 1);
+            assert_eq!(obs_property_list_item_name(l, 0), nz);
+            assert_eq!(cstr(nz).as_deref(), Some("zero"));
+
+            // FRAME_RATE options: name + description across add/insert.
+            let f = obs_properties_add_frame_rate(c, s("f").cast_const(), std::ptr::null_mut());
+            assert!(!f.is_null());
+            obs_property_frame_rate_option_add(f, s("a").cast_const(), s("da").cast_const());
+            let on0 = obs_property_frame_rate_option_name(f, 0);
+            let od0 = obs_property_frame_rate_option_description(f, 0);
+            assert!(!on0.is_null() && !od0.is_null());
+            // add: the untouched option 0 keeps its allocations.
+            obs_property_frame_rate_option_add(f, s("b").cast_const(), s("db").cast_const());
+            assert_eq!(obs_property_frame_rate_option_name(f, 0), on0);
+            assert_eq!(obs_property_frame_rate_option_description(f, 0), od0);
+            assert_eq!(cstr(on0).as_deref(), Some("a"));
+            assert_eq!(cstr(od0).as_deref(), Some("da"));
+            // insert at 0: option "a" moves to 1 — same allocations.
+            obs_property_frame_rate_option_insert(f, 0, s("z").cast_const(), s("dz").cast_const());
+            assert_eq!(obs_property_frame_rate_option_name(f, 1), on0);
+            assert_eq!(obs_property_frame_rate_option_description(f, 1), od0);
+            assert_eq!(cstr(on0).as_deref(), Some("a"));
+
             obs_properties_destroy(c);
         }
     }
