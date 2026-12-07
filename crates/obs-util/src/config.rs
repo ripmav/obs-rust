@@ -1546,6 +1546,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = temp_dir("unopenable");
         let ro = d.join("ro");
+        // self-healing setup (bug review round 2): a failed/panicked prior
+        // run leaves `ro` (mode 555) behind and a plain create_dir would
+        // then panic with AlreadyExists on every subsequent run
+        let _ = std::fs::remove_dir_all(&ro);
         std::fs::create_dir(&ro).unwrap();
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
         let f = ro.join("a.ini");
@@ -1577,6 +1581,8 @@ mod tests {
 
         // R04: save over a read-only file -> FILENOTFOUND
         let rofile = d.join("rofile.ini");
+        // self-healing: a leftover mode-444 file would make write() panic
+        let _ = std::fs::remove_file(&rofile);
         std::fs::write(&rofile, "[S]\n").unwrap();
         std::fs::set_permissions(&rofile, std::fs::Permissions::from_mode(0o444)).unwrap();
         let mut c = open("[S]\nA=2\n");
