@@ -3,7 +3,7 @@
 #
 #   cmake -G Ninja -S <this dir> -B <build dir> \
 #     -DOBS_BUILD_DIR=<OBS build tree> -DOBS_SRC_DIR=<OBS source tree> \
-#     -DOBS_CONFIG=Release
+#     -DOBS_CONFIG=Release -DSIMDE_INCLUDE_DIR=<simde root>
 #   cmake --build <build dir>
 #
 # The executable lands in <OBS_BUILD_DIR>/rundir/<OBS_CONFIG>/bin/ (the rundir
@@ -24,6 +24,9 @@ endif()
 if(NOT DEFINED OBS_CONFIG)
   message(FATAL_ERROR "set -DOBS_CONFIG=<build type of the OBS build, e.g. Release>")
 endif()
+if(NOT DEFINED SIMDE_INCLUDE_DIR)
+  message(FATAL_ERROR "set -DSIMDE_INCLUDE_DIR=<simde source root> (obs.h pulls simde headers via util/sse-intrin.h)")
+endif()
 
 set(RUNDIR "${OBS_BUILD_DIR}/rundir/${OBS_CONFIG}")
 
@@ -31,11 +34,13 @@ add_executable(obs-headless-smoke main.c)
 
 # libobs public headers (obs.h, obs-scene.h, util/...) from the source tree,
 # plus the generated obsconfig.h from the build tree (it is #included by the
-# libobs headers; the host itself only uses plain obs.h APIs).
+# libobs headers; the host itself only uses plain obs.h APIs) and the SIMDe
+# include root (obs.h -> graphics/vec4.h -> util/sse-intrin.h -> <simde/...>).
 target_include_directories(
   obs-headless-smoke
   PRIVATE "${OBS_SRC_DIR}/libobs"
           "${OBS_BUILD_DIR}/config"
+          "${SIMDE_INCLUDE_DIR}"
 )
 
 find_package(Threads REQUIRED)

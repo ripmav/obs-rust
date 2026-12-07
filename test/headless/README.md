@@ -63,3 +63,11 @@ server required).
   `FT_Done_FreeType`) — the text source would die in `FT_Done_Face`.
 - The muxer spawns the `obs-ffmpeg-mux` helper binary from the exe dir —
   it must be built (build.sh target list) and lands in the rundir `bin/`.
+- `obs.h` pulls SIMDe headers (`util/sse-intrin.h` → `<simde/...>`) — the
+  host's CMakeLists takes `-DSIMDE_INCLUDE_DIR` (build.sh passes it); do
+  not rely on a system simde include.
+- CMake 4.x `find_path`/`find_library` miss the first entry of a
+  multi-entry `CMAKE_PREFIX_PATH` (repro on 4.4.5/4.5.0, any second
+  entry breaks the first search) — build.sh therefore passes only the
+  FFmpeg prefix there and reaches the pinned jansson through
+  `PKG_CONFIG_PATH`.

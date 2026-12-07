@@ -178,7 +178,8 @@ cmake --build "$builddir" -j"$(nproc)" \
 
 # --- headless host (against the build tree; lands in the rundir bin/) ---------
 cmake -G Ninja -S "$here" -B "$OUT/host" \
-	-DOBS_BUILD_DIR="$builddir" -DOBS_SRC_DIR="$src" -DOBS_CONFIG=Release
+	-DOBS_BUILD_DIR="$builddir" -DOBS_SRC_DIR="$src" -DOBS_CONFIG=Release \
+	-DSIMDE_INCLUDE_DIR="$SIMDE"
 cmake --build "$OUT/host" -j"$(nproc)"
 
 # --- run + validate -------------------------------------------------------------
