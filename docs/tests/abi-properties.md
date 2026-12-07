@@ -51,9 +51,9 @@ renders as plain C function-pointer typedefs (header gate unchanged).
 
 ## Verification (2026-12-07, aarch64, rustc 1.99.1)
 
-- `cargo test -p obs-ffi --features c-swap --lib` 59/59 (7 bridge tests
-  above + the 52 pre-existing c-swap unit tests); the regression test
-  also passes `--release` (the miscompilation profile).
+- `cargo test -p obs-ffi --features c-swap --lib` 60/60 (8 bridge tests
+  above + the 52 pre-existing c-swap unit tests); the pointer-stability
+  regression test also passes `--release` (the miscompilation profile).
 - `test/conformance/run.sh check props` 25/25; `run.sh swap props`
   25/25 (the 3 swap-mode bugs found by the vectors — `obs_property_next`
   identity, `obs_property_path_type` default 2/DIRECTORY,
@@ -69,6 +69,6 @@ renders as plain C function-pointer typedefs (header gate unchanged).
 - cbindgen header diff 351/351 (the gate grew with the 109
   obs-properties.h declarations; the enum-as-uint32 + fn-pointer
   typedef normalisation is in `cbindgen-header-diff.py`).
-- `cargo fmt --all --check` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo nextest run --workspace` (690) /
+- `cargo fmt --all --check` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo nextest run --workspace` (691) /
   `mdformat --check . --exclude '.okf/**'` clean.
 - Both OBS_ENABLE_RUST patches regenerated (`regen-rust-patch.sh obs-properties`), md5-identical, `obs-properties.c` genex-excluded.
