@@ -4,7 +4,8 @@
 #
 #   OBS=... OUT=... bash build.sh c     # all-C build (OBS_ENABLE_RUST "OFF")
 #   OBS=... OUT=... bash build.sh rust  # the swap: a patched COPY of the
-#                                       # pinned tree (cp -al + git apply
+#                                       # pinned tree (tar plain-file copy,
+#                                       # no .git, + git apply
 #                                       # test/conformance/obs-enable-rust.patch)
 #                                       # + target/release/libobs_ffi.a
 #

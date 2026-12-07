@@ -32,6 +32,7 @@
 #include <util/base.h>
 #include <util/platform.h>
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,10 +48,40 @@ static int fail(const char *msg)
 	return 1;
 }
 
+/* every exit after exe_dir is allocated frees it first (valgrind-clean) */
+static int fail_free(const char *msg, char *exe_dir)
+{
+	bfree(exe_dir);
+	return fail(msg);
+}
+
 static void sleep_ns(int64_t ns)
 {
 	struct timespec ts = {(time_t)(ns / 1000000000L), (long)(ns % 1000000000L)};
 	nanosleep(&ts, NULL);
+}
+
+/* recursive delete — the per-run scratch dir is ours: created above and
+ * filled by module inits (text-freetype2 drops a subdir into it) */
+static void rm_rf(const char *dir)
+{
+	DIR *d = opendir(dir);
+	if (!d)
+		return;
+	struct dirent *e;
+	while ((e = readdir(d)) != NULL) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		char path[4300];
+		snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+		struct stat st;
+		if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+			rm_rf(path);
+		else
+			unlink(path);
+	}
+	closedir(d);
+	rmdir(dir);
 }
 
 int main(int argc, char *argv[])
@@ -62,9 +93,11 @@ int main(int argc, char *argv[])
 	int seconds = 5;
 	if (argc > 2)
 		seconds = atoi(argv[2]);
-	const char *env_s = getenv("SMOKE_SECONDS");
-	if (env_s)
-		seconds = atoi(env_s);
+	else {
+		const char *env_s = getenv("SMOKE_SECONDS");
+		if (env_s)
+			seconds = atoi(env_s);
+	}
 	if (seconds < 1)
 		seconds = 5;
 
@@ -78,12 +111,10 @@ int main(int argc, char *argv[])
 	char config_dir[4096];
 	if (snprintf(config_dir, sizeof(config_dir), "/tmp/obs-headless-smoke-%d", (int)getpid()) >=
 	    (int)sizeof(config_dir))
-		return fail("scratch dir path too long");
+		return fail_free("scratch dir path too long", exe_dir);
 	mkdir(config_dir, 0700);
-	if (!obs_startup("en-US", config_dir, NULL)) {
-		bfree(exe_dir);
-		return fail("obs_startup");
-	}
+	if (!obs_startup("en-US", config_dir, NULL))
+		return fail_free("obs_startup", exe_dir);
 
 	/* 2. load exactly the plugins this smoke needs (explicit paths — the
 	 *    auto core-module loader would abort on the first plugin of the
@@ -98,11 +129,13 @@ int main(int argc, char *argv[])
 		if (open_rc != MODULE_SUCCESS || !module) {
 			fprintf(stderr, "smoke FAIL: obs_open_module (%d): %s\n", open_rc, path);
 			obs_shutdown();
+			bfree(exe_dir);
 			return 1;
 		}
 		if (!obs_init_module(module)) {
 			fprintf(stderr, "smoke FAIL: obs_init_module: %s\n", plugin_names[i]);
 			obs_shutdown();
+			bfree(exe_dir);
 			return 1;
 		}
 	}
@@ -138,6 +171,7 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "smoke FAIL: obs_reset_video error %d (needs a display/EGL, e.g. xvfb-run)\n",
 			video_rc);
 		obs_shutdown();
+		bfree(exe_dir);
 		return 1;
 	}
 
@@ -147,7 +181,7 @@ int main(int argc, char *argv[])
 	oai.samples_per_sec = 48000;
 	oai.speakers = SPEAKERS_STEREO;
 	if (!obs_reset_audio(&oai))
-		return fail("obs_reset_audio");
+		return fail_free("obs_reset_audio", exe_dir);
 
 	/* 5. scene: colour source + freetype text source, set as the output */
 	obs_data_t *color_settings = obs_data_create();
@@ -157,7 +191,7 @@ int main(int argc, char *argv[])
 	obs_source_t *color = obs_source_create("color_source", "smoke_color", color_settings, NULL);
 	obs_data_release(color_settings);
 	if (!color)
-		return fail("color_source");
+		return fail_free("color_source", exe_dir);
 
 	obs_data_t *font = obs_data_create();
 	obs_data_set_string(font, "face", "Sans Serif");
@@ -172,7 +206,7 @@ int main(int argc, char *argv[])
 	obs_data_release(font);
 	obs_data_release(text_settings);
 	if (!text)
-		return fail("text_ft2_source");
+		return fail_free("text_ft2_source", exe_dir);
 
 	obs_scene_t *scene = obs_scene_create("smoke_scene");
 	obs_scene_add(scene, color);
@@ -187,7 +221,7 @@ int main(int argc, char *argv[])
 	obs_output_t *muxer = obs_output_create("ffmpeg_muxer", "smoke_muxer", muxer_settings, NULL);
 	obs_data_release(muxer_settings);
 	if (!muxer)
-		return fail("ffmpeg_muxer");
+		return fail_free("ffmpeg_muxer", exe_dir);
 
 	obs_data_t *venc_settings = obs_data_create();
 	obs_data_set_string(venc_settings, "preset", "ultrafast");
@@ -197,7 +231,7 @@ int main(int argc, char *argv[])
 	obs_encoder_t *venc = obs_video_encoder_create("obs_x264", "smoke_x264", venc_settings, NULL);
 	obs_data_release(venc_settings);
 	if (!venc)
-		return fail("obs_x264 encoder");
+		return fail_free("obs_x264 encoder", exe_dir);
 
 	obs_data_t *aenc_settings = obs_data_create();
 	obs_data_set_int(aenc_settings, "bitrate", 128);
@@ -207,7 +241,7 @@ int main(int argc, char *argv[])
 		aenc = obs_audio_encoder_create("fdk_aac", "smoke_aac", aenc_settings, 0, NULL);
 	obs_data_release(aenc_settings);
 	if (!aenc)
-		return fail("no AAC encoder registered (ffmpeg_aac / fdk_aac)");
+		return fail_free("no AAC encoder registered (ffmpeg_aac / fdk_aac)", exe_dir);
 
 	/* wire the encoders to the media (the frontend does this too,
 	 * SimpleOutput.cpp — nothing in libobs does it implicitly) */
@@ -217,7 +251,7 @@ int main(int argc, char *argv[])
 	obs_output_set_video_encoder(muxer, venc);
 	obs_output_set_audio_encoder(muxer, aenc, 0);
 	if (!obs_output_start(muxer))
-		return fail("obs_output_start");
+		return fail_free("obs_output_start", exe_dir);
 
 	/* 7. run exactly ~N seconds (wall clock) */
 	const int64_t target_ns = (int64_t)seconds * 1000000000L;
@@ -228,22 +262,28 @@ int main(int argc, char *argv[])
 	/* stop is synchronous: the muxer flushes the container before return */
 	obs_output_stop(muxer);
 
-	/* 8. teardown. All of this must happen while the video thread is still active:
-	 * releasing the last video encoder below stops it, and
-	 * obs_wait_for_destroy_queue() then no-ops (it early-returns
-	 * without an active video), so any still-pending source destroys
-	 * would instead run inside obs_shutdown's obs_free_data — AFTER
-	 * free_module already ran the plugins' obs_module_unload (for
-	 * text-freetype2: FT_Done_FreeType) — and the text source would
-	 * die in FT_Done_Face on the freed library.
+	/* 8. teardown. The main canvas (PROGRAM flags) holds a strong ref to every
+	 * scene on it (SCENE_REF) — obs_canvas_scene_remove drops it, or the
+	 * scene's refcount never reaches 0 and nothing is destroyed.
 	 *
-	 * The main canvas (PROGRAM flags) holds a strong ref to every
-	 * scene on it (SCENE_REF) — obs_canvas_scene_remove drops it, or
-	 * the scene's refcount never reaches 0 and nothing is destroyed.
-	 * The destroy chain is two levels deep (scene -> children), and
-	 * obs_shutdown's own drain misses destroys spawned by a running
-	 * destroy (its wait sentinel is FIFO — the children enqueue
-	 * behind it), so drain twice here. */
+	 * Source destroys are deferred onto one destroy task thread, and a
+	 * drain (obs_wait_for_destroy_queue) only empties that queue up to
+	 * its FIFO wait sentinel: destroys spawned by a running destroy
+	 * (the scene's children, released inside the scene's own destroy)
+	 * enqueue behind the sentinel and survive the drain. The destroy
+	 * chain is two levels deep (scene -> children), and obs_shutdown
+	 * performs exactly one drain (its first statement) — then free_module
+	 * runs the plugins' obs_module_unload (for text-freetype2:
+	 * FT_Done_FreeType). A child destroy left pending would run on the
+	 * destroy task thread after the plugin is unloaded, and the text
+	 * source would die in FT_Done_Face on the freed library. Hence the
+	 * double drain below: drain 1 runs the scene's destroy (and enqueues
+	 * the children behind its sentinel), drain 2 runs the children; only
+	 * then release the encoders and let obs_shutdown run its own drain on
+	 * the now-empty queue. (Releasing the last video encoder does not
+	 * stop the video thread in 33.0.1 — only obs_shutdown/
+	 * obs_reset_video call stop_video — so both drains run while the
+	 * video thread is still active.) */
 	obs_set_output_source(0, NULL);
 	obs_canvas_scene_remove(scene);
 	obs_source_release(color);
@@ -257,7 +297,7 @@ int main(int argc, char *argv[])
 	obs_output_release(muxer);
 	obs_shutdown();
 	bfree(exe_dir);
-	rmdir(config_dir);
+	rm_rf(config_dir);
 
 	printf("smoke OK: %s (%d s)\n", out, seconds);
 	return 0;

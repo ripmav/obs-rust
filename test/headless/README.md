@@ -29,8 +29,9 @@ default: built from source at the pinned `n8.1.4` into `$OUT/ffmpeg-pfx`),
 `SIMDE` (pinned source root), `JANSSON` (optional prefix), `SECONDS_RUN`
 (default 5).
 
-`rust` mode builds a **copy** of the pinned tree (`cp -al`, plain copy across
-devices), applies `test/conformance/obs-enable-rust.patch` to it, and passes
+`rust` mode builds a **copy** of the pinned tree (plain-file copy via
+`tar`, excluding `.git`), applies `test/conformance/obs-enable-rust.patch`
+to it, and passes
 `-DOBS_ENABLE_RUST=ON -DOBS_RUST_FFI_LIB=<repo>/target/release/libobs_ffi.a`
 (built via `cargo build -p obs-ffi --release --features c-swap` when missing).
 The pinned checkout is never modified.
@@ -55,12 +56,21 @@ server required).
 - The main canvas (PROGRAM flags) **holds a strong ref to every scene on it**
   (`SCENE_REF`) — teardown must call `obs_canvas_scene_remove()` or the
   scene's refcount never reaches 0 and nothing is destroyed.
-- Teardown order matters: sources must be destroyed **before** the last
-  video encoder is released — releasing it stops the video thread, and
-  `obs_wait_for_destroy_queue()` no-ops without an active video, so pending
-  destroys would run inside `obs_shutdown`'s `obs_free_data`, *after*
-  `free_module` already ran `obs_module_unload` (for text-freetype2:
-  `FT_Done_FreeType`) — the text source would die in `FT_Done_Face`.
+- Teardown order matters: source destroys are deferred onto one destroy
+  task thread, and `obs_wait_for_destroy_queue()` only empties the queue up
+  to its FIFO wait sentinel — destroys spawned by a running destroy (the
+  scene's children) enqueue behind the sentinel and survive a single drain.
+  The destroy chain is two levels deep (scene → children) and
+  `obs_shutdown` performs exactly one drain (its first statement) before
+  `free_module` runs `obs_module_unload` (for text-freetype2:
+  `FT_Done_FreeType`), so a child destroy left pending would run on the
+  destroy task thread after the plugin is unloaded — the text source would
+  die in `FT_Done_Face`. The host therefore destroys the sources and drains
+  twice (drain 1 runs the scene's destroy, drain 2 the children), then
+  releases the encoders and lets `obs_shutdown` run its own drain on the
+  now-empty queue. (Releasing the last video encoder does not stop the
+  video thread — in 33.0.1 only `obs_shutdown`/`obs_reset_video` call
+  `stop_video` — the destroy queue stays live for all of this.)
 - The muxer spawns the `obs-ffmpeg-mux` helper binary from the exe dir —
   it must be built (build.sh target list) and lands in the rundir `bin/`.
 - `obs.h` pulls SIMDe headers (`util/sse-intrin.h` → `<simde/...>`) — the
