@@ -8,6 +8,6 @@ Phase 0 close-out (WP-52)
 | Story                                                                  | I want                                                                                           | Acceptance                                                           | Status |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------ |
 | **E20S1** Admin items (P0-01.5, P0-02.1/.4, P0-05.2, P0-06.2, P0-09.5) | plan review/accept; frozen header list; contributor rule; MSRV job; mutex table; required checks | all five ticked; MSRV CI job green; required-checks export in the PR | open   |
-| **E20S2** Phase 0 review (P0-21)                                       | the phase-0 review pass                                                                          | P0-21 ticked; findings either fixed or booked as WPs                 | open   |
+| **E20S2** Phase 0 review (P0-21)                                       | the phase-0 review pass                                                                          | P0-21 ticked; findings either fixed or booked as WPs                 | done   |
 
 ______________________________________________________________________
