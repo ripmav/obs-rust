@@ -148,15 +148,16 @@ fi
 # graphics math files (graphics/{vec3,vec4,quat,axisang,matrix3,matrix4,
 # plane,bounds,math-extra}.c; vec2.c stays: its helpers are static inline
 # in vec2.h); and — P1-27.6 (WP-43) — obs-properties.c (S-015, the
-# properties bridge in crates/obs-ffi/src/abi_properties.rs; obs-data.c
-# stays C in both builds).
+# properties bridge in crates/obs-ffi/src/abi_properties.rs); and —
+# P1-09.5 (WP-43) — config-file.c (S-007, the config bridge in
+# crates/obs-ffi/src/abi_config.rs). obs-data.c stays C in both builds.
 apply_swap() {
 	local -n _srcs=$1
 	local f n=${#_srcs[@]} out=()
 	for f in "${_srcs[@]}"; do
 		case "$f" in
-		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c") SWAPPED=1 ;;
-		*) out+=("$f") ;;
+		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c") SWAPPED=1 ;;
+*) out+=("$f") ;;
 		esac
 	done
 	if [ "${#out[@]}" -lt "$n" ]; then
@@ -276,9 +277,27 @@ for area in "${!runner_sources[@]}"; do
 				# reference crash (`hk_from @null crash`); the documented
 				# comparison rule (the script header) maps it to the
 				# non-crashing result once the Rust name map is swapped.
+				# config/04-typed-values: the vector records the C
+				# reference's corrupt exponent text (S-023 D-2 — the
+				# reference's os_dtostr exponent shortening moves one byte
+				# too few and keeps stale digits, so set_double(1e21)
+				# stores "1e211"). The Rust port writes the spec-required
+				# fixed text (S-023 R40; S-007-R08, open question 2 — the
+				# old-file compatibility decision is open, P1-09.4). In
+				# swap mode the reference text is mapped to the fixed text
+				# (only the three exponent-corrupted values differ;
+				# everything else in the vector stays byte-identical).
 				out_cmp="$out"
 				if [ "$mode" = swap ] && [ "$area" = helpers ] && grep -qxF "hk_from @null crash" "$out" 2>/dev/null; then
 					sed 's/^hk_from @null crash$/hk_from 0/' "$out" >"$build/$name.norm"
+					out_cmp="$build/$name.norm"
+				elif [ "$mode" = swap ] && [ "$area" = config ] && [ "$name" = 04-typed-values ]; then
+					sed -e 's/1e211/1e21/g' \
+					-e 's/1\.0000000000000001e-55/1.0000000000000001e-5/g' \
+					-e 's/1\.5000000000000001e3000/1.5000000000000001e300/g' \
+					-e 's/get_double T d4 9\.9999999999999996e+210/get_double T d4 1e+21/' \
+					-e 's/get_double T d6 1\.0000000000000002e-55/get_double T d6 1.0000000000000001e-05/' \
+						"$out" >"$build/$name.norm"
 					out_cmp="$build/$name.norm"
 				fi
 				# math/math2: the values are printed with %.9g and compared

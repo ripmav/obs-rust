@@ -34,8 +34,11 @@ pub mod abi_bmem;
 pub mod abi_cf_lexer;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_cf_parser;
+// P1-09.5 (WP-43): the config-file exports (S-007).
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_common;
+#[cfg(any(test, feature = "c-swap"))]
+pub mod abi_config;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_crc32;
 // P1-21.3/21.4 (WP-43): the declaration parser export (S-003).

@@ -36,3 +36,24 @@ void log_test_crash_b(const char *fmt, va_list args, void *p)
 	fflush(stderr);
 	/* returning -> bcrash must exit(0) */
 }
+
+/* P1-09.5: R21 capture into C-owned storage (the `va_list` handler
+   signature cannot be defined in Rust, primer s5.5). In-process
+   tests read the last formatted message through log_test_cap_last.
+   Not thread-safe; the caller serializes (process-global handler). */
+static char cap_buf[16384];
+static int cap_lvl = -1;
+
+void log_test_cap_store(int lvl, const char *fmt, va_list args, void *p)
+{
+	(void)p;
+	cap_lvl = lvl;
+	vsnprintf(cap_buf, sizeof(cap_buf), fmt, args);
+}
+
+const char *log_test_cap_last(int *lvl)
+{
+	if (lvl)
+		*lvl = cap_lvl;
+	return cap_buf;
+}

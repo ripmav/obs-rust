@@ -28,7 +28,7 @@ The diff compares FUNCTION DECLARATIONS ONLY. Intentionally out of scope:
   `struct dbus_sleep_info`, `struct portal_inhibit_info` (aliased below).
 
 Reference declarations in scope (the exact set the bridge must provide,
-351 in total):
+383 in total):
   util/bmem.h                   6  EXPORT (WP-43, P1-01.3)
   util/text-lookup.h             4  EXPORT
   util/threading.h              14 EXPORT + the two pthread_mutex_init_* static inlines
@@ -75,6 +75,7 @@ Reference declarations in scope (the exact set the bridge must provide,
                                  os_process_args_* stay C in pipe.c,
                                  add_argf is variadic)
   util/task.h                     5  EXPORT (WP-43, P1-14.5)
+  util/config-file.h              32  EXPORT (WP-43, P1-09.5)
   obs-hotkey.h                    2  EXPORT (WP-43, P1-28.4)
   obs-internal.h                  1  plain (WP-43, P1-28.4 —
                                  obs_hotkey_name_map_free; the rest of
@@ -165,6 +166,8 @@ ALIASES = {
     # bridge's repr(C) mirror of C's `struct os_process_args`.
     "os_process_pipe_t": "ProcessPipe",
     "os_process_args_t": "structCProcessArgs",
+    # WP-43 (P1-09.5): the config handle (opaque in both builds).
+    "config_t": "void",
     # WP-43 (P1-14.5): the task-queue handle and task callback.
     "os_task_queue_t": "TaskQueue",
     "os_task_t": "OsTask",
@@ -204,7 +207,7 @@ ALIASES = {
     "bounds": "structBounds",
 }
 # enum parameter types that are plain `int`s in C (the bridges take c_int).
-ENUM_AS_INT = {"os_event_type", "ignore_whitespace"}
+ENUM_AS_INT = {"os_event_type", "ignore_whitespace", "config_open_type"}
 # WP-43 (P1-27.6): the obs-properties.h enum types — C writes them as
 # `enum obs_text_type` etc., the bridges take / return `uint32_t`.
 ENUM_AS_UINT32 = {
@@ -219,7 +222,6 @@ ENUM_AS_UINT32 = {
     "obs_group_type",
     "obs_button_type",
 }
-
 # (reference file, extraction patterns) — the diff scope. Paths are
 # relative to the obs-studio checkout root (the libobs/ symlink's parent);
 # the shared/ entries (WP-34) are siblings of libobs/.
@@ -281,6 +283,8 @@ REFS = [
     ("libobs/util/pipe.h", ("pipe-export",)),
     # WP-43 (P1-14.5): the task-queue exports.
     ("libobs/util/task.h", ("export",)),
+    # WP-43 (P1-09.5): the config-file exports (the 32 config_t surface).
+    ("libobs/util/config-file.h", ("export",)),
     # WP-43 (P1-28.4): the key name map (obs-hotkey.h carries many other
     # hotkey exports - name-filtered to the two the name-map file
     # provides) and the plain internal free (obs-internal.h, the second

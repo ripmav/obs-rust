@@ -15,13 +15,13 @@
 #                                          # are dropped and
 #                                          # target/release/libobs_ffi.a is linked
 #
-# The 31 dropped files (kept in sync with the apply_swap pattern of
-# test/conformance/run.sh; the other 6 of the 37 — platform-nix-dbus/portal
+# The 32 dropped files (kept in sync with the apply_swap pattern of
+# test/conformance/run.sh; the other 6 of the 38 — platform-nix-dbus/portal
 # and shared/{opts-parser,bpm,happy-eyeballs,file-updater} — are not
 # compiled by the mini build): the 21 C-mode-only swap files below plus the
-# 10 recipe-bridge files (util/{dstr,crc32,pipe-posix,task}.c,
+# 11 recipe-bridge files (util/{dstr,crc32,pipe-posix,task,config-file}.c,
 # callback/{calldata,decl,signal,proc}.c, obs-hotkey-name-map.c and —
-# P1-27.6 — obs-properties.c) that are
+# P1-27.6/P1-09.5 — obs-properties.c) that are
 # listed in util/core and dropped from the link in rust mode:
 #   util/{lexer,cf-lexer,cf-parser,text-lookup,base,threading-posix,
 #         bitstream,array-serializer,file-serializer,
@@ -127,7 +127,7 @@ util=(
 )
 
 # The 21 C-mode-only swapped files (OBS_ENABLE_RUST swap set ∩ mini build,
-# minus the 10 recipe-bridge files that live in util/core above — dropped
+# minus the 11 recipe-bridge files that live in util/core above — dropped
 # from those arrays in rust mode instead; the math ten since
 # P1-15.4/P1-16.5/P1-17.4/P1-18.4/P1-27.6 (WP-43) — vec2.c stays in
 # core: it is an empty TU, all its helpers are static inline in vec2.h).
@@ -153,10 +153,11 @@ if [ "$mode" = rust ]; then
 	rustlink=("$root/target/release/libobs_ffi.a" -lcurl)
 	# The WP-43 recipe-bridge files are listed in util/core above (the C
 	# build compiles them); in rust mode the staticlib provides them, so
-	# drop them from the link (obs-properties.c since P1-27.6).
+	# drop them from the link (obs-properties.c since P1-27.6,
+	# config-file.c since P1-09.5).
 	util_rust=()
 	for f in "${util[@]}"; do
-		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c) ;; *) util_rust+=("$f") ;; esac
+		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c | config-file.c) ;; *) util_rust+=("$f") ;; esac
 	done
 	core_rust=()
 	for f in "${core[@]}"; do

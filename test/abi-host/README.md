@@ -22,8 +22,8 @@ certifies: the dlopen/ABI boundary, the module-load path (text lookup),
 the data round-trips, the full property build (every S-015 §5 kind,
 `obs-properties.c` swapped since P1-27.6 — 88 property trace lines,
 including a `modified2` callback fire), threading (destroy queue),
-config-file I/O (startup/shutdown) and the source profiler (inside every
-`video_tick`).
+config-file I/O (startup/shutdown — `config-file.c` itself swapped since
+P1-09.5) and the source profiler (inside every `video_tick`).
 
 ## Files
 

@@ -22,8 +22,10 @@
 //! the corrupted reference texts are documented there (open question 2,
 //! fixed branch per P1-09.3).
 //!
-//! Platform-neutral: on Windows the save output is preceded by the
-//! `EF BB BF` BOM (spec §4.2); the platform layer applies it.
+//! Platform-neutral; the one platform split is the save BOM — on
+//! Windows the save output is preceded by the `EF BB BF` BOM (spec
+//! §4.2), applied in `save_to` (the only place that owns the write).
+//! The reader strips a leading BOM on every platform.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -95,68 +97,145 @@ fn unescape(value: &str) -> String {
 
 /// Split a config text into lines: `\n`, `\r\n` and `\r` all end a line
 /// (S-007 §4.1.5).
-fn split_lines(text: &str) -> Vec<&str> {
-    text.split(['\n', '\r']).collect()
-}
-
-/// S-007 §4.1: parse `text` into `sections`. A leading UTF-8 BOM
-/// (`EF BB BF` at offset 0) is removed first; nothing else is touched.
-/// Invalid UTF-8 is passed through as U+FFFD (the spec leaves this
-/// uncharacterised; the C reference keeps raw bytes, which a Rust
+/// S-007 §4.1: parse `text` into `sections` — a token-by-token port of
+/// the C reference's `parse_config_data` / `config_parse_section` /
+/// `config_parse_string` over the base lexer (S-003: character-class
+/// runs; whitespace tokens are returned, not skipped). A leading UTF-8
+/// BOM (`EF BB BF` at offset 0) is removed first; nothing else is
+/// touched. Invalid UTF-8 is passed through as U+FFFD (the spec leaves
+/// this uncharacterised; the C reference keeps raw bytes, which a Rust
 /// `String` cannot represent). NUL bytes are kept.
+///
+/// The token model (not line-based): a section header is a `[` token;
+/// its name is the tokens up to a `]` token or a newline (a newline
+/// keeps the name collected so far); **the parse then continues after
+/// the `]` on the same line** — an item (`name=value`) after a header
+/// belongs to that section, and a second `[` starts the next section
+/// (vector `11-line-endings-and-escapes`: `[A][B]\nk=1`).
 fn parse_into(text: &str, sections: &mut Vec<Section>) {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let lines = split_lines(text);
-    let mut i = 0usize;
+    let mut t = Tok {
+        text: text.as_bytes(),
+        offset: 0,
+    };
     loop {
-        // top level: skip whitespace-only lines (space, tab, newlines)
-        while i < lines.len() && lines[i].trim_matches([' ', '\t']).is_empty() {
-            i += 1;
-        }
-        if i >= lines.len() {
-            break;
-        }
-        let line = lines[i];
-        i += 1;
-        let trimmed = line.trim_start_matches([' ', '\t']);
-        if !trimmed.starts_with('[') {
-            continue; // rest of the line is ignored
-        }
-        // section header: after `[` up to `]` or end of line (Q-5: a
-        // header missing `]` still creates the section from the text)
-        let after = &trimmed[1..];
-        let name = match after.find(']') {
-            Some(p) => after[..p].to_string(),
-            None => after.to_string(),
+        let Some((ty, tok)) = t.next() else {
+            return;
         };
+        if ty == crate::lexer::BaseTokenType::Whitespace {
+            continue;
+        }
+        if tok[0] != b'[' {
+            // top-level junk: discard to the newline token
+            skip_to_newline(&mut t);
+            continue;
+        }
+        // header: name = the tokens up to the `]` token (or a newline,
+        // which keeps the name collected so far, Q-5)
+        let mut name = Vec::new();
+        parse_string(&mut t, &mut name, b']');
         if name.is_empty() {
-            break; // `[]` stops parsing entirely (R-D3)
+            return; // `[]` / `[` alone stops parsing entirely (R-D3)
         }
         let mut section = Section {
-            name,
+            name: String::from_utf8_lossy(&name).into_owned(),
             items: vec![],
         };
-        // body: until the next line whose first non-white char is `[`
-        while i < lines.len() {
-            let t = lines[i].trim_start_matches([' ', '\t']);
-            if t.starts_with('[') {
-                break;
-            }
-            i += 1;
-            if t.is_empty() || t.starts_with('#') {
-                continue;
-            }
-            let eq = match t.find('=') {
-                Some(p) if p > 0 => p, // name would start with `=` -> ignore
-                _ => continue,         // no `=` before end -> ignore
-            };
-            // name: up to the first `=` (trailing whitespace kept, Q-4);
-            // value: after the `=` to end of line (whitespace kept, Q-4)
-            let name = t[..eq].to_string();
-            let value = unescape(&t[eq + 1..]);
-            section.items.push(Item { name, value });
-        }
+        parse_section(&mut t, &mut section);
         sections.push(section);
+    }
+}
+
+/// A base-lexer cursor (the C `struct lexer` over a Rust buffer,
+/// PARSE_WHITESPACE mode).
+struct Tok<'a> {
+    text: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Tok<'a> {
+    /// The next base token (its class and bytes), `None` at the end.
+    fn next(&mut self) -> Option<(crate::lexer::BaseTokenType, &'a [u8])> {
+        let mut start = None;
+        let mut ty = crate::lexer::BaseTokenType::None;
+        if crate::lexer::basetoken_next(self.text, &mut self.offset, &mut start, &mut ty, false) {
+            let s = start?;
+            Some((ty, &self.text[s..self.offset]))
+        } else {
+            None
+        }
+    }
+
+    /// `lex->offset--` — re-present the current one-character `[` token
+    /// to the caller (the C backstep in `config_parse_section`).
+    fn back_one(&mut self) {
+        self.offset -= 1;
+    }
+}
+
+/// Consume tokens until (and including) a newline token; stop at the
+/// end of the text. (The C `do { getbasetoken } while (!is_newline)`
+/// skips, with the token already in hand.)
+fn skip_to_newline(t: &mut Tok) {
+    while let Some((_, tok)) = t.next() {
+        if crate::lexer::is_newline(tok[0]) {
+            return;
+        }
+    }
+}
+
+/// C `config_parse_string(lex, ref, end)`: append the tokens to `out`
+/// until a token whose first byte is `end` (success) or a newline token
+/// (failure); with `end == 0` a newline token ends a value successfully.
+/// At the end of the text the result is `end != 0` (C keeps the
+/// collected text: an unterminated name/section at EOF is complete, an
+/// unterminated value is not).
+fn parse_string(t: &mut Tok, out: &mut Vec<u8>, end: u8) -> bool {
+    while let Some((_ty, tok)) = t.next() {
+        if end != 0 {
+            if tok[0] == end {
+                return true;
+            }
+            if crate::lexer::is_newline(tok[0]) {
+                return false;
+            }
+        } else if crate::lexer::is_newline(tok[0]) {
+            return true;
+        }
+        out.extend_from_slice(tok);
+    }
+    end != 0
+}
+
+/// C `config_parse_section`: the items of `section`, until a new `[`
+/// (backstepped for the caller), a `#` comment line, or the end of the
+/// text. Whitespace tokens are skipped. A `#` token skips to the newline
+/// token (inclusive). An item is `name=value`: the name is the current
+/// token plus the tokens up to a `=` token (a newline before any `=`
+/// discards the item); the value is the rest of the line.
+fn parse_section(t: &mut Tok, section: &mut Section) {
+    while let Some((ty, tok)) = t.next() {
+        if ty == crate::lexer::BaseTokenType::Whitespace {
+            continue;
+        }
+        if ty == crate::lexer::BaseTokenType::Other && tok[0] == b'#' {
+            skip_to_newline(t);
+            continue;
+        }
+        if ty == crate::lexer::BaseTokenType::Other && tok[0] == b'[' {
+            t.back_one();
+            return;
+        }
+        let mut name = tok.to_vec();
+        if !parse_string(t, &mut name, b'=') {
+            continue;
+        }
+        let mut value = Vec::new();
+        parse_string(t, &mut value, 0);
+        section.items.push(Item {
+            name: String::from_utf8_lossy(&name).into_owned(),
+            value: unescape(&String::from_utf8_lossy(&value)),
+        });
     }
 }
 
@@ -725,7 +804,8 @@ fn render_user(config: &Config) -> String {
 /// Write `config` to `path` (S-007-R04 semantics on a chosen path):
 /// `CONFIG_FILENOTFOUND` if the file cannot be opened for writing;
 /// Q-2: an empty config truncates the file to zero bytes and returns
-/// `CONFIG_ERROR`.
+/// `CONFIG_ERROR`. The Windows BOM (§4.2) is applied here, the only
+/// place that owns the write.
 fn save_to(config: &Config, path: &Path) -> i32 {
     use std::io::Write;
     let mut file = match fs::File::create(path) {
@@ -738,7 +818,15 @@ fn save_to(config: &Config, path: &Path) -> i32 {
         // and the save of a zero-length config fails
         return CONFIG_ERROR;
     }
-    match file.write_all(render_user(config).as_bytes()) {
+    let rendered = render_user(config);
+    // §4.2: Windows only — the content is preceded by the BOM (the C
+    // reference does the same under _WIN32; the reader strips it). The
+    // `vec` is built on every platform so `mut` stays used.
+    let mut bytes = vec![];
+    #[cfg(windows)]
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(rendered.as_bytes());
+    match file.write_all(&bytes) {
         Ok(()) => CONFIG_SUCCESS,
         Err(_) => CONFIG_ERROR,
     }
@@ -773,8 +861,12 @@ pub fn config_save_safe(config: &Config, temp_ext: &str, backup_ext: &str) -> i3
         return CONFIG_ERROR;
     }
     let temp = join_ext(file, temp_ext);
-    if save_to(config, &temp) != CONFIG_SUCCESS {
-        return CONFIG_ERROR;
+    // P1-09.5 (a): propagate the temp write's error (C parity, R05
+    // "return its error" — a temp path that cannot be opened for
+    // writing returns CONFIG_FILENOTFOUND, not a flat CONFIG_ERROR).
+    let rc = save_to(config, &temp);
+    if rc != CONFIG_SUCCESS {
+        return rc;
     }
     let backup = if backup_ext.is_empty() {
         None
@@ -1420,5 +1512,19 @@ mod tests {
         let c = open("[S]\nA=1\n");
         assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_ERROR);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn save_safe_temp_write_error_propagates() {
+        // P1-09.5 (a): the temp write's FILENOTFOUND (missing parent
+        // directory) is returned, not squashed to CONFIG_ERROR (C
+        // parity, R05 "return its error")
+        let d = temp_dir("safe_parent");
+        let f = d.join("app.ini");
+        let mut c = open("[S]\nA=1\n");
+        c.file = Some(f);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_FILENOTFOUND);
     }
 }
