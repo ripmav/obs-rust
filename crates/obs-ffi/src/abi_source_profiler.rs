@@ -500,9 +500,10 @@ mod tests {
 
     const SRC: *const c_void = 0x1000 as *const c_void;
 
-    // The profiler state is process-global (per C); serialize the two
-    // tests that drive it (W9 fence pattern).
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // The profiler state is process-global (per C); the two tests that
+    // drive it serialize on the crate-wide lock (W9 fence pattern — the
+    // same fence covers the process-global log handler window).
+    use crate::LOG_HANDLER_LOCK as TEST_LOCK;
 
     // The C-ABI plumbing against the (fake) C services: the disabled
     // state is inert (R14), the enabled state zero-fills unknown sources

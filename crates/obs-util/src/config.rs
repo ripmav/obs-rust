@@ -267,10 +267,13 @@ pub fn config_create(file: &Path) -> Option<Box<Config>> {
 }
 
 /// S-007-R02 `config_open(&c, file, open_type)`:
-/// - file missing: `EXISTING` -> `CONFIG_FILENOTFOUND` (config stays
-///   unset); `ALWAYS` -> the file is created empty and an empty config
-///   is returned.
-/// - file exists: it is parsed into the **user** map (an empty or
+/// - the file cannot be opened: `EXISTING` -> `CONFIG_FILENOTFOUND`
+///   (config stays unset); `ALWAYS` -> the file is created and an
+///   empty config is returned, `CONFIG_FILENOTFOUND` if the create
+///   fails too (C parity: `config_parse_file` maps *every* open
+///   failure to FILENOTFOUND, not just a missing file, and ALWAYS
+///   retries with a create).
+/// - file readable: it is parsed into the **user** map (an empty or
 ///   BOM-only file opens with zero sections).
 pub fn config_open(out: &mut Option<Box<Config>>, file: &Path, open_type: ConfigOpenType) -> i32 {
     if out.is_some() {
@@ -284,7 +287,10 @@ pub fn config_open(out: &mut Option<Box<Config>>, file: &Path, open_type: Config
             *out = Some(Box::new(config));
             CONFIG_SUCCESS
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        // C parity (`config_parse_file`): *every* open failure maps to
+        // FILENOTFOUND (missing, unreadable, EROFS, …); ALWAYS retries
+        // with a create (C's `os_fopen(file, "w+")` fallback).
+        Err(_) => {
             if open_type == ConfigOpenType::Always {
                 match fs::write(file, []) {
                     Ok(()) => {
@@ -294,13 +300,12 @@ pub fn config_open(out: &mut Option<Box<Config>>, file: &Path, open_type: Config
                         }));
                         CONFIG_SUCCESS
                     }
-                    Err(_) => CONFIG_ERROR,
+                    Err(_) => CONFIG_FILENOTFOUND,
                 }
             } else {
                 CONFIG_FILENOTFOUND
             }
         }
-        Err(_) => CONFIG_ERROR,
     }
 }
 
@@ -320,15 +325,17 @@ pub fn config_open_string(out: &mut Option<Box<Config>>, text: &str) -> i32 {
 /// S-007-R03 `config_open_defaults(c, file)`: parses `file` into the
 /// **defaults** map, adding to what is there (repeated calls accumulate;
 /// the later definition of a key wins). Missing file ->
-/// `CONFIG_FILENOTFOUND`. It does not create user values.
+/// `CONFIG_FILENOTFOUND` (C parity: every open failure). It does not
+/// create user values.
 pub fn config_open_defaults(config: &mut Config, file: &Path) -> i32 {
     match read_config_file(file) {
         Ok(text) => {
             parse_into(&text, &mut config.defaults);
             CONFIG_SUCCESS
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => CONFIG_FILENOTFOUND,
-        Err(_) => CONFIG_ERROR,
+        // C parity (`config_parse_file`): every open failure maps to
+        // FILENOTFOUND.
+        Err(_) => CONFIG_FILENOTFOUND,
     }
 }
 
@@ -810,8 +817,9 @@ fn save_to(config: &Config, path: &Path) -> i32 {
     use std::io::Write;
     let mut file = match fs::File::create(path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CONFIG_FILENOTFOUND,
-        Err(_) => return CONFIG_ERROR,
+        // C parity (`config_save`): *every* open failure maps to
+        // FILENOTFOUND (missing parent, read-only dir, EROFS, …).
+        Err(_) => return CONFIG_FILENOTFOUND,
     };
     if config.user.is_empty() {
         // Q-2: the file is truncated (File::create already did that)
@@ -1526,5 +1534,57 @@ mod tests {
         c.file = Some(f);
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_FILENOTFOUND);
+    }
+
+    #[test]
+    #[cfg(unix)] // chmod-based: the host is POSIX and the tests run unprivileged
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn open_and_save_unopenable_path_maps_filenotfound() {
+        // C parity (bug review round 1): every open failure maps to
+        // CONFIG_FILENOTFOUND, not just ENOENT — a read-only target
+        // directory (EACCES) and a read-only target file included
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("unopenable");
+        let ro = d.join("ro");
+        std::fs::create_dir(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let f = ro.join("a.ini");
+
+        // R04: save into a read-only dir -> FILENOTFOUND (was ERROR)
+        let mut c = open("[S]\nA=1\n");
+        c.file = Some(f.clone());
+        assert_eq!(config_save(&c), CONFIG_FILENOTFOUND);
+        // R05: the temp write sits in the same dir
+        assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_FILENOTFOUND);
+        // R02: ALWAYS open — the read fails and the create fallback
+        // fails too -> FILENOTFOUND
+        let mut out: Option<Box<Config>> = None;
+        assert_eq!(
+            config_open(&mut out, &f, ConfigOpenType::Always),
+            CONFIG_FILENOTFOUND
+        );
+        assert!(out.is_none());
+        // R02: ALWAYS on an empty path (both opens fail) -> FILENOTFOUND
+        let mut out: Option<Box<Config>> = None;
+        assert_eq!(
+            config_open(&mut out, std::path::Path::new(""), ConfigOpenType::Always),
+            CONFIG_FILENOTFOUND
+        );
+        assert!(out.is_none());
+        // R03: defaults open on an unreadable file -> FILENOTFOUND
+        let mut c = open("[S]\n");
+        assert_eq!(config_open_defaults(&mut c, &f), CONFIG_FILENOTFOUND);
+
+        // R04: save over a read-only file -> FILENOTFOUND
+        let rofile = d.join("rofile.ini");
+        std::fs::write(&rofile, "[S]\n").unwrap();
+        std::fs::set_permissions(&rofile, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut c = open("[S]\nA=2\n");
+        c.file = Some(rofile.clone());
+        assert_eq!(config_save(&c), CONFIG_FILENOTFOUND);
+        std::fs::set_permissions(&rofile, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

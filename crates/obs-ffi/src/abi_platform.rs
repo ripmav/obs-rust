@@ -176,6 +176,9 @@ mod tests {
     /// unformatted format, not on the formatted line.)
     #[test]
     fn wiring_routes_logs_to_c_handler() {
+        // The log handler is process-global: fence the whole
+        // install/capture/restore window on the crate-wide lock (W9).
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
         static LINES: std::sync::Mutex<Vec<(i32, String)>> = std::sync::Mutex::new(Vec::new());
 
         /// Captures the unformatted format (house pattern, lib.rs
@@ -216,6 +219,10 @@ mod tests {
     /// vector's contract at the C-ABI boundary.
     #[test]
     fn create_null_with_unreachable_bus() {
+        // The create bridges can emit platform log lines (through the
+        // wired `blog` sink) and touch the process-global wiring/env:
+        // fence them against the handler window too (W9).
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
         // SAFETY: test-only: no other test in this binary reads `DBUS_SESSION_BUS_ADDRESS`.
         unsafe { std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-wp30") };
         // SAFETY: C-ABI create bridge; with an unreachable bus it returns NULL (no handle leaks).

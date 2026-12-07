@@ -33,16 +33,17 @@
 //! - `config_save_safe` with a NULL/empty `temp_ext` logs
 //!   `"config_save_safe: invalid temporary extension specified"`
 //!   (R05; vector `08-save-safe-and-files`);
-//! - a `CONFIG_FILENOTFOUND` from `config_save_safe` (the temp path
-//!   could not be opened for writing) logs
-//!   `"config_save_safe: failed to write to <temp>"` (R05). A
-//!   `CONFIG_ERROR` from the same call is not logged: through the
-//!   crate's public API the bridge cannot distinguish a failed temp
-//!   write (Q-2 empty config, write error — which C does log) from a
-//!   failed `os_safe_replace` (which C does not); the distinction is
-//!   unreachable in practice (a non-empty config's temp write fails
-//!   only on a broken filesystem), and logging in the replace-failure
-//!   case would diverge from C.
+//! - a `CONFIG_FILENOTFOUND` from `config_save_safe` — any failure of
+//!   the temp open (missing parent, a read-only target directory,
+//!   EROFS: C maps *every* `os_fopen` failure there, the crate does
+//!   the same) — logs `"config_save_safe: failed to write to <temp>"`
+//!   (R05). A `CONFIG_ERROR` from the same call is not logged: through
+//!   the crate's public API the bridge cannot tell its three sources
+//!   apart — a Q-2 empty config (C errors it too — glibc's
+//!   `fwrite(buf, 0, 1, f)` returns 0 — and logs it) or a failed temp
+//!   write after a successful open (C logs it) versus a failed
+//!   `os_safe_replace` (C does not log) — and logging would mis-log
+//!   the replace-failure case, so it stays unlogged.
 //!
 //! NULL handling: the C reference dereferences a NULL `config_t`,
 //! section, or name (UB there). The bridge is defensive in the
@@ -918,11 +919,6 @@ mod tests {
     use super::*;
     use crate::{LogHandler, base_set_log_handler};
     use std::ffi::{CStr, CString};
-    use std::sync::Mutex;
-
-    /// The log handler is process-global; serialize the in-process
-    /// handler test on it (W9 fence pattern, like lib.rs).
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     // The C R21 capture (the `va_list` handler cannot be defined in
     // Rust — the same helper file the logging scenario tests use).
@@ -973,7 +969,7 @@ mod tests {
         assert!(unsafe { config_create(c("nosuchdir/x.ini").as_ptr()) }.is_null());
         let f = d.join("a.ini");
         // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
-        let h = unsafe { config_create(f.to_str().unwrap().as_ptr()) };
+        let h = unsafe { config_create(c(f.to_str().unwrap()).as_ptr()) };
         assert!(!h.is_null());
         // SAFETY: the handle is live for the call (created/opened above and not closed); the string arguments are live NUL-terminated.
         unsafe { config_close(h) };
@@ -981,7 +977,7 @@ mod tests {
         // NULL out params -> CONFIG_ERROR (C behaviour)
         assert_eq!(
             // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
-            unsafe { config_open(std::ptr::null_mut(), f.to_str().unwrap().as_ptr(), 0) },
+            unsafe { config_open(std::ptr::null_mut(), c(f.to_str().unwrap()).as_ptr(), 0) },
             CONFIG_ERROR
         );
         assert_eq!(
@@ -1043,7 +1039,7 @@ mod tests {
         });
         assert_eq!(
             // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
-            unsafe { config_open_defaults(std::ptr::null_mut(), f.to_str().unwrap().as_ptr()) },
+            unsafe { config_open_defaults(std::ptr::null_mut(), c(f.to_str().unwrap()).as_ptr()) },
             CONFIG_ERROR
         );
         // NULL section/name: no-op / missing-value result
@@ -1065,7 +1061,7 @@ mod tests {
             unsafe {
                 config_open(
                     &mut out,
-                    d.join("missing.ini").to_str().unwrap().as_ptr(),
+                    c(d.join("missing.ini").to_str().unwrap()).as_ptr(),
                     0,
                 )
             },
@@ -1075,7 +1071,7 @@ mod tests {
         // R02: ALWAYS missing -> created empty
         assert_eq!(
             // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
-            unsafe { config_open(&mut out, d.join("m2.ini").to_str().unwrap().as_ptr(), 1) },
+            unsafe { config_open(&mut out, c(d.join("m2.ini").to_str().unwrap()).as_ptr(), 1) },
             CONFIG_SUCCESS
         );
         assert!(!out.is_null());
@@ -1218,7 +1214,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
     fn save_safe_error_logs() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
         // SAFETY: the C log-handler setter; `log_test_cap_store` is a valid C function pointer for the process lifetime (test).
         unsafe {
             base_set_log_handler(Some(log_test_cap_store as LogHandler), std::ptr::null_mut())
@@ -1228,7 +1224,7 @@ mod tests {
         let mut out: *mut c_void = std::ptr::null_mut();
         assert_eq!(
             // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
-            unsafe { config_open(&mut out, f.to_str().unwrap().as_ptr(), 1) },
+            unsafe { config_open(&mut out, c(f.to_str().unwrap()).as_ptr(), 1) },
             CONFIG_SUCCESS
         );
         assert_eq!(
@@ -1297,7 +1293,7 @@ mod tests {
         let mut out: *mut c_void = std::ptr::null_mut();
         assert_eq!(
             // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
-            unsafe { config_open(&mut out, f.to_str().unwrap().as_ptr(), 0) },
+            unsafe { config_open(&mut out, c(f.to_str().unwrap()).as_ptr(), 0) },
             CONFIG_SUCCESS
         );
         let s = c("A");
@@ -1322,6 +1318,56 @@ mod tests {
             !d.join("app.ini.tmp").exists(),
             "the temp file is gone after the swap"
         );
+        // SAFETY: the handle is live for the call (created/opened above and not closed); the string arguments are live NUL-terminated.
+        unsafe { config_close(out) };
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Bug review round 1: a read-only target directory (EACCES, not
+    /// ENOENT) is a failed temp open -> `CONFIG_FILENOTFOUND` + the
+    /// R05 log (C parity; the bridge logs on FILENOTFOUND, so the rc
+    /// and the log line both follow the crate's mapping).
+    #[test]
+    #[cfg(unix)] // chmod-based: the host is POSIX and the tests run unprivileged
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn save_safe_read_only_dir_maps_filenotfound_and_logs() {
+        use std::os::unix::fs::PermissionsExt;
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
+        // SAFETY: the C log-handler setter; `log_test_cap_store` is a valid C function pointer for the process lifetime (test).
+        unsafe {
+            base_set_log_handler(Some(log_test_cap_store as LogHandler), std::ptr::null_mut())
+        };
+        let d = dir("rodir");
+        let f = d.join("a.ini");
+        let mut out: *mut c_void = std::ptr::null_mut();
+        assert_eq!(
+            // SAFETY: the pointer arguments are valid for the call (live NUL-terminated C strings, or an initialized out pointer).
+            unsafe { config_open(&mut out, c(f.to_str().unwrap()).as_ptr(), 1) },
+            CONFIG_SUCCESS
+        );
+        // SAFETY: the handle is live for the call (created/opened above and not closed); the string arguments are live NUL-terminated.
+        unsafe { config_set_string(out, c("S").as_ptr(), c("K").as_ptr(), c("v").as_ptr()) };
+        // EACCES, not ENOENT: the target directory is read-only
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(
+            // SAFETY: the handle is live for the call (created/opened above and not closed); the string arguments are live NUL-terminated.
+            unsafe { config_save_safe(out, c("tmp").as_ptr(), c("bak").as_ptr()) },
+            CONFIG_FILENOTFOUND
+        );
+        let (lvl, msg) = last_log();
+        assert_eq!(lvl, LOG_ERROR);
+        assert_eq!(
+            msg,
+            format!(
+                "config_save_safe: failed to write to {}",
+                d.join("a.ini.tmp").display()
+            )
+        );
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: the C log-handler reset (the documented NULL no-op case).
+        unsafe {
+            base_set_log_handler(None, std::ptr::null_mut());
+        }
         // SAFETY: the handle is live for the call (created/opened above and not closed); the string arguments are live NUL-terminated.
         unsafe { config_close(out) };
         std::fs::remove_dir_all(d).unwrap();
