@@ -18,9 +18,9 @@ The four job classes, each with the most recent **green** run as of 2026-12-07:
 What each proves (from the job/step definitions in `.github/workflows/rust.yml` and `.github/workflows/headless.yml`):
 
 - **golden** — the step builds `obs-ref-dump` against the pinned 33.0.1 C sources, regenerates the math/data/media dumps, and diffs them against the committed goldens in `test/golden/ref-dump/` (red on any drift). The goldens are C-generated (WP-39, ODD L89).
-- **ABI** — the step builds the trace plugin + host in both modes (`c` = `OBS_ENABLE_RUST` OFF, `rust` = ON swap with `libobs_ffi.a`), runs both, and diffs both traces against each other and the 152-line `test/abi-host/traces/trace.golden` (WP-40, ODD L90).
+- **ABI** — the step builds the trace plugin + host in both modes (`c` = `OBS_ENABLE_RUST` OFF, `rust` = ON swap with `libobs_ffi.a`), runs both, and diffs both traces against each other and the 162-line `test/abi-host/traces/trace.golden` (WP-40, ODD L90).
 - **smoke** — #120 is open at review time, so its first **main** run does not exist yet; the linked run is the latest green PR run of #120 (all four checks: duration 4.5–5.5 s, h264 1280×720 video stream, AAC audio stream, non-black frame). The job lands on `main` when #120 merges.
-- **benchmark** — `compare.py` 2% gate against `test/ref-bench/baseline.json` (re-baselined 2026-12-02 to the CI x86_64 EPYC 9V45, run 46821009069) (WP-41, ODD L91).
+- **benchmark** — `compare.py` 2% gate against `test/ref-bench/baseline.json` (re-baselined 2026-12-02 to the CI x86_64 EPYC 9V45, run 46813835007) (WP-41, ODD L91).
 
 ## 2. Exit criteria (P0-21.2) — item by item against `main` @ 132f671
 
@@ -38,8 +38,8 @@ The exit-criteria line of [`phase-0-foundation.md`](phase-0-foundation.md): *"AD
 
 ## 3. Tick-list outcome ([`phase-0-foundation.md`](phase-0-foundation.md))
 
-- **Ticked in this PR:** P0-01, P0-02, P0-05, P0-06 (ADRs accepted per their status lines; the named process tails — P0-01.5, P0-02.1/.4, P0-05.2, P0-06.2 — stay open in the subtask file and are booked to **E20S1**, WP-52 admin items), P0-11 (ODD L23 + `test (windows-latest)` green), P0-14 (WP-39), P0-15 (WP-40), P0-18 (WP-42), P0-20 (E18S1, ODD L21), P0-21 (this pass).
-- **Already ticked, re-verified:** P0-07, P0-08 (closed as superseded by D3), P0-10, P0-13, P0-17 (WP-41), P0-19 (ODD L11).
+- **Ticked in this PR:** P0-01, P0-02, P0-05, P0-06 (ADRs accepted per their status lines; the named process tails — P0-01.5, P0-02.1/.4, P0-05.2, P0-06.2 — stay open in the subtask file and are booked to **E20S1**, WP-52 admin items), P0-08 (closed as superseded by D3: PLAN-2026-11-21.md §2 "D3 DECIDED 2026-11-23", PLAN:103, P0-RESCOPE-PROPOSAL.md:36), P0-11 (ODD L23 + `test (windows-latest)` green), P0-14 (WP-39), P0-15 (WP-40), P0-18 (WP-42), P0-20 (E18S1, ODD L21), P0-21 (this pass).
+- **Already ticked, re-verified:** P0-07, P0-10, P0-13, P0-17 (WP-41), P0-19 (ODD L11).
 - **Left open, with booking:** P0-03 → **E15** (WP-47); P0-04 → **E16** (WP-48); P0-09 → jobs P0-09.1–.4 delivered and green, P0-09.5 (required checks) is an owner-side branch-protection setting (bot gets 403) → **E20S1** (WP-52); P0-12 → docs delivered (ODD L24–L26) but the clean-container / fresh-VM build is outstanding → **E17S2/S3**; P0-16 → **E19** (PR #120 in review; green PR run 47734403794 — on `main` after merge).
 
 ## 4. Re-estimate (P0-21.3)

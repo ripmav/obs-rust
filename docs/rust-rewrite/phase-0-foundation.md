@@ -45,10 +45,11 @@ Start the PR stack with the `docs:` tasks (P0-01 to P0-06).
 - [x] **P0-07 Cargo workspace skeleton** (S) (ODD L10/L13; three-OS build gate green in CI run 47695963651)
   - Do: root `Cargo.toml` with `[workspace]`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, empty crates `obs-util`, `obs-math`, `obs-data`, `obs-signal`, `obs-media-io`, `obs-graphics`, `obs-core`, `obs-ffi`, `obs-cli`.
   - Done when: `cargo build --workspace` passes on all three OSes.
-- [ ] **P0-08 Corrosion integration in CMake** (M)
+- [x] **P0-08 Corrosion integration in CMake** (M)
   - Source: `CMakeLists.txt`, `cmake/`, `libobs/CMakeLists.txt`.
   - Do: add Corrosion, expose a CMake option `OBS_ENABLE_RUST` (default OFF) that links the Rust static libs into `libobs`.
   - Done when: both `ON` and `OFF` build and pass `ctest` on CI.
+  - 2026-12-07 review: closed as superseded by D3 — PLAN-2026-11-21.md §2 ("D3 DECIDED 2026-11-23": the option ships as the in-repo patch `test/conformance/obs-enable-rust.patch`; no Corrosion fetch), PLAN:103 ("P0-08 closed as superseded by D3"), P0-RESCOPE-PROPOSAL.md:36.
 - [ ] **P0-09 CI pipeline for Rust** (M)
   - Source: `.github/workflows/`, `CMakePresets.json`.
   - Do: jobs for fmt, clippy `-D warnings`, `cargo deny`, `cargo audit`, `cargo test`, Miri on pure crates, coverage; matrix Linux, macOS, Windows.
@@ -71,17 +72,17 @@ Start the PR stack with the `docs:` tasks (P0-01 to P0-06).
 - [x] **P0-13 Golden-test framework** (M) (ODD L12/L13; `UPDATE_GOLDEN` refusal enforced in CI)
   - Do: a `obs-golden` crate: reads/writes `*.golden`, `UPDATE_GOLDEN=1` regenerates, shows readable diffs.
   - Done when: used by one demo test.
-- [ ] **P0-14 C reference dumper** (L)
+- [x] **P0-14 C reference dumper** (L)
   - Source: `libobs/graphics/{vec3,vec4,matrix3,matrix4,quat,axisang,plane,bounds,math-extra}.c` (1,448) + their headers, `libobs/obs-data.c` (2,181), `libobs/callback/{calldata,decl,proc,signal}.c` (988), `libobs/media-io/format-conversion.c` (288), `libobs/obs-audio.c` (721, `mix_audio`).
   - Do: a C test executable `obs-ref-dump` that runs fixed inputs through the C implementation and prints canonical output (math, `obs_data` JSON round trips, calldata, audio mixing, pixel conversion).
   - Deliverables: `test/golden/*.golden` produced from the C code.
   - Done when: re-running produces byte-identical files (deterministic).
   - 2026-12-07 review: WP-39 (ODD L89) — `obs-ref-dump` over the pinned 33.0.1 C sources; goldens committed under `test/golden/ref-dump/`; the CI `reference dump` step regenerates and diffs them (green, run 47695963651) — met.
-- [ ] **P0-15 ABI conformance test plugin** (M)
+- [x] **P0-15 ABI conformance test plugin** (M)
   - Source: `test/test-input/` (11 files, 1013 lines: `test-input.c`, `test-filter.c`, `test-random.c`, `test-sinewave.c`, `sync-*.c`, 2 `.effect`), `libobs/obs-module.h` (201).
   - Do: a small C plugin registering a source, filter, encoder, output and service; loaded by a test host, checks lifecycle callbacks (create, update, video_tick, video_render, destroy).
   - Done when: passes against the current `libobs` and is wired into CI.
-  - 2026-12-07 review: WP-40 (ODD L90) — `test/abi-host/` trace plugin + host; CI step "ABI conformance (C vs Rust)" builds both modes and diffs the traces against the 152-line golden byte-for-byte (green, run 47695963651) — met.
+  - 2026-12-07 review: WP-40 (ODD L90) — `test/abi-host/` trace plugin + host; CI step "ABI conformance (C vs Rust)" builds both modes and diffs the traces against the 162-line golden byte-for-byte (green, run 47695963651) — met.
 - [ ] **P0-16 Headless smoke test** (M)
   - Do: script that starts OBS with `--headless`-equivalent (via test host), builds a scene with a colour source and a text source, records 5 s with `obs-ffmpeg-mux`, and checks the output with `ffprobe`.
   - Done when: runs in CI without a display (Xvfb or no-GUI host).
@@ -90,7 +91,7 @@ Start the PR stack with the `docs:` tasks (P0-01 to P0-06).
   - Do: `criterion` benches plus a C baseline for: matrix multiply, pixel format conversion, audio mix of 8 tracks, scene render of 20 items.
   - Deliverables: baseline numbers stored in `docs/rust-rewrite/benchmarks.md`.
   - Done when: CI fails a PR on >2% regression of a tracked bench.
-- [ ] **P0-18 Real-world scene-collection corpus** (M)
+- [x] **P0-18 Real-world scene-collection corpus** (M)
   - Do: collect (anonymised, with consent) 20+ scene-collection and profile JSON files that cover many source types.
   - Done when: stored under `test/fixtures/` and loadable by the current frontend.
   - 2026-12-07 review: WP-42 (ODD L92) — 24 files in `test/fixtures/scenes/` (6 public per D4 + 18 synthetic), anonymised, load check 24/24 (`corpus_load_check.rs` in CI, `LOAD-CHECK.md`) — met.
