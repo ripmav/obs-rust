@@ -6,19 +6,24 @@ module level: a trace plugin is loaded through the real
 (source/encoder/output/service) is created, a fixed workload is driven, and
 the resulting trace is compared **byte-for-byte** between the two builds:
 
-| build  | mode  | what links where                                                                    | OBS_ENABLE_RUST |
-| ------ | ----- | ----------------------------------------------------------------------------------- | --------------- |
-| `c`    | all-C | all pinned 33.0.1 libobs C sources                                                  | `OFF`           |
-| `rust` | swap  | the 11 swapped util files dropped, `target/release/libobs_ffi.a` (+`-lcurl`) linked | `ON`            |
+| build  | mode  | what links where                                                                                        | OBS_ENABLE_RUST |
+| ------ | ----- | ------------------------------------------------------------------------------------------------------- | --------------- |
+| `c`    | all-C | all pinned 33.0.1 libobs C sources                                                                      | `OFF`           |
+| `rust` | swap  | the 31 swapped files this mini build compiles dropped, `target/release/libobs_ffi.a` (+`-lcurl`) linked | `ON`            |
 
-The swap set is the 17-file set of the `OBS_ENABLE_RUST` CMake patch
-(`test/conformance/run.sh` `apply_swap`); the mini build compiles 11 of
-them, and exactly those 11 are dropped in rust mode. `obs-data.c`,
-`obs-properties.c` and the graphics math stay C in **both** builds (not in
-the swap set). The trace identity therefore certifies: the dlopen/ABI
-boundary, the module-load path (text lookup), the data round-trips,
-threading (destroy queue), config-file I/O (startup/shutdown) and the
-source profiler (inside every `video_tick`).
+The swap set is the 37-file set of the `OBS_ENABLE_RUST` CMake patch
+(`test/conformance/run.sh` `apply_swap`); the mini build compiles 31 of
+them (the other 6 — platform-nix-dbus/portal and
+shared/{opts-parser,bpm,happy-eyeballs,file-updater} — are not compiled
+here), and exactly those 31 are dropped in rust mode (see the list in
+`build.sh`). `obs-data.c` and the remaining graphics files stay C in
+**both** builds (not in the swap set). The trace identity therefore
+certifies: the dlopen/ABI boundary, the module-load path (text lookup),
+the data round-trips, the full property build (every S-015 §5 kind,
+`obs-properties.c` swapped since P1-27.6 — 88 property trace lines,
+including a `modified2` callback fire), threading (destroy queue),
+config-file I/O (startup/shutdown) and the source profiler (inside every
+`video_tick`).
 
 ## Files
 

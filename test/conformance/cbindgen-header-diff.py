@@ -28,7 +28,7 @@ The diff compares FUNCTION DECLARATIONS ONLY. Intentionally out of scope:
   `struct dbus_sleep_info`, `struct portal_inhibit_info` (aliased below).
 
 Reference declarations in scope (the exact set the bridge must provide,
-242 in total):
+351 in total):
   util/bmem.h                   6  EXPORT (WP-43, P1-01.3)
   util/text-lookup.h             4  EXPORT
   util/threading.h              14 EXPORT + the two pthread_mutex_init_* static inlines
@@ -80,6 +80,9 @@ Reference declarations in scope (the exact set the bridge must provide,
                                  obs_hotkey_name_map_free; the rest of
                                  the header's externs are the
                                  source_profiler_* set above)
+  obs-properties.h               109  EXPORT (WP-43, P1-27.6 — the
+                                 properties bridge; `obs-properties.c`
+                                 enters the swap set with it)
   (graphics/vec2.h is out of scope: all its helpers are static inline)
   (shared/happy-eyeballs: build_addr_list is file-local static in the .c —
   no reference declaration, the conformance runner declares it in swap
@@ -172,6 +175,21 @@ ALIASES = {
     # for its generic DARRAY view); the alias includes the `struct` prefix
     # so both sides normalise identically.
     "darray": "structdarray_c",
+    # WP-43 (P1-27.6): the opaque property handles (the bridges type them
+    # as `void *`, C never dereferences them), the settings handle, and
+    # the C callback typedefs (cbindgen prints the Rust alias names).
+    "obs_properties_t": "void",
+    "obs_property_t": "void",
+    "obs_data_t": "void",
+    "obs_property_modified_t": "PropertyModifiedFn",
+    "obs_property_modified2_t": "PropertyModified2Fn",
+    "obs_property_clicked_t": "PropertyClickedFn",
+    # The C `struct media_frames_per_second` (media-io/frame-rate.h) —
+    # the bridge's repr(C) mirror (same two uint32 fields).
+    "media_frames_per_second": "structMediaFramesPerSecond",
+    # C `long long` (the list/frame-rate int values) — cbindgen prints
+    # Rust i64 as `int64_t`.
+    "int64_t": "longlong",
     # WP-43 (P1-15.4/P1-16.5/P1-17.4/P1-18.4): the math struct tags — the
     # C headers use lowercase `struct vec3` & co, cbindgen renders the
     # Rust mirrors as `struct Vec3` & co; the alias normalises both sides.
@@ -187,6 +205,20 @@ ALIASES = {
 }
 # enum parameter types that are plain `int`s in C (the bridges take c_int).
 ENUM_AS_INT = {"os_event_type", "ignore_whitespace"}
+# WP-43 (P1-27.6): the obs-properties.h enum types — C writes them as
+# `enum obs_text_type` etc., the bridges take / return `uint32_t`.
+ENUM_AS_UINT32 = {
+    "obs_property_type",
+    "obs_number_type",
+    "obs_combo_type",
+    "obs_combo_format",
+    "obs_editable_list_type",
+    "obs_path_type",
+    "obs_text_type",
+    "obs_text_info_type",
+    "obs_group_type",
+    "obs_button_type",
+}
 
 # (reference file, extraction patterns) — the diff scope. Paths are
 # relative to the obs-studio checkout root (the libobs/ symlink's parent);
@@ -256,6 +288,9 @@ REFS = [
     # EXTERN_NAMES).
     ("libobs/obs-hotkey.h", ("hotkey-export",)),
     ("libobs/obs-internal.h", ("hotkey-internal",)),
+    # WP-43 (P1-27.6): the properties bridge — the 109 EXPORT declarations
+    # of obs-properties.h (obs-properties.c enters the swap set).
+    ("libobs/obs-properties.h", ("export",)),
 ]
 # The only `extern` declarations in scope: the six dbus_/portal_inhibit*
 # symbols the platform bridge provides and the eleven source_profiler_*
@@ -372,6 +407,8 @@ def norm_type(toks):
             name = toks[i + 1]
             if t == "enum" and name in ENUM_AS_INT:
                 out.append("int")
+            elif t == "enum" and name in ENUM_AS_UINT32:
+                out.append("uint32_t")
             elif t == "struct" and name in ALIASES:
                 out.append(ALIASES[name])
             else:
@@ -399,6 +436,10 @@ def split_params(params):
 
 def norm_param(param):
     """Canonical form of one parameter (name and default argument dropped)."""
+    # The anonymous C param-destroy callback `void (*destroy)(void *param)`
+    # (obs-properties.h) — cbindgen renders the bridge's Rust alias name.
+    if re.fullmatch(r"void\s*\(\s*\*\s*\w+\s*\)\s*\(\s*void\s*\*\s*\w*\s*\)", param.strip()):
+        return "PropertyDestroyFn"
     # Default arguments do not occur in the reference declarations in
     # scope; strip them if a future one ever does.
     param = re.sub(r"\s*=\s*[^,]*\Z", "", param.strip())
@@ -435,18 +476,31 @@ def signature(ret, name, params):
 
 
 def take_decl(body):
-    """`RET NAME(params` -> (signature, name), or None if it does not parse."""
-    i = body.rfind("(")
-    if i < 0:
+    """`RET NAME(params` -> (signature, name), or None if it does not parse.
+
+    The parameter list opens at the first `(` that takes depth 0 -> 1
+    (C return types carry no parens; parameters may nest — the anonymous
+    param-destroy callback of obs-properties.h).
+    """
+    depth, open_i = 0, -1
+    for i, ch in enumerate(body):
+        if ch == "(":
+            if depth == 0:
+                open_i = i
+                break
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+    if open_i < 0:
         return None
     # Tokenise, don't split on whitespace: C glues the star to the name
     # (`lookup_t *text_lookup_create`).
-    head = TOK.findall(body[:i])
+    head = TOK.findall(body[:open_i])
     if len(head) < 2 or not IDENT.match(head[-1]):
         return None
     name = head[-1]
     ret = " ".join(head[:-1])
-    params = body[i + 1 :]
+    params = body[open_i + 1 :]
     return signature(ret, name, params), name
 
 
