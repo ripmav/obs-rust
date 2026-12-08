@@ -472,11 +472,11 @@ one by one against run 46130478940 (2026-11-28):
    PARTIAL for obs-data.** The swap build replaces 37 C files (all math,
    all signal, the util set, 4 shared helpers) with the Rust staticlib —
    swap conformance 534 ok and the ABI trace byte-identical (Linux).
-    `config-file.c` and `obs-properties.c` joined the swap set 2026-12-07
-    (ODD L102 / L101) — the `config/` and `props/` areas run Rust-backed
-    since. `obs-data.c` is ported and golden-green but not in the swap set
-    (Finding C) — its conformance area runs C-vs-C until the full-bridge
-    recipe lands.
+   `config-file.c` and `obs-properties.c` joined the swap set 2026-12-07
+   (ODD L102 / L101) — the `config/` and `props/` areas run Rust-backed
+   since. `obs-data.c` is ported and golden-green but not in the swap set
+   (Finding C) — its conformance area runs C-vs-C until the full-bridge
+   recipe lands.
 
 The phase file's exit line ("all `libobs/util`, math, `callback` and
 `obs-data` code is served by Rust crates on all OSes; goldens, ABI test
