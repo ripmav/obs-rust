@@ -476,7 +476,7 @@ one by one against run 46130478940 (2026-11-28):
    reference build does not run on macOS/Windows in CI (P1-32.2, named
    gap).
 1. **Rust-backed util/math/data/signal — MET for util/math/signal/data.**
-   The swap build replaces 37 C files (all math,
+   The swap build replaces 39 C files (all math,
    all signal, the util set, 4 shared helpers) with the Rust staticlib —
    swap conformance 534 ok and the ABI trace byte-identical (Linux).
    `config-file.c` and `obs-properties.c` joined the swap set 2026-12-07

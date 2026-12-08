@@ -4118,6 +4118,68 @@ mod tests {
         }
     }
 
+    // ODD review round 1 (d) pinned at the bridge level: the C reference
+    // writes the fps out ONLY when both members exist, so the caller's
+    // preset survives the missing-member cases. `fps_roundtrip_and_option`
+    // only exercises existing members — the seed-and-write-back in
+    // `fps_get_c` (the old bridge zeroed the out) needs its own test.
+    #[test]
+    fn fps_missing_member_keeps_caller_preset() {
+        let _l = TEST_LOCK.lock().unwrap();
+        // SAFETY: every handle is live for the call and released below.
+        unsafe {
+            let a = obs_data_create();
+            // a value that is not an object at all, and an object whose
+            // fps is missing its denominator member
+            obs_data_set_int(a, c("plain").as_ptr(), 5);
+            let partial = obs_data_create_from_json(c("{\"numerator\": 30}").as_ptr());
+            assert!(!partial.is_null());
+            obs_data_set_obj(a, c("partial").as_ptr(), partial);
+            obs_data_release(partial);
+
+            for name in [
+                c("missing").as_ptr(),
+                c("plain").as_ptr(),
+                c("partial").as_ptr(),
+            ] {
+                // the caller's preset (C parity: the out is written only
+                // when both members exist — never zeroed)
+                let mut out = MediaFramesPerSecond {
+                    numerator: 60,
+                    denominator: 2,
+                };
+                assert!(
+                    !obs_data_get_frames_per_second(a, name, &mut out, std::ptr::null_mut()),
+                    "{} has no complete fps member",
+                    CStr::from_ptr(name).to_str().unwrap()
+                );
+                assert_eq!(
+                    (out.numerator, out.denominator),
+                    (60, 2),
+                    "the caller's fps preset must survive the missing-member case"
+                );
+            }
+
+            // the same through the item handle (`fps_get_item_c`)
+            let item = obs_data_item_byname(a, c("plain").as_ptr());
+            assert!(!item.is_null());
+            let mut out = MediaFramesPerSecond {
+                numerator: 60,
+                denominator: 2,
+            };
+            assert!(!obs_data_item_get_frames_per_second(
+                item,
+                &mut out,
+                std::ptr::null_mut()
+            ));
+            assert_eq!((out.numerator, out.denominator), (60, 2));
+            let mut rel = item;
+            obs_data_item_release(&mut rel);
+
+            obs_data_release(a);
+        }
+    }
+
     #[test]
     fn json_parse_and_file_roundtrip() {
         let _l = TEST_LOCK.lock().unwrap();

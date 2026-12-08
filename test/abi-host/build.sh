@@ -126,7 +126,7 @@ util=(
 )
 
 # The 21 C-mode-only swapped files (OBS_ENABLE_RUST swap set ∩ mini build,
-# minus the 11 recipe-bridge files that live in util/core above — dropped
+# minus the 12 recipe-bridge files that live in util/core above — dropped
 # from those arrays in rust mode instead; the math ten since
 # P1-15.4/P1-16.5/P1-17.4/P1-18.4/P1-27.6 (WP-43) — vec2.c stays in
 # core: it is an empty TU, all its helpers are static inline in vec2.h).
