@@ -276,6 +276,43 @@ cmake --build --preset ubuntu
   modules to the Rust staticlib (see `test/conformance/nightly.sh` for the
   both-modes recipe).
 
+### Headless smoke (test/headless)
+
+The end-to-end capture proof (E19, WP-51) — a display-less host that
+records a 5 s MKV through the real muxer/encoders and validates it with
+`ffprobe`. The full OBS build above is the substrate; the smoke drives the
+same targets (`libobs`, `libobs-opengl`, `obs-ffmpeg`, `obs-x264`,
+`image-source`, `text-freetype2`, `obs-ffmpeg-mux`) through its own
+script:
+
+```sh
+OBS=../obs-studio OUT=/tmp/e19/out/c    bash test/headless/build.sh c
+OBS=../obs-studio OUT=/tmp/e19/out/rust bash test/headless/build.sh rust
+```
+
+- **FFmpeg 8 from source** is the one hard requirement the preset recipe
+  above leaves implicit (libobs hard-requires FFmpeg 8.0; the distro FFmpeg
+  is 7.x, and no linux obs-deps prebuilt exists). `build.sh` builds a
+  pinned `n8.1.4` prefix into `$OUT/ffmpeg-pfx` when `FFMPEG_PREFIX` is
+  unset — **shared, not static, on aarch64** (FFmpeg assembles its aarch64
+  `.S` files with plain `as`, no `-fPIC`; a static-into-shared link breaks
+  on `ADR_PREL_PG_HI21` relocations — x86_64 is unaffected), GPL for the
+  native `ffmpeg_aac` encoder. The smoke run carries the prefix `lib/` on
+  `LD_LIBRARY_PATH`.
+- `rust` mode builds a plain-file copy of the pinned checkout (no `.git`),
+  applies `test/conformance/obs-enable-rust.patch` to it, and links
+  `target/release/libobs_ffi.a` (`cargo build -p obs-ffi --release --features c-swap`) with `-DOBS_ENABLE_RUST=ON`. The pinned checkout is
+  never modified. Note the rust link pulls the Rust port of
+  `shared/file-updater` into `libobs`, which carries libcurl refs — the
+  swap patch links `CURL::libcurl` into libobs when `OBS_ENABLE_RUST=ON`
+  (the same target `shared/file-updater` itself uses).
+- Teardown ordering (canvas `SCENE_REF`, deferred-destroy drain, encoder
+  release order) is documented in `test/headless/README.md` — it is a
+  33.0.1 landmine, not a smoke detail.
+- CI: `.github/workflows/headless.yml` (path-gated, rust mode only, under
+  `xvfb-run` on `ubuntu-latest`); the Windows/macOS equivalents are
+  documented in the workflow header (run the host directly).
+
 ## Verification status
 
 - **Host-verified (2026-12-05, Debian 13 trixie, aarch64):** pinned simde

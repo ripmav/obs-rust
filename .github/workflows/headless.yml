@@ -1,0 +1,134 @@
+# E19S2 (WP-51, P0-16.5): the headless smoke as a CI job.
+#
+# A SEPARATE workflow (not a rust.yml job): the full-OBS CMake build — libobs
+# + libobs-opengl + four plugins, plus FFmpeg 8 from source (no linux
+# obs-deps prebuilt exists; the distro FFmpeg is 7.x) — costs tens of
+# minutes. Paths-gated, so that cost is paid only for PRs that touch the
+# smoke, the swapped crates or the swap patch, not every PR.
+#
+# The job reuses the WP-27 conformance checkout pattern (actions/checkout
+# obsproject/obs-studio @ 33.0.1 into obs-studio/ + tools/link-obs-source.sh
+# + the pinned simde / pinned jansson steps — the pattern, not the job).
+#
+# CI runs the RUST (swap) mode only — the smoke's purpose is proving the
+# Rust-swapped libobs captures; C-vs-Rust at the lib level is already proven
+# by the conformance job. C mode stays host-verified (build.sh c).
+#
+# Windows/macOS equivalents (documented, NOT implemented — P0-16.5 says
+# "document"): the smoke is a plain executable, so no xvfb is needed:
+#   - Windows: run the host directly (no display server required; OBS's own
+#     CI builds on windows-latest display-less).
+#   - macOS: run the host directly — the GL offscreen path / CoreAudio
+#     output work headless (OBS's own CI runs on macos-latest display-less).
+
+name: headless-smoke
+
+on:
+  # All PRs, not just base=main: WP PRs are stacked on other branches and
+  # must run the same pipeline (same pattern as rust.yml, P0-09).
+  pull_request:
+    paths:
+      - "test/headless/**"
+      - ".github/workflows/headless.yml"
+      - "crates/**"
+      - "test/conformance/obs-enable-rust.patch"
+  push:
+    branches: [main]
+    paths:
+      - "test/headless/**"
+      - ".github/workflows/headless.yml"
+      - "crates/**"
+      - "test/conformance/obs-enable-rust.patch"
+  workflow_dispatch:
+
+concurrency:
+  group: headless-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  smoke:
+    name: smoke (rust swap, xvfb, ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: checkout OBS reference (pinned 33.0.1)
+        uses: actions/checkout@v7
+        with:
+          repository: obsproject/obs-studio
+          ref: 33.0.1
+          path: obs-studio
+          # the full build needs the Linux plugin submodules
+          # (obs-browser + obs-websocket; plugins/CMakeLists.txt FATAL_ERRORs
+          # without them) — the rust copy carries them as plain files
+          submodules: true
+      - name: link the reference into the repo
+        run: tools/link-obs-source.sh "${GITHUB_WORKSPACE}/obs-studio"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build the Rust staticlib (the swap set)
+        run: cargo build -p obs-ffi --release --features c-swap
+      - name: install system deps
+        run: |
+          sudo apt-get update
+          # The BUILDING.md conformance subset + full-build additions
+          # (Qt6, the X11/XCB set, the audio/capture plugin deps,
+          # websocket trio for the obs-websocket configure) + xvfb + the
+          # ffmpeg CLI (ffprobe validation) + nasm (FFmpeg 8 source build).
+          # No libav*-dev: FFmpeg 8 comes from source (below), the distro
+          # FFmpeg is 7.x and libobs hard-requires 8.0.
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config python3 git \
+            uthash-dev uuid-dev zlib1g-dev libcurl4-openssl-dev \
+            libglib2.0-dev libpulse-dev \
+            ninja-build extra-cmake-modules \
+            libx264-dev \
+            qt6-base-dev qt6-svg-dev qt6-base-private-dev \
+            libpipewire-0.3-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xinput-dev \
+            libxcb-xfixes0-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libxcb-xinerama0-dev libxcb-composite0-dev \
+            libxinerama-dev libxcomposite-dev libxdamage-dev \
+            libatk1.0-dev libatk-bridge2.0-dev \
+            libgl1-mesa-dev libgl1-mesa-dri libegl1-mesa-dev libglvnd-dev \
+            libdrm-dev \
+            libasound2-dev libv4l-dev libudev-dev libspeexdsp-dev \
+            libva-dev libpci-dev \
+            libmbedtls-dev libjansson-dev nlohmann-json3-dev \
+            libfreetype-dev libfontconfig-dev fonts-dejavu-core \
+            libwebsocketpp-dev libasio-dev libqrcodegencpp-dev \
+            xvfb ffmpeg nasm
+      - name: simde (pinned)
+        run: |
+          git clone -q https://github.com/simd-everywhere/simde.git
+          cd simde && git checkout -q 24fa5420cd413621648063f04a09fa35c7afacf7
+      - name: jansson 2.15.1 (pinned)
+        run: |
+          git clone -q --depth 1 --branch v2.15.1 https://github.com/akheron/jansson.git
+          cmake -S jansson -B jansson/build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/jansson"
+          cmake --build jansson/build -j4
+          cmake --install jansson/build
+      - name: build (rust swap mode)
+        # The script configures the pinned OBS (FFmpeg 8 from source,
+        # pinned n8.1.4, into $RUNNER_TEMP), builds libobs +
+        # libobs-opengl + obs-ffmpeg + obs-x264 + image-source +
+        # text-freetype2 and the headless host. Build dirs live in
+        # $RUNNER_TEMP (not the /tmp mktemp default) so the runner is not
+        # starved by a small /tmp.
+        run: |
+          mkdir -p "$RUNNER_TEMP/headless"
+          OBS="$GITHUB_WORKSPACE/obs-studio" \
+            OUT="$RUNNER_TEMP/headless" \
+            SIMDE="$GITHUB_WORKSPACE/simde" \
+            JANSSON="$RUNNER_TEMP/jansson" \
+            bash test/headless/build.sh rust
+      - name: upload the smoke MKV
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-mkv
+          path: ${{ runner.temp }}/headless/smoke.mkv
+          if-no-files-found: ignore
