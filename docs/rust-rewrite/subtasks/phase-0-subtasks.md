@@ -294,9 +294,12 @@ Facts verified in this checkout that shape Phase 0:
 
 ### P0-21 Phase 0 review
 
-- [ ] **P0-21.1 Demo** — run golden, ABI, smoke, benchmark jobs live. Done when: recording or CI links attached.
+- [x] **P0-21.1 Demo** — run golden, ABI, smoke, benchmark jobs live. Done when: recording or CI links attached.
   - Re-scoped 2026-12-03 to M3 (WP-52, E20S2): the Phase 0 review pass.
-- [ ] **P0-21.2 Verify exit criteria** — Files: `docs/rust-rewrite/phase-0-foundation.md` (tick list). ADRs 1–6 accepted, CI green on 3 OSes, goldens generated from C. Done when: checklist ticked in `phase-0-foundation.md`.
+  - **Delivered (E20S2, 2026-12-07):** live green CI run links for all four job classes in [`../PHASE-0-REVIEW-2026-12-07.md`](../PHASE-0-REVIEW-2026-12-07.md) §1 — golden/ABI = the `conformance (C reference)` job's reference-dump + ABI steps (run 47695963651, `main` @ 132f671), benchmark = the `benchmarks (P0-17 baseline)` job (same run), smoke = the `headless-smoke` job's latest green PR run 47734403794 (#120 still open — on `main` after #120 merges).
+- [x] **P0-21.2 Verify exit criteria** — Files: `docs/rust-rewrite/phase-0-foundation.md` (tick list). ADRs 1–6 accepted, CI green on 3 OSes, goldens generated from C. Done when: checklist ticked in `phase-0-foundation.md`.
   - Re-scoped 2026-12-03 to M3 (WP-52, E20S2): the Phase 0 review pass.
-- [ ] **P0-21.3 Re-estimate** — Files: `docs/rust-rewrite/phase-1-leaf-libraries.md`, `phase-2-media-pipeline.md`. Update Phase 1–2 sizes using measured baselines. Done when: PR edits the phase files.
+  - **Delivered (E20S2, 2026-12-07):** exit criteria walked item by item against `main` @ 132f671 — **met 4 of 5** (CI green on 3 OSes, goldens from C, ABI test, benchmark baseline; ADRs 1–6 = 4 of 6 — 0003 → E15/WP-47, 0004 → E16/WP-48); tick list in `phase-0-foundation.md` updated with per-item evidence and the status header moved to 2026-12-07; outcome table in [`../PHASE-0-REVIEW-2026-12-07.md`](../PHASE-0-REVIEW-2026-12-07.md) §2/§3.
+- [x] **P0-21.3 Re-estimate** — Files: `docs/rust-rewrite/phase-1-leaf-libraries.md`, `phase-2-media-pipeline.md`. Update Phase 1–2 sizes using measured baselines. Done when: PR edits the phase files.
   - Re-scoped 2026-12-03 to M3 (WP-52, E20S2): the re-estimate was effectively performed by PLAN-2026-11-21.md (wave/WP re-baseline) and the M1/M2 measured data; WP-52 formalizes the tick.
+  - **Delivered (E20S2, 2026-12-07):** both phase files edited — the original S/M/L sizes are marked superseded by PLAN-2026-11-21 against the M1/M2 measured data (P0-17 `baseline.json` + `benchmarks.md`, the WP-46 gate tables, the 26-area conformance check+swap runs, the fuzz/loom/stress run counts); the numbers are kept as history, not deleted.

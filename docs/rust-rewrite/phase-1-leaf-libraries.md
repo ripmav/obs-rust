@@ -6,6 +6,8 @@ Goal: replace the dependency-free building blocks with Rust crates, exposed thro
 
 **Status 2026-12-06 (P1-24.3, branch `feat/p1-24-3-corpus-roundtrip`):** 24 of 33 parents done — P1-24 fully ticked (P1-24.3 corpus round trip landed: `crates/obs-data/tests/corpus_roundtrip.rs` asserts `save(load(f)) == f` byte-for-byte for all 28 `test/fixtures` files in the canonical 33.0.1 pretty-JSON form; 26 byte-identical, 2 kept with their exact C-pinned QUIRK Q3 residual — non-object array elements C's load drops). Open as of the line above, minus P1-24.
 
+**Re-estimate (P0-21.3, 2026-12-07 Phase-0 review):** the S/M/L size letters in this file are the original pre-review estimates — **superseded by PLAN-2026-11-21 (2026-12-07 review)**: the wave/WP re-baseline (WP-27–WP-46) was set against the M1/M2 measured data — the P0-17 C baselines in `test/ref-bench/baseline.json` / [`benchmarks.md`](benchmarks.md) (WP-41; re-baselined 2026-12-02) and the WP-46 same-machine gate tables (matmul4 0.67× C aarch64 / 1.15× C CI x86_64), the 26-area conformance check+swap runs (534 ok × 2 modes, WP-46), and the fuzz/loom/stress run counts (64×1M threading stress, loom 78,007 permutations WP-36, P1-02.4/P1-20.3 fuzz vs the pinned C). The original sizes are kept as history, not deleted; current effort is the PLAN's WP tracking plus the effort-estimate retro in [`PHASE-1-REVIEW.md`](PHASE-1-REVIEW.md).
+
 Pattern for every task: (1) Rust crate with a safe API, (2) `extern "C"` shim with the exact C signature, (3) `cbindgen` check that the generated header is compatible with the existing one, (4) goldens from P0-14 pass, (5) C file kept but excluded from the build when `OBS_ENABLE_RUST=ON`.
 
 ## A. `obs-util` (`libobs/util/`)
