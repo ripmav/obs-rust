@@ -587,6 +587,7 @@ dependencies = [
  "cc",
  "log",
  "obs-bpm",
+ "obs-data",
  "obs-file-updater",
  "obs-hotkey-names",
  "obs-math",

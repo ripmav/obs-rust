@@ -1,9 +1,12 @@
 //! P1-33.2 (WP-34): the C ABI for `shared/file-updater` (S-024 M10).
 //!
 //! The full update algorithm of `file-updater.c` ported on top of the C
-//! services still linked in Phase 1: `obs_data_*` (obs-data.c), libcurl
-//! (the conformance runner links fakes), the `os_*` file API (the runner
-//! links an in-memory fake; production links libobs), `blog` and `bmem`.
+//! services it needs: `obs_data_*` (since P1-25.6 the `abi_data` bridge
+//! provides them in the swap build — the imports carry the `_c` suffix so
+//! cbindgen does not duplicate them next to the exports, the `bmalloc_c`
+//! precedent), libcurl (the conformance runner links fakes), the `os_*`
+//! file API (the runner links an in-memory fake; production links libobs),
+//! `blog` and `bmem`.
 //! The pure helpers (`get_path`, the ETag header cleaning) are
 //! [`obs_file_updater::file_updater`].
 //!
@@ -100,19 +103,34 @@ pub struct update_info {
 }
 
 unsafe extern "C" {
-    // obs-data.c (still linked in Phase 1; S-014 semantics).
-    fn obs_data_create() -> *mut c_void;
-    fn obs_data_create_from_json(json: *const c_char) -> *mut c_void;
-    fn obs_data_create_from_json_file(path: *const c_char) -> *mut c_void;
-    fn obs_data_release(data: *mut c_void);
-    fn obs_data_addref(data: *mut c_void);
-    fn obs_data_get_string(data: *mut c_void, name: *const c_char) -> *const c_char;
-    fn obs_data_get_int(data: *mut c_void, name: *const c_char) -> i64;
-    fn obs_data_get_array(data: *mut c_void, name: *const c_char) -> *mut c_void;
-    fn obs_data_array_count(array: *mut c_void) -> usize;
-    fn obs_data_array_item(array: *mut c_void, index: usize) -> *mut c_void;
-    fn obs_data_set_string(data: *mut c_void, name: *const c_char, value: *const c_char);
-    fn obs_data_save_json(data: *mut c_void, file: *const c_char) -> bool;
+    // obs-data (S-014): since P1-25.6 the swap build's symbols come from
+    // the abi_data bridge (the same exports); the import names differ from
+    // the export names so cbindgen does not duplicate them next to the
+    // exports (the bmalloc_c precedent of abi_common).
+    #[link_name = "obs_data_create"]
+    fn obs_data_create_c() -> *mut c_void;
+    #[link_name = "obs_data_create_from_json"]
+    fn obs_data_create_from_json_c(json: *const c_char) -> *mut c_void;
+    #[link_name = "obs_data_create_from_json_file"]
+    fn obs_data_create_from_json_file_c(path: *const c_char) -> *mut c_void;
+    #[link_name = "obs_data_release"]
+    fn obs_data_release_c(data: *mut c_void);
+    #[link_name = "obs_data_addref"]
+    fn obs_data_addref_c(data: *mut c_void);
+    #[link_name = "obs_data_get_string"]
+    fn obs_data_get_string_c(data: *mut c_void, name: *const c_char) -> *const c_char;
+    #[link_name = "obs_data_get_int"]
+    fn obs_data_get_int_c(data: *mut c_void, name: *const c_char) -> i64;
+    #[link_name = "obs_data_get_array"]
+    fn obs_data_get_array_c(data: *mut c_void, name: *const c_char) -> *mut c_void;
+    #[link_name = "obs_data_array_count"]
+    fn obs_data_array_count_c(array: *mut c_void) -> usize;
+    #[link_name = "obs_data_array_item"]
+    fn obs_data_array_item_c(array: *mut c_void, index: usize) -> *mut c_void;
+    #[link_name = "obs_data_set_string"]
+    fn obs_data_set_string_c(data: *mut c_void, name: *const c_char, value: *const c_char);
+    #[link_name = "obs_data_save_json"]
+    fn obs_data_save_json_c(data: *mut c_void, file: *const c_char) -> bool;
 
     // libcurl (the conformance runner links fakes; production links libcurl).
     fn curl_easy_init() -> *mut c_void;
@@ -379,7 +397,7 @@ fn get_package(base_path: *const c_char, file: *const c_char) -> *mut c_void {
     let full = get_path_owned(base_path, file);
     // SAFETY: full is a live NUL-terminated path; obs-data.c reads it
     // through the (fake) platform file API.
-    let package = unsafe { obs_data_create_from_json_file(full) };
+    let package = unsafe { obs_data_create_from_json_file_c(full) };
     // SAFETY: full came from the C bmem allocator.
     unsafe { bfree(full) };
     package
@@ -423,8 +441,8 @@ fn newer_than_cache(cache_file: *mut c_void, data: &mut FileUpdateData) -> bool 
     // SAFETY: cache_file is a live obs_data item; S-014: a missing string
     // reads as "" (never NULL).
     unsafe {
-        let name = obs_data_get_string(cache_file, c"name".as_ptr());
-        let version = obs_data_get_int(cache_file, c"version".as_ptr()) as i32;
+        let name = obs_data_get_string_c(cache_file, c"name".as_ptr());
+        let version = obs_data_get_int_c(cache_file, c"version".as_ptr()) as i32;
         if !name.is_null() && !data.name.is_null() && c_str(name) == c_str(data.name) {
             data.found = true;
             data.newer = data.version > version;
@@ -443,20 +461,20 @@ fn enum_files(package: *mut c_void, mut f: impl FnMut(*mut c_void) -> bool) {
     // package reads a NULL array and no-ops, as in the reference); the
     // array and each item are released as the reference does.
     unsafe {
-        let array = obs_data_get_array(package, c"files".as_ptr());
+        let array = obs_data_get_array_c(package, c"files".as_ptr());
         if array.is_null() {
             return;
         }
-        let num = obs_data_array_count(array);
+        let num = obs_data_array_count_c(array);
         for i in 0..num {
-            let file = obs_data_array_item(array, i);
+            let file = obs_data_array_item_c(array, i);
             let cont = f(file);
-            obs_data_release(file);
+            obs_data_release_c(file);
             if !cont {
                 break;
             }
         }
-        obs_data_release(array);
+        obs_data_release_c(array);
     }
 }
 
@@ -467,8 +485,8 @@ fn update_files_to_local(info: *mut update_info, local_file: *mut c_void) -> boo
     // missing fields).
     let (name, version) = unsafe {
         (
-            obs_data_get_string(local_file, c"name".as_ptr()),
-            obs_data_get_int(local_file, c"version".as_ptr()) as i32,
+            obs_data_get_string_c(local_file, c"name".as_ptr()),
+            obs_data_get_int_c(local_file, c"version".as_ptr()) as i32,
         )
     };
     let mut data = FileUpdateData {
@@ -494,8 +512,8 @@ fn update_local_version(info: *mut update_info) -> i32 {
     // package; obs_data_get_int on NULL reads 0, matching the reference).
     let (local_version, cache_version) = unsafe {
         (
-            obs_data_get_int((*info).local_package, c"version".as_ptr()) as i32,
-            obs_data_get_int((*info).cache_package, c"version".as_ptr()) as i32,
+            obs_data_get_int_c((*info).local_package, c"version".as_ptr()) as i32,
+            obs_data_get_int_c((*info).cache_package, c"version".as_ptr()) as i32,
         )
     };
 
@@ -510,8 +528,8 @@ fn update_local_version(info: *mut update_info) -> i32 {
         // cache_package := local_package (release/addref, as in C).
         // SAFETY: both packages are live obs_data objects.
         unsafe {
-            obs_data_release((*info).cache_package);
-            obs_data_addref((*info).local_package);
+            obs_data_release_c((*info).cache_package);
+            obs_data_addref_c((*info).local_package);
             (*info).cache_package = (*info).local_package;
         }
         return local_version;
@@ -568,10 +586,10 @@ fn update_save_metadata(info: *mut update_info) {
     // SAFETY: the fresh obs_data object is released below; save_json
     // writes through the (fake) file API (the `fs write` trace).
     unsafe {
-        let data = obs_data_create();
-        obs_data_set_string(data, c"etag".as_ptr(), (*info).etag_remote);
-        obs_data_save_json(data, path_c);
-        obs_data_release(data);
+        let data = obs_data_create_c();
+        obs_data_set_string_c(data, c"etag".as_ptr(), (*info).etag_remote);
+        obs_data_save_json_c(data, path_c);
+        obs_data_release_c(data);
     }
     // SAFETY: path_c came from the C bmem allocator.
     unsafe { bfree(path_c) };
@@ -584,8 +602,8 @@ fn update_remote_files(info: *mut update_info, remote_file: *mut c_void) -> bool
     // SAFETY: remote_file is a live obs_data item (S-014 defaults).
     let (name, version) = unsafe {
         (
-            obs_data_get_string(remote_file, c"name".as_ptr()),
-            obs_data_get_int(remote_file, c"version".as_ptr()) as i32,
+            obs_data_get_string_c(remote_file, c"name".as_ptr()),
+            obs_data_get_int_c(remote_file, c"version".as_ptr()) as i32,
         )
     };
     let mut data = FileUpdateData {
@@ -695,7 +713,7 @@ fn update_remote_version(info: *mut update_info, cur_version: i32) {
     // SAFETY: the body bytes are a NUL-terminated C string (do_http_request
     // appended the terminator).
     let remote_package =
-        unsafe { obs_data_create_from_json((*info).file_data.array as *const c_char) };
+        unsafe { obs_data_create_from_json_c((*info).file_data.array as *const c_char) };
     if remote_package.is_null() {
         // warn("Failed to initialize remote package json")
         blog_msg(
@@ -710,13 +728,13 @@ fn update_remote_version(info: *mut update_info, cur_version: i32) {
     // one remote package lives per run, so vectors are unaffected).
     unsafe {
         if !(*info).remote_package.is_null() {
-            obs_data_release((*info).remote_package);
+            obs_data_release_c((*info).remote_package);
         }
         (*info).remote_package = remote_package;
     }
 
     // SAFETY: remote_package is a live obs_data object.
-    let remote_version = unsafe { obs_data_get_int(remote_package, c"version".as_ptr()) } as i32;
+    let remote_version = unsafe { obs_data_get_int_c(remote_package, c"version".as_ptr()) } as i32;
     if remote_version <= cur_version {
         return;
     }
@@ -728,7 +746,7 @@ fn update_remote_version(info: *mut update_info, cur_version: i32) {
     // SAFETY: S-014: a missing "url" reads as "" (never NULL) — the
     // reference's NULL check is for a non-string field; an empty url still
     // flows into the (failing) file GETs, as in the reference.
-    let remote_url = unsafe { obs_data_get_string(remote_package, c"url".as_ptr()) };
+    let remote_url = unsafe { obs_data_get_string_c(remote_package, c"url".as_ptr()) };
     // SAFETY: info is live.
     unsafe {
         (*info).remote_url = remote_url;
@@ -784,7 +802,7 @@ fn init_update(info: *mut update_info) -> bool {
     if !metadata.is_null() {
         // SAFETY: metadata is live (checked above); S-014: a missing etag
         // key reads as "" (never NULL).
-        let etag = unsafe { obs_data_get_string(metadata, c"etag".as_ptr()) };
+        let etag = unsafe { obs_data_get_string_c(metadata, c"etag".as_ptr()) };
         let inm = bmem_str(&format!("If-None-Match: {}", c_str(etag)));
         // SAFETY: the header list is built with the C curl slist API.
         unsafe {
@@ -795,7 +813,7 @@ fn init_update(info: *mut update_info) -> bool {
         // obs_data object.
         unsafe {
             bfree(inm);
-            obs_data_release(metadata);
+            obs_data_release_c(metadata);
         }
     }
 
@@ -930,13 +948,13 @@ pub unsafe extern "C" fn update_info_destroy(info: *mut update_info) {
             curl_easy_cleanup((*info).curl);
         }
         if !(*info).local_package.is_null() {
-            obs_data_release((*info).local_package);
+            obs_data_release_c((*info).local_package);
         }
         if !(*info).cache_package.is_null() {
-            obs_data_release((*info).cache_package);
+            obs_data_release_c((*info).cache_package);
         }
         if !(*info).remote_package.is_null() {
-            obs_data_release((*info).remote_package);
+            obs_data_release_c((*info).remote_package);
         }
         bfree(info);
     }
@@ -1091,28 +1109,28 @@ mod test_standin {
     use super::*;
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_create() -> *mut c_void {
+    pub extern "C" fn obs_data_create_c() -> *mut c_void {
         ptr::null_mut()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_create_from_json(_json: *const c_char) -> *mut c_void {
+    pub extern "C" fn obs_data_create_from_json_c(_json: *const c_char) -> *mut c_void {
         ptr::null_mut()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_create_from_json_file(_path: *const c_char) -> *mut c_void {
+    pub extern "C" fn obs_data_create_from_json_file_c(_path: *const c_char) -> *mut c_void {
         ptr::null_mut()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_release(_data: *mut c_void) {}
+    pub extern "C" fn obs_data_release_c(_data: *mut c_void) {}
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_addref(_data: *mut c_void) {}
+    pub extern "C" fn obs_data_addref_c(_data: *mut c_void) {}
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_get_string(
+    pub extern "C" fn obs_data_get_string_c(
         _data: *mut c_void,
         _name: *const c_char,
     ) -> *const c_char {
@@ -1120,27 +1138,30 @@ mod test_standin {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_get_int(_data: *mut c_void, _name: *const c_char) -> i64 {
+    pub extern "C" fn obs_data_get_int_c(_data: *mut c_void, _name: *const c_char) -> i64 {
         0
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_get_array(_data: *mut c_void, _name: *const c_char) -> *mut c_void {
+    pub extern "C" fn obs_data_get_array_c(
+        _data: *mut c_void,
+        _name: *const c_char,
+    ) -> *mut c_void {
         ptr::null_mut()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_array_count(_array: *mut c_void) -> usize {
+    pub extern "C" fn obs_data_array_count_c(_array: *mut c_void) -> usize {
         0
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_array_item(_array: *mut c_void, _index: usize) -> *mut c_void {
+    pub extern "C" fn obs_data_array_item_c(_array: *mut c_void, _index: usize) -> *mut c_void {
         ptr::null_mut()
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_set_string(
+    pub extern "C" fn obs_data_set_string_c(
         _data: *mut c_void,
         _name: *const c_char,
         _value: *const c_char,
@@ -1148,7 +1169,7 @@ mod test_standin {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_data_save_json(_data: *mut c_void, _file: *const c_char) -> bool {
+    pub extern "C" fn obs_data_save_json_c(_data: *mut c_void, _file: *const c_char) -> bool {
         false
     }
 

@@ -9,30 +9,29 @@
 #   LIBOBS=... OUT=... bash build.sh c     # all-C build (OBS_ENABLE_RUST "OFF")
 #   LIBOBS=... OUT=... bash build.sh rust  # Rust-staticlib swap build
 #                                          # (OBS_ENABLE_RUST "ON"): the
-#                                          # 37-file swap set of the OBS_ENABLE_RUST
+#                                          # 39-file swap set of the OBS_ENABLE_RUST
 #                                          # CMake patch — of those, exactly the
-#                                          # 31 files this mini build compiles
+#                                          # 33 files this mini build compiles
 #                                          # are dropped and
 #                                          # target/release/libobs_ffi.a is linked
 #
-# The 32 dropped files (kept in sync with the apply_swap pattern of
-# test/conformance/run.sh; the other 6 of the 38 — platform-nix-dbus/portal
+# The 33 dropped files (kept in sync with the apply_swap pattern of
+# test/conformance/run.sh; the other 6 of the 39 — platform-nix-dbus/portal
 # and shared/{opts-parser,bpm,happy-eyeballs,file-updater} — are not
-# compiled by the mini build): the 21 C-mode-only swap files below plus the
-# 11 recipe-bridge files (util/{dstr,crc32,pipe-posix,task,config-file}.c,
-# callback/{calldata,decl,signal,proc}.c, obs-hotkey-name-map.c and —
-# P1-27.6/P1-09.5 — obs-properties.c) that are
-# listed in util/core and dropped from the link in rust mode:
+# compiled by the mini build): the 21 C-mode-only swap files (the swap[]
+# array below) plus the 12 recipe-bridge files that are listed in util/core
+# and dropped from the link in rust mode:
+#   util/{dstr,crc32,pipe-posix,task,config-file}.c
+#   callback/{calldata,decl,signal,proc}.c
+#   obs-hotkey-name-map.c, obs-properties.c (P1-27.6), obs-data.c (P1-25.6)
+# The 21 C-mode-only swap files:
 #   util/{lexer,cf-lexer,cf-parser,text-lookup,base,threading-posix,
 #         bitstream,array-serializer,file-serializer,
-#         buffered-file-serializer,source-profiler,bmem,dstr,crc32,
-#         pipe-posix,task}.c
+#         buffered-file-serializer,source-profiler,bmem}.c
 #   graphics/{vec3,vec4,quat,axisang,matrix3,matrix4,plane,bounds,
 #         math-extra}.c
-#   callback/{calldata,decl,signal,proc}.c
-#   obs-hotkey-name-map.c
-# obs-data.c / graphics stay C in BOTH builds (they are not in the
-# swap set).
+# The rest of graphics stays C in BOTH builds (it is not in the swap set;
+# obs-data.c joined the swap set in P1-25.6).
 #
 # Environment (mirrors test/conformance/run.sh + test/ref-dump/build.sh):
 #   LIBOBS   libobs checkout (default: local obs-studio-3301)
@@ -154,14 +153,14 @@ if [ "$mode" = rust ]; then
 	# The WP-43 recipe-bridge files are listed in util/core above (the C
 	# build compiles them); in rust mode the staticlib provides them, so
 	# drop them from the link (obs-properties.c since P1-27.6,
-	# config-file.c since P1-09.5).
+	# config-file.c since P1-09.5, obs-data.c since P1-25.6).
 	util_rust=()
 	for f in "${util[@]}"; do
 		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c | config-file.c) ;; *) util_rust+=("$f") ;; esac
 	done
 	core_rust=()
 	for f in "${core[@]}"; do
-		case "${f##*/}" in calldata.c | decl.c | signal.c | proc.c | obs-hotkey-name-map.c | obs-properties.c) ;; *) core_rust+=("$f") ;; esac
+		case "${f##*/}" in calldata.c | decl.c | signal.c | proc.c | obs-hotkey-name-map.c | obs-properties.c | obs-data.c) ;; *) core_rust+=("$f") ;; esac
 	done
 	# the variadic dstr shim (the CMake patch swaps dstr.c for it in
 	# OBS_ENABLE_RUST=ON builds; the four va_list functions cannot be

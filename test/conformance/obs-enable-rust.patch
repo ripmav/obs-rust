@@ -64,17 +64,25 @@ tag on every run as the patch-drift signal.
 WP-43 (P1-27.6) extends the swap set with obs-properties.c (S-015, the
 109 EXPORT symbols come from the Rust staticlib — the properties bridge
 crates/obs-ffi/src/abi_properties.rs over the crates/obs-properties port;
-obs-data.c and the rest of graphics stay C in both builds).
+the rest of graphics stays C in both builds).
 
 WP-43 (P1-09.5) extends the swap set with util/config-file.c (S-007 —
 the 32 config_t EXPORT symbols come from the Rust staticlib via the
 config bridge in crates/obs-ffi/src/abi_config.rs; config-file.h stays
 the C header).
 
-Assisted-by: Qwen3.8-27B (off) via pi
+WP-43 (P1-25.6) extends the swap set with obs-data.c (S-014 — the 156
+obs_data* EXPORT symbols come from the Rust staticlib via the data bridge
+crates/obs-ffi/src/abi_data.rs over the jansson-free crates/obs-data port;
+obs-data.h stays the C header, and obs-data.c's jansson parser leaves the
+build with the file). This is the last WP-43 full-bridge wall item: with
+obs-properties.c, util/config-file.c and this, every libobs module the
+rewrite has ported is swapped.
+
+Assisted-by: Qwen4.0-35B (low) via pi
 ---
 diff --git a/libobs/CMakeLists.txt b/libobs/CMakeLists.txt
-index 71459cb..f4cc938 100644
+index 71459cb..72470d0 100644
 --- a/libobs/CMakeLists.txt
 +++ b/libobs/CMakeLists.txt
 @@ -9,6 +9,14 @@ endif()
@@ -92,7 +100,15 @@ index 71459cb..f4cc938 100644
  find_package(SIMDe REQUIRED)
  find_package(Threads REQUIRED)
  
-@@ -50,7 +58,7 @@ target_sources(
+@@ -43,14 +51,14 @@ target_sources(
+     $<$<PLATFORM_ID:Windows>:obs-core-modules-loader-win.c>
+     $<$<PLATFORM_ID:Linux,FreeBSD,OpenBSD>:obs-core-modules-loader-nix.c>
+     obs-core-modules-loader.h
+-    obs-data.c
++    $<$<NOT:$<BOOL:${OBS_ENABLE_RUST}>>:obs-data.c>
+     obs-data.h
+     obs-defs.h
+     obs-display.c
      obs-encoder.c
      obs-encoder.h
      obs-ffmpeg-compat.h

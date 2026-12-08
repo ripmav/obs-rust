@@ -157,6 +157,13 @@ impl ObsDataArray {
         Rc::strong_count(&self.inner)
     }
 
+    /// Identity token for the opaque `obs_data_array_t` handle (the same
+    /// role [`ObsData::as_opaque`] plays for objects): valid while at
+    /// least one `ObsDataArray` reference lives; never dereference.
+    pub fn as_opaque(&self) -> *mut std::os::raw::c_void {
+        Rc::as_ptr(&self.inner) as *mut std::os::raw::c_void
+    }
+
     /// S-014-R50: count 1, empty.
     pub fn create() -> ObsDataArray {
         ObsDataArray {
@@ -170,6 +177,22 @@ impl ObsDataArray {
 #[derive(Clone)]
 pub struct ObsDataItem {
     pub(crate) item: ItemRc,
+}
+
+impl ObsDataItem {
+    /// The current reference count (the conformance runner's `item_refs`
+    /// command peeks at the C item's ref field; S-014 §4.3 — the same
+    /// observable-through-lifetime count [`ObsData::refcount`] exposes).
+    pub fn refcount(&self) -> usize {
+        Rc::strong_count(&self.item)
+    }
+
+    /// Identity token for the opaque `obs_data_item_t` handle (the same
+    /// role [`ObsData::as_opaque`] plays for objects): valid while at
+    /// least one `ObsDataItem` reference lives; never dereference.
+    pub fn as_opaque(&self) -> *mut std::os::raw::c_void {
+        Rc::as_ptr(&self.item) as *mut std::os::raw::c_void
+    }
 }
 
 pub(crate) struct Data {
@@ -418,6 +441,14 @@ pub fn data_count(d: &ObsData) -> usize {
 pub(crate) fn data_find(d: &ObsData, name: &str) -> Option<ItemRc> {
     let data = d.inner.borrow();
     find_item(&data.items, name.as_bytes())
+}
+
+/// [`data_find`] over raw name bytes — the C names are byte strings (they
+/// may be invalid UTF-8 once set through the FFI; S-014 §3.1), so the FFI
+/// layer looks items up byte-exactly.
+pub fn data_find_bytes(d: &ObsData, name: &[u8]) -> Option<ItemRc> {
+    let data = d.inner.borrow();
+    find_item(&data.items, name)
 }
 
 /// A snapshot of the user layer of every item (list order), for

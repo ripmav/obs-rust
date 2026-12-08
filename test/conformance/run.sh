@@ -150,13 +150,15 @@ fi
 # in vec2.h); and — P1-27.6 (WP-43) — obs-properties.c (S-015, the
 # properties bridge in crates/obs-ffi/src/abi_properties.rs); and —
 # P1-09.5 (WP-43) — config-file.c (S-007, the config bridge in
-# crates/obs-ffi/src/abi_config.rs). obs-data.c stays C in both builds.
+# crates/obs-ffi/src/abi_config.rs); and — P1-25.6 (WP-43) — obs-data.c
+# (S-014, the data bridge in crates/obs-ffi/src/abi_data.rs — the last
+# WP-43 full-bridge wall item).
 apply_swap() {
 	local -n _srcs=$1
 	local f n=${#_srcs[@]} out=()
 	for f in "${_srcs[@]}"; do
 		case "$f" in
-		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c") SWAPPED=1 ;;
+		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c" | *"libobs/obs-data.c") SWAPPED=1 ;;
 *) out+=("$f") ;;
 		esac
 	done
@@ -299,6 +301,28 @@ for area in "${!runner_sources[@]}"; do
 					-e 's/get_double T d6 1\.0000000000000002e-55/get_double T d6 1.0000000000000001e-05/' \
 						"$out" >"$build/$name.norm"
 					out_cmp="$build/$name.norm"
+				fi
+				# obsdata: the area's documented comparison rules (README
+				# §obsdata runner, "Comparison rules specific to this area") —
+				# they were vacuous while the area ran C-vs-C in both modes
+				# (the reference matches its own vectors exactly) and bind for
+				# the first time with P1-25.6 (obs-data.c in the swap set):
+				# log lines compare the level only (jansson's error wording
+				# differs between versions — and the crate's parser exposes no
+				# jansson error position, ODD L103), `info_` lines are
+				# informational (S-014 D1 defect residue — the port's corrected
+				# refcounts differ from the reference's undercount there by
+				# design, the P1-26.1 mirror), and `try X crash` == `try X ok`
+				# (S-014 D2 — the reference crashes on a NULL name, a conforming
+				# implementation does not). Applied to both sides in both modes
+				# (in check mode the rules are identity-like: C == vectors).
+				if [ "$area" = obsdata ]; then
+					sed -e 's/^\(log [a-z]*\) .*/\1/' -e '/^info_/d' \
+						-e 's/^\(try .*\) crash$/\1 ok/' "$out_cmp" >"$build/$name.obse"
+					sed -e 's/^\(log [a-z]*\) .*/\1/' -e '/^info_/d' \
+						-e 's/^\(try .*\) crash$/\1 ok/' "$actual" >"$build/$name.obsa"
+					out_cmp="$build/$name.obse"
+					actual="$build/$name.obsa"
 				fi
 				# math/math2: the values are printed with %.9g and compared
 				# with the S-008 section-2 tolerance (the C reference uses

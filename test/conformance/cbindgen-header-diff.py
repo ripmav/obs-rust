@@ -28,7 +28,7 @@ The diff compares FUNCTION DECLARATIONS ONLY. Intentionally out of scope:
   `struct dbus_sleep_info`, `struct portal_inhibit_info` (aliased below).
 
 Reference declarations in scope (the exact set the bridge must provide,
-383 in total):
+539 in total):
   util/bmem.h                   6  EXPORT (WP-43, P1-01.3)
   util/text-lookup.h             4  EXPORT
   util/threading.h              14 EXPORT + the two pthread_mutex_init_* static inlines
@@ -84,6 +84,9 @@ Reference declarations in scope (the exact set the bridge must provide,
   obs-properties.h               109  EXPORT (WP-43, P1-27.6 — the
                                  properties bridge; `obs-properties.c`
                                  enters the swap set with it)
+  obs-data.h                     156  EXPORT (WP-43, P1-25.6 — the obs-data
+                                 bridge; `obs-data.c` enters the swap set
+                                 with it — the last WP-43 wall item)
   (graphics/vec2.h is out of scope: all its helpers are static inline)
   (shared/happy-eyeballs: build_addr_list is file-local static in the .c —
   no reference declaration, the conformance runner declares it in swap
@@ -184,6 +187,10 @@ ALIASES = {
     "obs_properties_t": "void",
     "obs_property_t": "void",
     "obs_data_t": "void",
+    # WP-43 (P1-25.6): the array/item handles of obs-data.h (opaque in both
+    # builds; the bridges type them as void *).
+    "obs_data_array_t": "void",
+    "obs_data_item_t": "void",
     "obs_property_modified_t": "PropertyModifiedFn",
     "obs_property_modified2_t": "PropertyModified2Fn",
     "obs_property_clicked_t": "PropertyClickedFn",
@@ -221,6 +228,9 @@ ENUM_AS_UINT32 = {
     "obs_text_info_type",
     "obs_group_type",
     "obs_button_type",
+    # WP-43 (P1-25.6): the obs-data.h enums — the bridges return u32.
+    "obs_data_type",
+    "obs_data_number_type",
 }
 # (reference file, extraction patterns) — the diff scope. Paths are
 # relative to the obs-studio checkout root (the libobs/ symlink's parent);
@@ -295,6 +305,9 @@ REFS = [
     # WP-43 (P1-27.6): the properties bridge — the 109 EXPORT declarations
     # of obs-properties.h (obs-properties.c enters the swap set).
     ("libobs/obs-properties.h", ("export",)),
+    # WP-43 (P1-25.6): the obs-data bridge — the 156 EXPORT declarations of
+    # obs-data.h (obs-data.c enters the swap set; the last wall item).
+    ("libobs/obs-data.h", ("export",)),
 ]
 # The only `extern` declarations in scope: the six dbus_/portal_inhibit*
 # symbols the platform bridge provides and the eleven source_profiler_*
@@ -425,10 +438,15 @@ def norm_type(toks):
 
 
 def split_params(params):
-    """Top-level comma split (no paren-nested parameters in scope)."""
-    parts, cur = [], []
+    """Top-level comma split (paren depth tracked: the obs-data enum
+    callback `void (*cb)(obs_data_t *data, void *param)` nests a comma)."""
+    parts, cur, depth = [], [], 0
     for ch in params:
-        if ch == ",":
+        if ch == "(" :
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
             parts.append("".join(cur))
             cur = []
         else:
@@ -444,6 +462,14 @@ def norm_param(param):
     # (obs-properties.h) — cbindgen renders the bridge's Rust alias name.
     if re.fullmatch(r"void\s*\(\s*\*\s*\w+\s*\)\s*\(\s*void\s*\*\s*\w*\s*\)", param.strip()):
         return "PropertyDestroyFn"
+    # The anonymous C enum callback `void (*cb)(obs_data_t *data, void
+    # *param)` (obs-data.h, P1-25.6) — the bridge's Rust alias name; the
+    # trailing `)` may be absent (the export RX's group(1) excludes it).
+    if re.fullmatch(
+        r"void\s*\(\s*\*\s*\w+\s*\)\s*\(\s*obs_data_t\s*\*\s*\w+\s*,\s*void\s*\*\s*\w*\s*\)?",
+        param.strip(),
+    ):
+        return "DataEnumFn"
     # Default arguments do not occur in the reference declarations in
     # scope; strip them if a future one ever does.
     param = re.sub(r"\s*=\s*[^,]*\Z", "", param.strip())
@@ -476,6 +502,11 @@ def signature(ret, name, params):
     """Canonical `name(ret,p1,p2,...)` of a declaration."""
     rets = norm_type(TOK.findall(ret))
     plist = [norm_param(p) for p in split_params(params)]
+    # An empty parameter list: C writes `()` (unspecified parameters),
+    # cbindgen writes `(void)` — the same signature (obs-data.h's
+    # `obs_data_create()`, P1-25.6).
+    if not plist:
+        plist = ["void"]
     return f"{name}({rets},{','.join(plist)})"
 
 

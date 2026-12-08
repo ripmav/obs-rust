@@ -379,6 +379,240 @@ pub fn data_get_autoselect_array(d: &ObsData, name: &str) -> Option<ObsDataArray
 }
 
 // ---------------------------------------------------------------------------
+// byte-exact forms (S-014 §3.1: names and string values are byte strings —
+// they may be invalid UTF-8 once set through the FFI. The `&str` API above
+// renders them lossily; the FFI layer routes the C surface through these
+// variants: the JSON writer then omits the members whose key or string value
+// is invalid (QUIRK Q5), and the conformance `12-json-write` vector pins the
+// whole path — the swap gate caught the lossy round trip (ODD L103))
+// ---------------------------------------------------------------------------
+
+/// The byte-exact form of [`data_set_string`]: the name and the value are
+/// raw bytes (invalid UTF-8 stored as-is — Q5 omits the member from the
+/// JSON output).
+pub fn data_set_string_bytes(d: &ObsData, name: &[u8], v: &[u8]) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::User,
+        name,
+        Value::Str(v.to_vec()),
+    );
+}
+/// The byte-exact form of [`data_set_int`].
+pub fn data_set_int_bytes(d: &ObsData, name: &[u8], v: i64) {
+    set_layer_value(&d.inner, crate::model::Layer::User, name, Value::Int(v));
+}
+/// The byte-exact form of [`data_set_double`].
+pub fn data_set_double_bytes(d: &ObsData, name: &[u8], v: f64) {
+    set_layer_value(&d.inner, crate::model::Layer::User, name, Value::Dbl(v));
+}
+/// The byte-exact form of [`data_set_bool`].
+pub fn data_set_bool_bytes(d: &ObsData, name: &[u8], v: bool) {
+    set_layer_value(&d.inner, crate::model::Layer::User, name, Value::Bool(v));
+}
+/// The byte-exact form of [`data_set_obj`].
+pub fn data_set_obj_bytes(d: &ObsData, name: &[u8], v: Option<&ObsData>) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::User,
+        name,
+        Value::Obj(v.map(|o| o.inner.clone())),
+    );
+}
+/// The byte-exact form of [`data_set_array`].
+pub fn data_set_array_bytes(d: &ObsData, name: &[u8], v: Option<&ObsDataArray>) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::User,
+        name,
+        Value::Arr(v.map(|a| a.inner.clone())),
+    );
+}
+
+/// The byte-exact default-layer form of [`data_set_default_string`].
+pub fn data_set_default_string_bytes(d: &ObsData, name: &[u8], v: &[u8]) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Default,
+        name,
+        Value::Str(v.to_vec()),
+    );
+}
+/// The byte-exact default-layer form of [`data_set_default_int`].
+pub fn data_set_default_int_bytes(d: &ObsData, name: &[u8], v: i64) {
+    set_layer_value(&d.inner, crate::model::Layer::Default, name, Value::Int(v));
+}
+/// The byte-exact default-layer form of [`data_set_default_double`].
+pub fn data_set_default_double_bytes(d: &ObsData, name: &[u8], v: f64) {
+    set_layer_value(&d.inner, crate::model::Layer::Default, name, Value::Dbl(v));
+}
+/// The byte-exact default-layer form of [`data_set_default_bool`].
+pub fn data_set_default_bool_bytes(d: &ObsData, name: &[u8], v: bool) {
+    set_layer_value(&d.inner, crate::model::Layer::Default, name, Value::Bool(v));
+}
+/// The byte-exact default-layer form of [`data_set_default_obj`].
+pub fn data_set_default_obj_bytes(d: &ObsData, name: &[u8], v: Option<&ObsData>) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Default,
+        name,
+        Value::Obj(v.map(|o| o.inner.clone())),
+    );
+}
+/// The byte-exact default-layer form of [`data_set_default_array`].
+pub fn data_set_default_array_bytes(d: &ObsData, name: &[u8], v: Option<&ObsDataArray>) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Default,
+        name,
+        Value::Arr(v.map(|a| a.inner.clone())),
+    );
+}
+
+/// The byte-exact autoselect-layer form of [`data_set_autoselect_string`].
+pub fn data_set_autoselect_string_bytes(d: &ObsData, name: &[u8], v: &[u8]) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Autoselect,
+        name,
+        Value::Str(v.to_vec()),
+    );
+}
+/// The byte-exact autoselect-layer form of [`data_set_autoselect_int`].
+pub fn data_set_autoselect_int_bytes(d: &ObsData, name: &[u8], v: i64) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Autoselect,
+        name,
+        Value::Int(v),
+    );
+}
+/// The byte-exact autoselect-layer form of [`data_set_autoselect_double`].
+pub fn data_set_autoselect_double_bytes(d: &ObsData, name: &[u8], v: f64) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Autoselect,
+        name,
+        Value::Dbl(v),
+    );
+}
+/// The byte-exact autoselect-layer form of [`data_set_autoselect_bool`].
+pub fn data_set_autoselect_bool_bytes(d: &ObsData, name: &[u8], v: bool) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Autoselect,
+        name,
+        Value::Bool(v),
+    );
+}
+/// The byte-exact autoselect-layer form of [`data_set_autoselect_obj`].
+pub fn data_set_autoselect_obj_bytes(d: &ObsData, name: &[u8], v: Option<&ObsData>) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Autoselect,
+        name,
+        Value::Obj(v.map(|o| o.inner.clone())),
+    );
+}
+/// The byte-exact autoselect-layer form of [`data_set_autoselect_array`].
+pub fn data_set_autoselect_array_bytes(d: &ObsData, name: &[u8], v: Option<&ObsDataArray>) {
+    set_layer_value(
+        &d.inner,
+        crate::model::Layer::Autoselect,
+        name,
+        Value::Arr(v.map(|a| a.inner.clone())),
+    );
+}
+
+/// The byte-exact item-form of [`data_item_set_string`] (the item name is
+/// fixed at creation; the value is the byte string).
+pub fn data_item_set_string_bytes(it: &ObsDataItem, v: &[u8]) {
+    item_set_layer(&it.item, crate::model::Layer::User, Value::Str(v.to_vec()));
+}
+/// The byte-exact item-form of [`data_item_set_default_string`].
+pub fn data_item_set_default_string_bytes(it: &ObsDataItem, v: &[u8]) {
+    item_set_layer(
+        &it.item,
+        crate::model::Layer::Default,
+        Value::Str(v.to_vec()),
+    );
+}
+/// The byte-exact item-form of [`data_item_set_autoselect_string`].
+pub fn data_item_set_autoselect_string_bytes(it: &ObsDataItem, v: &[u8]) {
+    item_set_layer(
+        &it.item,
+        crate::model::Layer::Autoselect,
+        Value::Str(v.to_vec()),
+    );
+}
+
+fn eff_value_bytes(d: &ObsData, name: &[u8]) -> Option<Value> {
+    crate::model::data_find_bytes(d, name).and_then(|it| {
+        let b = it.borrow();
+        effective_value(&b).cloned()
+    })
+}
+
+fn layer_of_bytes(d: &ObsData, name: &[u8], layer: crate::model::Layer) -> Option<Value> {
+    crate::model::data_find_bytes(d, name)
+        .and_then(|it| item_layer_value(&crate::model::ObsDataItem { item: it }, layer))
+}
+
+/// The byte-exact form of [`data_get_string`]: the effective string's raw
+/// bytes (`None` for a missing item, a type mismatch or an absent effective
+/// value — the C `get_item_data` contract).
+pub fn data_get_string_bytes(d: &ObsData, name: &[u8]) -> Option<Vec<u8>> {
+    match eff_value_bytes(d, name) {
+        Some(Value::Str(b)) => Some(b),
+        _ => None,
+    }
+}
+/// The byte-exact default-layer form of [`data_get_default_string`].
+pub fn data_get_default_string_bytes(d: &ObsData, name: &[u8]) -> Option<Vec<u8>> {
+    match layer_of_bytes(d, name, crate::model::Layer::Default) {
+        Some(Value::Str(b)) => Some(b),
+        _ => None,
+    }
+}
+/// The byte-exact autoselect-layer form of [`data_get_autoselect_string`].
+pub fn data_get_autoselect_string_bytes(d: &ObsData, name: &[u8]) -> Option<Vec<u8>> {
+    match layer_of_bytes(d, name, crate::model::Layer::Autoselect) {
+        Some(Value::Str(b)) => Some(b),
+        _ => None,
+    }
+}
+
+/// The byte-exact item form of [`data_item_get_string`] (the effective
+/// value, as [`item_effective`]).
+pub fn data_item_get_string_bytes(it: &ObsDataItem) -> Option<Vec<u8>> {
+    match item_effective(it) {
+        Some(Value::Str(b)) => Some(b),
+        _ => None,
+    }
+}
+/// The byte-exact item form of [`data_item_get_default_string`].
+pub fn data_item_get_default_string_bytes(it: &ObsDataItem) -> Option<Vec<u8>> {
+    let b = it.item.borrow();
+    match &b.default {
+        Some(Value::Str(v)) => Some(v.clone()),
+        _ => None,
+    }
+}
+/// The byte-exact item form of [`data_item_get_autoselect_string`].
+pub fn data_item_get_autoselect_string_bytes(it: &ObsDataItem) -> Option<Vec<u8>> {
+    let b = it.item.borrow();
+    match &b.autoselect {
+        Some(Value::Str(v)) => Some(v.clone()),
+        _ => None,
+    }
+}
+/// The item name's raw bytes (the C name is a byte string; the lossy
+/// [`data_item_get_name`] renders it).
+pub fn data_item_get_name_bytes(it: &ObsDataItem) -> Vec<u8> {
+    it.item.borrow().name.clone()
+}
+
+// ---------------------------------------------------------------------------
 // presence / unset (R24, R30)
 // ---------------------------------------------------------------------------
 
@@ -644,10 +878,10 @@ pub fn data_get_autoselect_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool
 // frames-per-second helpers (R65–R66)
 // ---------------------------------------------------------------------------
 
-/// R65: stores a new object value. With `None` option: `{numerator,
-/// denominator}` as **doubles** (in this order); with `Some(option)`:
-/// `{option}` (the fps is ignored).
-pub fn data_set_frames_per_second(d: &ObsData, name: &str, fps: (u32, u32), option: Option<&str>) {
+/// The R65 fps object (the C `make_frames_per_second`): with `None`
+/// option `{numerator, denominator}` as **doubles** (in this order); with
+/// `Some(option)` `{option}` (the fps is ignored).
+fn fps_object(fps: (u32, u32), option: Option<&str>) -> ObsData {
     let o = ObsData::create();
     match option {
         None => {
@@ -673,75 +907,59 @@ pub fn data_set_frames_per_second(d: &ObsData, name: &str, fps: (u32, u32), opti
             );
         }
     }
-    data_set_obj(d, name, Some(&o));
+    o
 }
 
+/// R65: stores a new object value ([`fps_object`]).
+pub fn data_set_frames_per_second(d: &ObsData, name: &str, fps: (u32, u32), option: Option<&str>) {
+    data_set_obj(d, name, Some(&fps_object(fps, option)))
+}
+
+/// R65, default layer.
 pub fn data_set_default_frames_per_second(
     d: &ObsData,
     name: &str,
     fps: (u32, u32),
     option: Option<&str>,
 ) {
-    let o = ObsData::create();
-    match option {
-        None => {
-            set_layer_value(
-                &o.inner,
-                crate::model::Layer::User,
-                b"numerator",
-                Value::Dbl(fps.0 as f64),
-            );
-            set_layer_value(
-                &o.inner,
-                crate::model::Layer::User,
-                b"denominator",
-                Value::Dbl(fps.1 as f64),
-            );
-        }
-        Some(s) => {
-            set_layer_value(
-                &o.inner,
-                crate::model::Layer::User,
-                b"option",
-                Value::Str(s.as_bytes().to_vec()),
-            );
-        }
-    }
-    data_set_default_obj(d, name, Some(&o));
+    data_set_default_obj(d, name, Some(&fps_object(fps, option)))
 }
 
+/// R65, autoselect layer.
 pub fn data_set_autoselect_frames_per_second(
     d: &ObsData,
     name: &str,
     fps: (u32, u32),
     option: Option<&str>,
 ) {
-    let o = ObsData::create();
-    match option {
-        None => {
-            set_layer_value(
-                &o.inner,
-                crate::model::Layer::User,
-                b"numerator",
-                Value::Dbl(fps.0 as f64),
-            );
-            set_layer_value(
-                &o.inner,
-                crate::model::Layer::User,
-                b"denominator",
-                Value::Dbl(fps.1 as f64),
-            );
-        }
-        Some(s) => {
-            set_layer_value(
-                &o.inner,
-                crate::model::Layer::User,
-                b"option",
-                Value::Str(s.as_bytes().to_vec()),
-            );
-        }
+    data_set_autoselect_obj(d, name, Some(&fps_object(fps, option)))
+}
+
+/// The R66 read core over an already-retrieved fps object (the C
+/// `get_frames_per_second` inline — the name/item and the
+/// user/default/autoselect forms differ only in which object they read).
+fn fps_get_from_obj(
+    o: Option<&ObsData>,
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    let Some(o) = o else {
+        return false;
+    };
+    if *option == FpsOption::Unset && data_has_user_value(o, "option") {
+        *option = FpsOption::Value(data_get_string(o, "option"));
+        return true;
     }
-    data_set_autoselect_obj(d, name, Some(&o));
+    let Some(fps) = fps else {
+        return false;
+    };
+    if !data_has_user_value(o, "numerator") || !data_has_user_value(o, "denominator") {
+        return false;
+    }
+    let n = data_get_int(o, "numerator").clamp(0, 4_294_967_295);
+    let de = data_get_int(o, "denominator").clamp(0, 4_294_967_295);
+    *fps = (n as u32, de as u32);
+    fps.0 != 0 && fps.1 != 0
 }
 
 /// R66: reads the effective object's fps.
@@ -762,23 +980,27 @@ pub fn data_get_frames_per_second(
     fps: Option<&mut (u32, u32)>,
     option: &mut FpsOption,
 ) -> bool {
-    let Some(o) = data_get_obj(d, name) else {
-        return false;
-    };
-    if *option == FpsOption::Unset && data_has_user_value(&o, "option") {
-        *option = FpsOption::Value(data_get_string(&o, "option"));
-        return true;
-    }
-    let Some(fps) = fps else {
-        return false;
-    };
-    if !data_has_user_value(&o, "numerator") || !data_has_user_value(&o, "denominator") {
-        return false;
-    }
-    let n = data_get_int(&o, "numerator").clamp(0, 4_294_967_295);
-    let de = data_get_int(&o, "denominator").clamp(0, 4_294_967_295);
-    *fps = (n as u32, de as u32);
-    fps.0 != 0 && fps.1 != 0
+    fps_get_from_obj(data_get_obj(d, name).as_ref(), fps, option)
+}
+
+/// R66 over the default-layer object (C `obs_data_get_default_frames_per_second`).
+pub fn data_get_default_frames_per_second(
+    d: &ObsData,
+    name: &str,
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_get_default_obj(d, name).as_ref(), fps, option)
+}
+
+/// R66 over the autoselect-layer object (C `obs_data_get_autoselect_frames_per_second`).
+pub fn data_get_autoselect_frames_per_second(
+    d: &ObsData,
+    name: &str,
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_get_autoselect_obj(d, name).as_ref(), fps, option)
 }
 
 // ---------------------------------------------------------------------------
@@ -893,49 +1115,58 @@ pub fn data_item_set_autoselect_array(it: &ObsDataItem, v: Option<&ObsDataArray>
     )
 }
 
-/// The item-level user getters (own layer, zero values like the name
-/// forms).
+/// The effective value of the item the handle refers to (user, else
+/// default, else autoselect — R42). The C plain item getters read the
+/// first non-empty region (`get_item_data`), which is the effective value;
+/// the crate's name-based getters agree (`eff_value`). The item-level
+/// default/autoselect getters read their own layer (the C
+/// `get_item_default_data`/`get_item_autoselect_data`).
+fn item_effective(it: &ObsDataItem) -> Option<Value> {
+    let b = it.item.borrow();
+    crate::model::effective_value(&b).cloned()
+}
+
+/// The item-level getters: the **effective** value (user, else default, else
+/// autoselect — R42; the C plain item getters read the first non-empty
+/// region), zero values like the name forms.
 pub fn data_item_get_string(it: &ObsDataItem) -> String {
-    match item_layer_value(it, crate::model::Layer::User) {
+    match item_effective(it) {
         Some(Value::Str(b)) => String::from_utf8_lossy(&b).into_owned(),
         _ => String::new(),
     }
 }
 pub fn data_item_get_int(it: &ObsDataItem) -> i64 {
-    match item_layer_value(it, crate::model::Layer::User) {
+    match item_effective(it) {
         Some(Value::Int(i)) => i,
         Some(Value::Dbl(f)) => f.trunc() as i64,
         _ => 0,
     }
 }
 pub fn data_item_get_uint(it: &ObsDataItem) -> u64 {
-    match item_layer_value(it, crate::model::Layer::User) {
+    match item_effective(it) {
         Some(Value::Int(i)) => i as u64,
         Some(Value::Dbl(f)) => f.trunc() as u64,
         _ => 0,
     }
 }
 pub fn data_item_get_double(it: &ObsDataItem) -> f64 {
-    match item_layer_value(it, crate::model::Layer::User) {
+    match item_effective(it) {
         Some(Value::Int(i)) => i as f64,
         Some(Value::Dbl(f)) => f,
         _ => 0.0,
     }
 }
 pub fn data_item_get_bool(it: &ObsDataItem) -> bool {
-    matches!(
-        item_layer_value(it, crate::model::Layer::User),
-        Some(Value::Bool(true))
-    )
+    matches!(item_effective(it), Some(Value::Bool(true)))
 }
 pub fn data_item_get_obj(it: &ObsDataItem) -> Option<ObsData> {
-    match item_layer_value(it, crate::model::Layer::User) {
+    match item_effective(it) {
         Some(Value::Obj(Some(o))) => Some(ObsData { inner: o }),
         _ => None,
     }
 }
 pub fn data_item_get_array(it: &ObsDataItem) -> Option<ObsDataArray> {
-    match item_layer_value(it, crate::model::Layer::User) {
+    match item_effective(it) {
         Some(Value::Arr(Some(a))) => Some(ObsDataArray { inner: a }),
         _ => None,
     }
@@ -1092,6 +1323,91 @@ pub fn data_item_get_quat(it: &ObsDataItem, out: &mut Quat) -> bool {
     out.z = data_get_double(&o, "z") as f32;
     out.w = data_get_double(&o, "w") as f32;
     true
+}
+
+// ---------------------------------------------------------------------------
+// item-level has/unset (R24/R30 item forms — the public wrappers the FFI
+// layer needs; `model::data_item_has_value`/`data_item_unset` take the
+// crate-internal `Layer`)
+// ---------------------------------------------------------------------------
+
+/// R24 item form: the handle's item has a user layer (a present NULL
+/// object value counts).
+pub fn data_item_has_user_value(it: &ObsDataItem) -> bool {
+    crate::model::data_item_has_value(it, crate::model::Layer::User)
+}
+/// R24 item form: the handle's item has a default layer.
+pub fn data_item_has_default_value(it: &ObsDataItem) -> bool {
+    crate::model::data_item_has_value(it, crate::model::Layer::Default)
+}
+/// R24 item form: the handle's item has an autoselect layer.
+pub fn data_item_has_autoselect_value(it: &ObsDataItem) -> bool {
+    crate::model::data_item_has_value(it, crate::model::Layer::Autoselect)
+}
+
+/// R30 item form: remove just the user layer of the handle's item.
+pub fn data_item_unset_user_value(it: &ObsDataItem) {
+    crate::model::data_item_unset(it, crate::model::Layer::User)
+}
+/// R30 item form: remove just the default layer of the handle's item.
+pub fn data_item_unset_default_value(it: &ObsDataItem) {
+    crate::model::data_item_unset(it, crate::model::Layer::Default)
+}
+/// R30 item form: remove just the autoselect layer of the handle's item.
+pub fn data_item_unset_autoselect_value(it: &ObsDataItem) {
+    crate::model::data_item_unset(it, crate::model::Layer::Autoselect)
+}
+
+// ---------------------------------------------------------------------------
+// item-level frames-per-second helpers (R65–R66 item forms — the C
+// `obs_data_item_*_frames_per_second` set: the same object read/write as
+// the name-based forms, applied to the handle's item layers)
+// ---------------------------------------------------------------------------
+
+/// R65 item form: set the handle's item user layer to [`fps_object`].
+pub fn data_item_set_frames_per_second(it: &ObsDataItem, fps: (u32, u32), option: Option<&str>) {
+    data_item_set_obj(it, Some(&fps_object(fps, option)))
+}
+/// R65 item form: the default layer.
+pub fn data_item_set_default_frames_per_second(
+    it: &ObsDataItem,
+    fps: (u32, u32),
+    option: Option<&str>,
+) {
+    data_item_set_default_obj(it, Some(&fps_object(fps, option)))
+}
+/// R65 item form: the autoselect layer.
+pub fn data_item_set_autoselect_frames_per_second(
+    it: &ObsDataItem,
+    fps: (u32, u32),
+    option: Option<&str>,
+) {
+    data_item_set_autoselect_obj(it, Some(&fps_object(fps, option)))
+}
+
+/// R66 item form: read the handle's item effective object.
+pub fn data_item_get_frames_per_second(
+    it: &ObsDataItem,
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_item_get_obj(it).as_ref(), fps, option)
+}
+/// R66 item form: the item's default-layer object.
+pub fn data_item_get_default_frames_per_second(
+    it: &ObsDataItem,
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_item_get_default_obj(it).as_ref(), fps, option)
+}
+/// R66 item form: the item's autoselect-layer object.
+pub fn data_item_get_autoselect_frames_per_second(
+    it: &ObsDataItem,
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_item_get_autoselect_obj(it).as_ref(), fps, option)
 }
 
 #[cfg(test)]
@@ -1476,5 +1792,230 @@ mod tests {
         let defs2 = data_get_defaults(&src2);
         assert_eq!(data_get_int(&defs2, "i"), 2);
         let _ = data_newref(Some(&dst));
+    }
+
+    // P1-25.6: the public item has/unset wrappers (the C `obs_data_item_has_*`
+    // / `obs_data_item_unset_*` surface — S-014 R24/R30 item forms).
+    #[test]
+    fn r24_r30_item_has_unset_wrappers() {
+        let o = d();
+        data_set_string(&o, "k", "u");
+        data_set_default_int(&o, "k", 1); // ignored: the item is a string (R11)
+        data_set_autoselect_bool(&o, "k2", true);
+        let it = crate::model::data_item_byname(&o, "k").expect("item");
+        assert!(data_item_has_user_value(&it));
+        assert!(!data_item_has_default_value(&it));
+        assert!(!data_item_has_autoselect_value(&it));
+        data_item_unset_user_value(&it);
+        assert!(!data_item_has_user_value(&it));
+        data_set_string(&o, "k", "u2");
+        let it = crate::model::data_item_byname(&o, "k").expect("item");
+        data_item_unset_user_value(&it);
+        assert!(
+            crate::model::data_find(&o, "k").is_some(),
+            "the shell stays (R30)"
+        );
+        let it2 = crate::model::data_item_byname(&o, "k2").expect("item2");
+        assert!(data_item_has_autoselect_value(&it2));
+        data_item_unset_autoselect_value(&it2);
+        assert!(!data_item_has_autoselect_value(&it2));
+        // a NULL-handle-free item: has/unset on a missing name are the
+        // name-based no-ops (the item form takes no name)
+        let it3 = crate::model::data_item_byname(&o, "nosuch");
+        assert!(it3.is_none());
+    }
+
+    // P1-25.6: the fps default/autoselect name getters + the item fps set
+    // (the C `obs_data_get_default/autoselect_frames_per_second` and
+    // `obs_data_item_*_frames_per_second` surface — S-014 R65–R66).
+    #[test]
+    fn r65_r66_layer_and_item_fps_forms() {
+        let o = d();
+        data_set_default_frames_per_second(&o, "d", (60, 1), None);
+        data_set_autoselect_frames_per_second(&o, "a", (24, 1), None);
+        let mut f = (7, 7);
+        let mut opt = FpsOption::Unset;
+        assert!(data_get_default_frames_per_second(
+            &o,
+            "d",
+            Some(&mut f),
+            &mut opt
+        ));
+        assert_eq!(f, (60, 1));
+        assert_eq!(opt, FpsOption::Unset);
+        // the effective getter sees the default too (no user layer)
+        let mut f2 = (7, 7);
+        assert!(data_get_frames_per_second(
+            &o,
+            "d",
+            Some(&mut f2),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(f2, (60, 1));
+        let mut f3 = (7, 7);
+        assert!(data_get_autoselect_frames_per_second(
+            &o,
+            "a",
+            Some(&mut f3),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(f3, (24, 1));
+        // a user value wins over the default (R42)
+        data_set_frames_per_second(&o, "d", (30, 1), None);
+        let mut f4 = (7, 7);
+        assert!(data_get_frames_per_second(
+            &o,
+            "d",
+            Some(&mut f4),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(f4, (30, 1));
+        // the default getter still reads the default layer
+        let mut f5 = (7, 7);
+        assert!(data_get_default_frames_per_second(
+            &o,
+            "d",
+            Some(&mut f5),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(f5, (60, 1));
+        // option forms
+        data_set_default_frames_per_second(&o, "d2", (0, 0), Some("none"));
+        let mut opt2 = FpsOption::Unset;
+        assert!(data_get_default_frames_per_second(
+            &o, "d2", None, &mut opt2
+        ));
+        assert_eq!(opt2, FpsOption::Value("none".to_string()));
+
+        // the item forms: set/get through a held handle, all three layers
+        let it = crate::model::data_item_byname(&o, "d").expect("item");
+        data_item_set_frames_per_second(&it, (25, 1), None);
+        let mut fi = (7, 7);
+        assert!(data_item_get_frames_per_second(
+            &it,
+            Some(&mut fi),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(fi, (25, 1));
+        data_item_set_default_frames_per_second(&it, (50, 1), None);
+        let mut fid = (7, 7);
+        assert!(data_item_get_default_frames_per_second(
+            &it,
+            Some(&mut fid),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(fid, (50, 1));
+        data_item_set_autoselect_frames_per_second(&it, (1, 1), Some("x"));
+        let mut fia = (7, 7);
+        let mut opti = FpsOption::Unset;
+        assert!(data_item_get_autoselect_frames_per_second(
+            &it,
+            Some(&mut fia),
+            &mut opti
+        ));
+        assert_eq!(opti, FpsOption::Value("x".to_string()));
+        // the item's effective read sees the user layer (25/1)
+        let mut fie = (7, 7);
+        assert!(data_item_get_frames_per_second(
+            &it,
+            Some(&mut fie),
+            &mut FpsOption::NotRequested
+        ));
+        assert_eq!(fie, (25, 1));
+    }
+
+    // Swap-gate regression (vector 08-item-api, S-014 R42): the plain item
+    // getters read the EFFECTIVE value (user, else default, else
+    // autoselect — the C `get_item_data` reads the first non-empty region);
+    // the port read the user layer only and diverged in swap mode.
+    #[test]
+    fn item_getters_read_the_effective_value() {
+        let o = d();
+        data_set_bool(&o, "k", true);
+        data_set_default_bool(&o, "k", false);
+        data_set_autoselect_bool(&o, "k", true);
+        let it = crate::model::data_item_byname(&o, "k").expect("item");
+        assert!(data_item_get_bool(&it), "the user layer wins");
+        data_item_unset_user_value(&it);
+        assert!(!data_item_get_bool(&it), "the default layer (false)");
+        data_item_unset_default_value(&it);
+        assert!(
+            data_item_get_bool(&it),
+            "the autoselect layer (true) — the 08 vector's divergence"
+        );
+        // the same for the other kinds
+        data_set_string(&o, "s", "u");
+        data_set_default_string(&o, "s", "d");
+        let it2 = crate::model::data_item_byname(&o, "s").expect("item2");
+        assert_eq!(data_item_get_string(&it2), "u");
+        data_item_unset_user_value(&it2);
+        assert_eq!(data_item_get_string(&it2), "d");
+        data_set_int(&o, "i", 1);
+        data_set_default_double(&o, "i", 2.5);
+        let it3 = crate::model::data_item_byname(&o, "i").expect("item3");
+        assert_eq!(data_item_get_int(&it3), 1);
+        data_item_unset_user_value(&it3);
+        assert_eq!(data_item_get_double(&it3), 2.5, "the default double");
+        // obj/array
+        let child = d();
+        data_set_obj(&o, "ob", Some(&child));
+        let it4 = crate::model::data_item_byname(&o, "ob").expect("item4");
+        assert!(data_item_get_obj(&it4).is_some());
+        data_item_unset_user_value(&it4);
+        assert!(data_item_get_obj(&it4).is_none(), "no default object");
+        let ar = ObsDataArray::create();
+        data_set_array(&o, "ar", Some(&ar));
+        let it5 = crate::model::data_item_byname(&o, "ar").expect("item5");
+        assert!(data_item_get_array(&it5).is_some());
+    }
+
+    // The byte-exact forms (S-014 §3.1 / Q5 — the 12-json-write `bad`
+    // object shape): invalid UTF-8 names/values round-trip as raw bytes and
+    // the JSON writer omits the members (Q5).
+    #[test]
+    fn byte_exact_set_get_roundtrip_and_q5() {
+        let o = d();
+        data_set_int(&o, "a", 1);
+        data_set_string_bytes(&o, b"badval", b"\xff");
+        data_set_int_bytes(&o, b"k\xff", 1);
+        assert_eq!(data_get_string_bytes(&o, b"badval").unwrap(), b"\xff");
+        assert!(crate::model::data_find_bytes(&o, b"k\xff").is_some());
+        assert!(data_get_string_bytes(&o, b"nosuch").is_none());
+        // the JSON writer omits the invalid members (Q5) — only "a" survives
+        assert_eq!(crate::io::data_get_json(&o), "{\"a\":1}");
+        // the &str API reads them lossily
+        assert_eq!(data_get_string(&o, "badval"), "\u{fffd}");
+        // the item forms
+        let it = crate::model::data_item_byname(&o, "badval").expect("item");
+        assert_eq!(data_item_get_string_bytes(&it).unwrap(), b"\xff");
+        data_item_set_string_bytes(&it, b"\xe2\x82");
+        assert_eq!(data_item_get_string_bytes(&it).unwrap(), b"\xe2\x82");
+        assert_eq!(data_item_get_name_bytes(&it), b"badval");
+        // the default/autoselect layers
+        data_set_default_string_bytes(&o, b"dv", b"\xc0\x80");
+        assert_eq!(
+            data_get_default_string_bytes(&o, b"dv").unwrap(),
+            b"\xc0\x80"
+        );
+        data_set_autoselect_string_bytes(&o, b"av", b"\xed\xa0\x80");
+        assert_eq!(
+            data_get_autoselect_string_bytes(&o, b"av").unwrap(),
+            b"\xed\xa0\x80"
+        );
+        let it2 = crate::model::data_item_byname(&o, "dv").expect("item2");
+        assert_eq!(
+            data_item_get_default_string_bytes(&it2).unwrap(),
+            b"\xc0\x80"
+        );
+        assert_eq!(
+            data_item_get_string_bytes(&it2).unwrap(),
+            b"\xc0\x80",
+            "the effective getter falls back to the default layer (R42)"
+        );
+        let it3 = crate::model::data_item_byname(&o, "av").expect("item3");
+        assert_eq!(
+            data_item_get_autoselect_string_bytes(&it3).unwrap(),
+            b"\xed\xa0\x80"
+        );
     }
 }
