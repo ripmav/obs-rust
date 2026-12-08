@@ -22,8 +22,10 @@
 //! the corrupted reference texts are documented there (open question 2,
 //! fixed branch per P1-09.3).
 //!
-//! Platform-neutral: on Windows the save output is preceded by the
-//! `EF BB BF` BOM (spec §4.2); the platform layer applies it.
+//! Platform-neutral; the one platform split is the save BOM — on
+//! Windows the save output is preceded by the `EF BB BF` BOM (spec
+//! §4.2), applied in `save_to` (the only place that owns the write).
+//! The reader strips a leading BOM on every platform.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -95,68 +97,145 @@ fn unescape(value: &str) -> String {
 
 /// Split a config text into lines: `\n`, `\r\n` and `\r` all end a line
 /// (S-007 §4.1.5).
-fn split_lines(text: &str) -> Vec<&str> {
-    text.split(['\n', '\r']).collect()
-}
-
-/// S-007 §4.1: parse `text` into `sections`. A leading UTF-8 BOM
-/// (`EF BB BF` at offset 0) is removed first; nothing else is touched.
-/// Invalid UTF-8 is passed through as U+FFFD (the spec leaves this
-/// uncharacterised; the C reference keeps raw bytes, which a Rust
+/// S-007 §4.1: parse `text` into `sections` — a token-by-token port of
+/// the C reference's `parse_config_data` / `config_parse_section` /
+/// `config_parse_string` over the base lexer (S-003: character-class
+/// runs; whitespace tokens are returned, not skipped). A leading UTF-8
+/// BOM (`EF BB BF` at offset 0) is removed first; nothing else is
+/// touched. Invalid UTF-8 is passed through as U+FFFD (the spec leaves
+/// this uncharacterised; the C reference keeps raw bytes, which a Rust
 /// `String` cannot represent). NUL bytes are kept.
+///
+/// The token model (not line-based): a section header is a `[` token;
+/// its name is the tokens up to a `]` token or a newline (a newline
+/// keeps the name collected so far); **the parse then continues after
+/// the `]` on the same line** — an item (`name=value`) after a header
+/// belongs to that section, and a second `[` starts the next section
+/// (vector `11-line-endings-and-escapes`: `[A][B]\nk=1`).
 fn parse_into(text: &str, sections: &mut Vec<Section>) {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let lines = split_lines(text);
-    let mut i = 0usize;
+    let mut t = Tok {
+        text: text.as_bytes(),
+        offset: 0,
+    };
     loop {
-        // top level: skip whitespace-only lines (space, tab, newlines)
-        while i < lines.len() && lines[i].trim_matches([' ', '\t']).is_empty() {
-            i += 1;
-        }
-        if i >= lines.len() {
-            break;
-        }
-        let line = lines[i];
-        i += 1;
-        let trimmed = line.trim_start_matches([' ', '\t']);
-        if !trimmed.starts_with('[') {
-            continue; // rest of the line is ignored
-        }
-        // section header: after `[` up to `]` or end of line (Q-5: a
-        // header missing `]` still creates the section from the text)
-        let after = &trimmed[1..];
-        let name = match after.find(']') {
-            Some(p) => after[..p].to_string(),
-            None => after.to_string(),
+        let Some((ty, tok)) = t.next() else {
+            return;
         };
+        if ty == crate::lexer::BaseTokenType::Whitespace {
+            continue;
+        }
+        if tok[0] != b'[' {
+            // top-level junk: discard to the newline token
+            skip_to_newline(&mut t);
+            continue;
+        }
+        // header: name = the tokens up to the `]` token (or a newline,
+        // which keeps the name collected so far, Q-5)
+        let mut name = Vec::new();
+        parse_string(&mut t, &mut name, b']');
         if name.is_empty() {
-            break; // `[]` stops parsing entirely (R-D3)
+            return; // `[]` / `[` alone stops parsing entirely (R-D3)
         }
         let mut section = Section {
-            name,
+            name: String::from_utf8_lossy(&name).into_owned(),
             items: vec![],
         };
-        // body: until the next line whose first non-white char is `[`
-        while i < lines.len() {
-            let t = lines[i].trim_start_matches([' ', '\t']);
-            if t.starts_with('[') {
-                break;
-            }
-            i += 1;
-            if t.is_empty() || t.starts_with('#') {
-                continue;
-            }
-            let eq = match t.find('=') {
-                Some(p) if p > 0 => p, // name would start with `=` -> ignore
-                _ => continue,         // no `=` before end -> ignore
-            };
-            // name: up to the first `=` (trailing whitespace kept, Q-4);
-            // value: after the `=` to end of line (whitespace kept, Q-4)
-            let name = t[..eq].to_string();
-            let value = unescape(&t[eq + 1..]);
-            section.items.push(Item { name, value });
-        }
+        parse_section(&mut t, &mut section);
         sections.push(section);
+    }
+}
+
+/// A base-lexer cursor (the C `struct lexer` over a Rust buffer,
+/// PARSE_WHITESPACE mode).
+struct Tok<'a> {
+    text: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> Tok<'a> {
+    /// The next base token (its class and bytes), `None` at the end.
+    fn next(&mut self) -> Option<(crate::lexer::BaseTokenType, &'a [u8])> {
+        let mut start = None;
+        let mut ty = crate::lexer::BaseTokenType::None;
+        if crate::lexer::basetoken_next(self.text, &mut self.offset, &mut start, &mut ty, false) {
+            let s = start?;
+            Some((ty, &self.text[s..self.offset]))
+        } else {
+            None
+        }
+    }
+
+    /// `lex->offset--` — re-present the current one-character `[` token
+    /// to the caller (the C backstep in `config_parse_section`).
+    fn back_one(&mut self) {
+        self.offset -= 1;
+    }
+}
+
+/// Consume tokens until (and including) a newline token; stop at the
+/// end of the text. (The C `do { getbasetoken } while (!is_newline)`
+/// skips, with the token already in hand.)
+fn skip_to_newline(t: &mut Tok) {
+    while let Some((_, tok)) = t.next() {
+        if crate::lexer::is_newline(tok[0]) {
+            return;
+        }
+    }
+}
+
+/// C `config_parse_string(lex, ref, end)`: append the tokens to `out`
+/// until a token whose first byte is `end` (success) or a newline token
+/// (failure); with `end == 0` a newline token ends a value successfully.
+/// At the end of the text the result is `end != 0` (C keeps the
+/// collected text: an unterminated name/section at EOF is complete, an
+/// unterminated value is not).
+fn parse_string(t: &mut Tok, out: &mut Vec<u8>, end: u8) -> bool {
+    while let Some((_ty, tok)) = t.next() {
+        if end != 0 {
+            if tok[0] == end {
+                return true;
+            }
+            if crate::lexer::is_newline(tok[0]) {
+                return false;
+            }
+        } else if crate::lexer::is_newline(tok[0]) {
+            return true;
+        }
+        out.extend_from_slice(tok);
+    }
+    end != 0
+}
+
+/// C `config_parse_section`: the items of `section`, until a new `[`
+/// (backstepped for the caller), a `#` comment line, or the end of the
+/// text. Whitespace tokens are skipped. A `#` token skips to the newline
+/// token (inclusive). An item is `name=value`: the name is the current
+/// token plus the tokens up to a `=` token (a newline before any `=`
+/// discards the item); the value is the rest of the line.
+fn parse_section(t: &mut Tok, section: &mut Section) {
+    while let Some((ty, tok)) = t.next() {
+        if ty == crate::lexer::BaseTokenType::Whitespace {
+            continue;
+        }
+        if ty == crate::lexer::BaseTokenType::Other && tok[0] == b'#' {
+            skip_to_newline(t);
+            continue;
+        }
+        if ty == crate::lexer::BaseTokenType::Other && tok[0] == b'[' {
+            t.back_one();
+            return;
+        }
+        let mut name = tok.to_vec();
+        if !parse_string(t, &mut name, b'=') {
+            continue;
+        }
+        let mut value = Vec::new();
+        parse_string(t, &mut value, 0);
+        section.items.push(Item {
+            name: String::from_utf8_lossy(&name).into_owned(),
+            value: unescape(&String::from_utf8_lossy(&value)),
+        });
     }
 }
 
@@ -188,10 +267,13 @@ pub fn config_create(file: &Path) -> Option<Box<Config>> {
 }
 
 /// S-007-R02 `config_open(&c, file, open_type)`:
-/// - file missing: `EXISTING` -> `CONFIG_FILENOTFOUND` (config stays
-///   unset); `ALWAYS` -> the file is created empty and an empty config
-///   is returned.
-/// - file exists: it is parsed into the **user** map (an empty or
+/// - the file cannot be opened: `EXISTING` -> `CONFIG_FILENOTFOUND`
+///   (config stays unset); `ALWAYS` -> the file is created and an
+///   empty config is returned, `CONFIG_FILENOTFOUND` if the create
+///   fails too (C parity: `config_parse_file` maps *every* open
+///   failure to FILENOTFOUND, not just a missing file, and ALWAYS
+///   retries with a create).
+/// - file readable: it is parsed into the **user** map (an empty or
 ///   BOM-only file opens with zero sections).
 pub fn config_open(out: &mut Option<Box<Config>>, file: &Path, open_type: ConfigOpenType) -> i32 {
     if out.is_some() {
@@ -205,7 +287,10 @@ pub fn config_open(out: &mut Option<Box<Config>>, file: &Path, open_type: Config
             *out = Some(Box::new(config));
             CONFIG_SUCCESS
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        // C parity (`config_parse_file`): *every* open failure maps to
+        // FILENOTFOUND (missing, unreadable, EROFS, …); ALWAYS retries
+        // with a create (C's `os_fopen(file, "w+")` fallback).
+        Err(_) => {
             if open_type == ConfigOpenType::Always {
                 match fs::write(file, []) {
                     Ok(()) => {
@@ -215,13 +300,12 @@ pub fn config_open(out: &mut Option<Box<Config>>, file: &Path, open_type: Config
                         }));
                         CONFIG_SUCCESS
                     }
-                    Err(_) => CONFIG_ERROR,
+                    Err(_) => CONFIG_FILENOTFOUND,
                 }
             } else {
                 CONFIG_FILENOTFOUND
             }
         }
-        Err(_) => CONFIG_ERROR,
     }
 }
 
@@ -241,15 +325,17 @@ pub fn config_open_string(out: &mut Option<Box<Config>>, text: &str) -> i32 {
 /// S-007-R03 `config_open_defaults(c, file)`: parses `file` into the
 /// **defaults** map, adding to what is there (repeated calls accumulate;
 /// the later definition of a key wins). Missing file ->
-/// `CONFIG_FILENOTFOUND`. It does not create user values.
+/// `CONFIG_FILENOTFOUND` (C parity: every open failure). It does not
+/// create user values.
 pub fn config_open_defaults(config: &mut Config, file: &Path) -> i32 {
     match read_config_file(file) {
         Ok(text) => {
             parse_into(&text, &mut config.defaults);
             CONFIG_SUCCESS
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => CONFIG_FILENOTFOUND,
-        Err(_) => CONFIG_ERROR,
+        // C parity (`config_parse_file`): every open failure maps to
+        // FILENOTFOUND.
+        Err(_) => CONFIG_FILENOTFOUND,
     }
 }
 
@@ -725,20 +811,30 @@ fn render_user(config: &Config) -> String {
 /// Write `config` to `path` (S-007-R04 semantics on a chosen path):
 /// `CONFIG_FILENOTFOUND` if the file cannot be opened for writing;
 /// Q-2: an empty config truncates the file to zero bytes and returns
-/// `CONFIG_ERROR`.
+/// `CONFIG_ERROR`. The Windows BOM (§4.2) is applied here, the only
+/// place that owns the write.
 fn save_to(config: &Config, path: &Path) -> i32 {
     use std::io::Write;
     let mut file = match fs::File::create(path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return CONFIG_FILENOTFOUND,
-        Err(_) => return CONFIG_ERROR,
+        // C parity (`config_save`): *every* open failure maps to
+        // FILENOTFOUND (missing parent, read-only dir, EROFS, …).
+        Err(_) => return CONFIG_FILENOTFOUND,
     };
     if config.user.is_empty() {
         // Q-2: the file is truncated (File::create already did that)
         // and the save of a zero-length config fails
         return CONFIG_ERROR;
     }
-    match file.write_all(render_user(config).as_bytes()) {
+    let rendered = render_user(config);
+    // §4.2: Windows only — the content is preceded by the BOM (the C
+    // reference does the same under _WIN32; the reader strips it). The
+    // `vec` is built on every platform so `mut` stays used.
+    let mut bytes = vec![];
+    #[cfg(windows)]
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(rendered.as_bytes());
+    match file.write_all(&bytes) {
         Ok(()) => CONFIG_SUCCESS,
         Err(_) => CONFIG_ERROR,
     }
@@ -773,8 +869,12 @@ pub fn config_save_safe(config: &Config, temp_ext: &str, backup_ext: &str) -> i3
         return CONFIG_ERROR;
     }
     let temp = join_ext(file, temp_ext);
-    if save_to(config, &temp) != CONFIG_SUCCESS {
-        return CONFIG_ERROR;
+    // P1-09.5 (a): propagate the temp write's error (C parity, R05
+    // "return its error" — a temp path that cannot be opened for
+    // writing returns CONFIG_FILENOTFOUND, not a flat CONFIG_ERROR).
+    let rc = save_to(config, &temp);
+    if rc != CONFIG_SUCCESS {
+        return rc;
     }
     let backup = if backup_ext.is_empty() {
         None
@@ -1240,6 +1340,17 @@ mod tests {
         d
     }
 
+    /// The bytes `save_to` writes on this platform: C (and the crate)
+    /// precede the content with a UTF-8 BOM on Windows (spec §4.2).
+    /// `read_to_string` keeps the BOM as a leading `\u{feff}`.
+    fn saved(content: &str) -> String {
+        if cfg!(windows) {
+            format!("\u{feff}{content}")
+        } else {
+            content.to_string()
+        }
+    }
+
     #[test]
     #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
     fn save_format() {
@@ -1253,7 +1364,7 @@ mod tests {
         assert_eq!(config_save(&c), CONFIG_SUCCESS);
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
-            "[A]\nX=2\n\n[B]\nZ=1\n\n[C]\nNew=n\n"
+            saved("[A]\nX=2\n\n[B]\nZ=1\n\n[C]\nNew=n\n")
         );
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -1335,7 +1446,7 @@ mod tests {
         // both duplicate sections stay in the file (Q-1)
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
-            "[A]\nK=1\n\n[A]\nK=2\n"
+            saved("[A]\nK=1\n\n[A]\nK=2\n")
         );
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -1352,7 +1463,7 @@ mod tests {
         let mut c = open("[S]\nA=1\n");
         c.file = Some(f.clone());
         assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_SUCCESS);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[S]\nA=1\n");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), saved("[S]\nA=1\n"));
         assert_eq!(
             std::fs::read_to_string(d.join("app.ini.bak")).unwrap(),
             "previous\n"
@@ -1377,7 +1488,7 @@ mod tests {
         let mut c = open("[S]\nA=1\n");
         c.file = Some(f.clone());
         assert_eq!(config_save_safe(&c, "tmp", ""), CONFIG_SUCCESS);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[S]\nA=1\n");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), saved("[S]\nA=1\n"));
         assert!(!d.join("new.ini.bak").exists());
         assert!(!d.join("new.ini.tmp").exists());
         std::fs::remove_dir_all(&d).unwrap();
@@ -1401,7 +1512,8 @@ mod tests {
         assert!(temp.exists());
         // completing the swap
         assert_eq!(os_safe_replace(&f, &temp, Some(&join_ext(&f, "bak"))), 0);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[S]\nA=1\n");
+        // the temp was written by save_to -> the BOM rides along on Windows
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), saved("[S]\nA=1\n"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1419,6 +1531,78 @@ mod tests {
         // without a file bound it fails too
         let c = open("[S]\nA=1\n");
         assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_ERROR);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn save_safe_temp_write_error_propagates() {
+        // P1-09.5 (a): the temp write's FILENOTFOUND (missing parent
+        // directory) is returned, not squashed to CONFIG_ERROR (C
+        // parity, R05 "return its error")
+        let d = temp_dir("safe_parent");
+        let f = d.join("app.ini");
+        let mut c = open("[S]\nA=1\n");
+        c.file = Some(f);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_FILENOTFOUND);
+    }
+
+    #[test]
+    #[cfg(unix)] // chmod-based: the host is POSIX and the tests run unprivileged
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn open_and_save_unopenable_path_maps_filenotfound() {
+        // C parity (bug review round 1): every open failure maps to
+        // CONFIG_FILENOTFOUND, not just ENOENT — a read-only target
+        // directory (EACCES) and a read-only target file included
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp_dir("unopenable");
+        let ro = d.join("ro");
+        // self-healing setup (bug review round 2): a failed/panicked prior
+        // run leaves `ro` (mode 555) behind and a plain create_dir would
+        // then panic with AlreadyExists on every subsequent run
+        let _ = std::fs::remove_dir_all(&ro);
+        std::fs::create_dir(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let f = ro.join("a.ini");
+
+        // R04: save into a read-only dir -> FILENOTFOUND (was ERROR)
+        let mut c = open("[S]\nA=1\n");
+        c.file = Some(f.clone());
+        assert_eq!(config_save(&c), CONFIG_FILENOTFOUND);
+        // R05: the temp write sits in the same dir
+        assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_FILENOTFOUND);
+        // R02: ALWAYS open — the read fails and the create fallback
+        // fails too -> FILENOTFOUND
+        let mut out: Option<Box<Config>> = None;
+        assert_eq!(
+            config_open(&mut out, &f, ConfigOpenType::Always),
+            CONFIG_FILENOTFOUND
+        );
+        assert!(out.is_none());
+        // R02: ALWAYS on an empty path (both opens fail) -> FILENOTFOUND
+        let mut out: Option<Box<Config>> = None;
+        assert_eq!(
+            config_open(&mut out, std::path::Path::new(""), ConfigOpenType::Always),
+            CONFIG_FILENOTFOUND
+        );
+        assert!(out.is_none());
+        // R03: defaults open on an unreadable file -> FILENOTFOUND
+        let mut c = open("[S]\n");
+        assert_eq!(config_open_defaults(&mut c, &f), CONFIG_FILENOTFOUND);
+
+        // R04: save over a read-only file -> FILENOTFOUND
+        let rofile = d.join("rofile.ini");
+        // self-healing: a leftover mode-444 file would make write() panic
+        let _ = std::fs::remove_file(&rofile);
+        std::fs::write(&rofile, "[S]\n").unwrap();
+        std::fs::set_permissions(&rofile, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut c = open("[S]\nA=2\n");
+        c.file = Some(rofile.clone());
+        assert_eq!(config_save(&c), CONFIG_FILENOTFOUND);
+        std::fs::set_permissions(&rofile, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

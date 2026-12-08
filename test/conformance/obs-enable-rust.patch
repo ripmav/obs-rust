@@ -66,10 +66,15 @@ WP-43 (P1-27.6) extends the swap set with obs-properties.c (S-015, the
 crates/obs-ffi/src/abi_properties.rs over the crates/obs-properties port;
 obs-data.c and the rest of graphics stay C in both builds).
 
+WP-43 (P1-09.5) extends the swap set with util/config-file.c (S-007 —
+the 32 config_t EXPORT symbols come from the Rust staticlib via the
+config bridge in crates/obs-ffi/src/abi_config.rs; config-file.h stays
+the C header).
+
 Assisted-by: Qwen3.8-27B (off) via pi
 ---
 diff --git a/libobs/CMakeLists.txt b/libobs/CMakeLists.txt
-index 71459cb..f0b7472 100644
+index 71459cb..f4cc938 100644
 --- a/libobs/CMakeLists.txt
 +++ b/libobs/CMakeLists.txt
 @@ -9,6 +9,14 @@ endif()
@@ -131,7 +136,8 @@ index 71459cb..f0b7472 100644
 -    util/cf-parser.c
 +    $<$<NOT:$<BOOL:${OBS_ENABLE_RUST}>>:util/cf-parser.c>
      util/cf-parser.h
-     util/config-file.c
+-    util/config-file.c
++    $<$<NOT:$<BOOL:${OBS_ENABLE_RUST}>>:util/config-file.c>
      util/config-file.h
 -    util/crc32.c
 +    $<$<NOT:$<BOOL:${OBS_ENABLE_RUST}>>:util/crc32.c>

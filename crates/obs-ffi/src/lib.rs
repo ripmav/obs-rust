@@ -34,8 +34,11 @@ pub mod abi_bmem;
 pub mod abi_cf_lexer;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_cf_parser;
+// P1-09.5 (WP-43): the config-file exports (S-007).
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_common;
+#[cfg(any(test, feature = "c-swap"))]
+pub mod abi_config;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_crc32;
 // P1-21.3/21.4 (WP-43): the declaration parser export (S-003).
@@ -198,15 +201,20 @@ pub unsafe fn base_set_crash_handler(handler: CrashHandler, param: *mut c_void) 
     }
 }
 
+/// The C log handler is process-global (installed through the C
+/// `base_set_log_handler`); every test module that installs, captures,
+/// or restores it serializes on this one crate-wide lock (W9 fence —
+/// the fence must cover the whole install/capture/restore window
+/// across modules, so the lock lives here, not in each module's test
+/// scope).
+#[cfg(test)]
+pub(crate) static LOG_HANDLER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::CStr;
     use std::sync::Mutex;
-
-    // The log handler is process-global; serialize the in-process handler
-    // tests on it (W9 fence pattern).
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     static CAP: Mutex<Option<(c_int, String, usize)>> = Mutex::new(None);
 
@@ -236,7 +244,7 @@ mod tests {
     // for the Rust path), the param round-trips, NULL reinstalls the default
     #[test]
     fn r21_r22_handler_roundtrip() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
         let mut sentinel = 0u8;
         // SAFETY: the C log-handler setter; `capture` is a valid C function pointer for the process lifetime (test).
         unsafe { base_set_log_handler(Some(capture), &mut sentinel as *mut _ as *mut c_void) };
@@ -267,7 +275,7 @@ mod tests {
     // caveat is C behaviour, not asserted)
     #[test]
     fn blog_wrapper_formats() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
         let mut sentinel = 0u8;
         // SAFETY: the C log-handler setter; `capture` is a valid C function pointer for the process lifetime (test).
         unsafe { base_set_log_handler(Some(capture), &mut sentinel as *mut _ as *mut c_void) };
