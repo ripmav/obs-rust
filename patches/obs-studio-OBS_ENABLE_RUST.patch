@@ -61,10 +61,15 @@ offsets and index hashes updated; the swap set is unchanged). The
 nightly workflow (test/conformance/nightly.sh) applies this patch to the
 tag on every run as the patch-drift signal.
 
+WP-43 (P1-27.6) extends the swap set with obs-properties.c (S-015, the
+109 EXPORT symbols come from the Rust staticlib — the properties bridge
+crates/obs-ffi/src/abi_properties.rs over the crates/obs-properties port;
+obs-data.c and the rest of graphics stay C in both builds).
+
 Assisted-by: Qwen3.8-27B (off) via pi
 ---
 diff --git a/libobs/CMakeLists.txt b/libobs/CMakeLists.txt
-index 71459cb..00fbf8b 100644
+index 71459cb..f0b7472 100644
 --- a/libobs/CMakeLists.txt
 +++ b/libobs/CMakeLists.txt
 @@ -9,6 +9,14 @@ endif()
@@ -91,6 +96,15 @@ index 71459cb..00fbf8b 100644
      obs-hotkey.c
      obs-hotkey.h
      obs-hotkeys.h
+@@ -65,7 +73,7 @@ target_sources(
+     obs-output-delay.c
+     obs-output.c
+     obs-output.h
+-    obs-properties.c
++    $<$<NOT:$<BOOL:${OBS_ENABLE_RUST}>>:obs-properties.c>
+     obs-properties.h
+     obs-scene.c
+     obs-scene.h
 @@ -86,33 +94,34 @@ target_sources(
  target_sources(
    libobs

@@ -229,6 +229,18 @@ pub struct ObsProperties {
     pub(crate) inner: ContainerRc,
 }
 
+impl ObsProperties {
+    /// Stable identity of this container (S-015 §3.3): the address of the
+    /// `Rc` allocation. Two handles name the same container iff their
+    /// `as_ptr` values are equal; the value is stable for the container's
+    /// lifetime. The FFI layer uses it as the `obs_properties_t *` value
+    /// it hands out (pointer-stability contract, one allocation per
+    /// container).
+    pub fn as_ptr(&self) -> usize {
+        Rc::as_ptr(&self.inner) as usize
+    }
+}
+
 /// A property handle (the `obs_property_t` of the safe API).
 #[derive(Clone)]
 pub struct ObsProperty {
@@ -238,6 +250,14 @@ pub struct ObsProperty {
 impl ObsProperty {
     pub(crate) fn new(r: PropRc) -> Self {
         ObsProperty { inner: r }
+    }
+
+    /// Stable identity of this property (S-015 §3.3): the address of the
+    /// `Rc` allocation. The FFI layer uses it as the `obs_property_t *`
+    /// value it hands out (pointer-stability contract, one allocation per
+    /// property).
+    pub fn as_ptr(&self) -> usize {
+        Rc::as_ptr(&self.inner) as usize
     }
 
     /// Pointer stability (S-015 §3.3): two handles name the same property
