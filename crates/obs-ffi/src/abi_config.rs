@@ -1304,9 +1304,13 @@ mod tests {
             unsafe { config_save_safe(out, c("tmp").as_ptr(), c("bak").as_ptr()) },
             CONFIG_SUCCESS
         );
+        // the crate writes a UTF-8 BOM ahead of the content on Windows
+        // (spec §4.2, C parity) — the backup below is a raw rename and
+        // keeps the bytes the test wrote
+        let bom: &[u8] = if cfg!(windows) { b"\xEF\xBB\xBF" } else { b"" };
         assert_eq!(
             read_file(&f),
-            Some(b"[A]\nk=v2\n".to_vec()),
+            Some(bom.iter().chain(b"[A]\nk=v2\n").copied().collect()),
             "target holds the new content"
         );
         assert_eq!(

@@ -1340,6 +1340,17 @@ mod tests {
         d
     }
 
+    /// The bytes `save_to` writes on this platform: C (and the crate)
+    /// precede the content with a UTF-8 BOM on Windows (spec §4.2).
+    /// `read_to_string` keeps the BOM as a leading `\u{feff}`.
+    fn saved(content: &str) -> String {
+        if cfg!(windows) {
+            format!("\u{feff}{content}")
+        } else {
+            content.to_string()
+        }
+    }
+
     #[test]
     #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
     fn save_format() {
@@ -1353,7 +1364,7 @@ mod tests {
         assert_eq!(config_save(&c), CONFIG_SUCCESS);
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
-            "[A]\nX=2\n\n[B]\nZ=1\n\n[C]\nNew=n\n"
+            saved("[A]\nX=2\n\n[B]\nZ=1\n\n[C]\nNew=n\n")
         );
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -1435,7 +1446,7 @@ mod tests {
         // both duplicate sections stay in the file (Q-1)
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
-            "[A]\nK=1\n\n[A]\nK=2\n"
+            saved("[A]\nK=1\n\n[A]\nK=2\n")
         );
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -1452,7 +1463,7 @@ mod tests {
         let mut c = open("[S]\nA=1\n");
         c.file = Some(f.clone());
         assert_eq!(config_save_safe(&c, "tmp", "bak"), CONFIG_SUCCESS);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[S]\nA=1\n");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), saved("[S]\nA=1\n"));
         assert_eq!(
             std::fs::read_to_string(d.join("app.ini.bak")).unwrap(),
             "previous\n"
@@ -1477,7 +1488,7 @@ mod tests {
         let mut c = open("[S]\nA=1\n");
         c.file = Some(f.clone());
         assert_eq!(config_save_safe(&c, "tmp", ""), CONFIG_SUCCESS);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[S]\nA=1\n");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), saved("[S]\nA=1\n"));
         assert!(!d.join("new.ini.bak").exists());
         assert!(!d.join("new.ini.tmp").exists());
         std::fs::remove_dir_all(&d).unwrap();
@@ -1501,7 +1512,8 @@ mod tests {
         assert!(temp.exists());
         // completing the swap
         assert_eq!(os_safe_replace(&f, &temp, Some(&join_ext(&f, "bak"))), 0);
-        assert_eq!(std::fs::read_to_string(&f).unwrap(), "[S]\nA=1\n");
+        // the temp was written by save_to -> the BOM rides along on Windows
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), saved("[S]\nA=1\n"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
