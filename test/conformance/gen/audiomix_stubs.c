@@ -13,6 +13,17 @@
  *   - "abort" stubs for graphics / hotkeys / transitions / scenes that audio code never reaches.
  * Test tooling, not part of libobs.
  */
+
+/* P1-25.6 (PR #124): obs-data.c left the conformance build with the swap (the Rust
+ * staticlib now provides the 156 obs_data symbols), so this file's obs_data
+ * stand-ins collided with the staticlib at link time (multiple definition).
+ * The stand-ins win in BOTH modes: the runner hands out fake obs_data pointers
+ * that are not valid staticlib handles, so the staticlib's obs_data functions
+ * cannot read them. The #define mapping (before the #include) redirects both the
+ * obs-source.c calls and the definitions below to the fake_* names. */
+#define obs_data_create fake_obs_data_create
+#define obs_data_release fake_obs_data_release
+
 #include "obs-source.c"
 
 #include "audiomix_api.h"

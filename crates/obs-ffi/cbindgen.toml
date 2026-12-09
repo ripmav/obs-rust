@@ -98,10 +98,13 @@ exclude = [
     "obs_queue_task",
     "obs_source_get_last_async_ts",
     "obs_source_get_output_flags",
-    # abi_file_updater.rs — C services the bridge calls (obs-data.c,
-    # libcurl, the platform file API, base-logging.c, pthreads) and the
-    # file-local thread entry points (static in the C reference, declared
-    # locally by the conformance runner in swap mode).
+    # abi_file_updater.rs — C services the bridge calls (libcurl, the
+    # platform file API, base-logging.c, pthreads) and the file-local thread
+    # entry points (static in the C reference, declared locally by the
+    # conformance runner in swap mode). The obs-data imports carry the `_c`
+    # suffix since P1-25.6 (the abi_data bridge exports the bare names —
+    # the bmalloc_c precedent: an import and an export of the same name
+    # would duplicate in the generated header).
     "blog",
     "curl_easy_cleanup",
     "curl_easy_getinfo",
@@ -110,20 +113,21 @@ exclude = [
     "curl_easy_setopt",
     "curl_slist_append",
     "curl_slist_free_all",
-    "obs_data_addref",
-    "obs_data_array_count",
-    "obs_data_array_item",
-    "obs_data_create",
-    "obs_data_create_from_json",
-    "obs_data_create_from_json_file",
-    "obs_data_get_array",
-    "obs_data_get_int",
-    "obs_data_get_string",
-    "obs_data_release",
-    "obs_data_save_json",
-    "obs_data_set_string",
+    "obs_data_create_c",
+    "obs_data_array_count_c",
+    "obs_data_array_item_c",
+    "obs_data_create_from_json_c",
+    "obs_data_create_from_json_file_c",
+    "obs_data_get_array_c",
+    "obs_data_get_int_c",
+    "obs_data_get_string_c",
+    "obs_data_release_c",
+    "obs_data_addref_c",
+    "obs_data_save_json_c",
+    "obs_data_set_string_c",
     "os_copyfile",
     "os_mkdir",
+    "os_quick_read_utf8_file",
     "os_quick_write_utf8_file",
     "os_rename",
     "os_rmdir",

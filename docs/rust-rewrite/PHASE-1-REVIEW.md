@@ -403,24 +403,31 @@ rust-side regressions on a 9V45 runner without false-reds from toolchain
 drift. Remaining follow-up: pin the runner image / re-baseline per CPU
 model so the gate also measures on 7763 — booked with P1-16.4.
 
-**C. Full-bridge recipe wall (P1-06.2/.3, P1-07.4, P1-25.6).** These subtasks need a C file to join the swap set (`platform-nix.c` sleep, `platform.c` fs, `obs-data.c`), and each of those files' exported surface includes
+**C. Full-bridge recipe wall (P1-06.2/.3, P1-07.4).** These subtasks need a C file to join the swap set (`platform-nix.c` sleep, `platform.c` fs), and each of those files' exported surface includes
 unported or deliberately-C parts, so none can be excluded from the build
 as a whole: the ports exist, are tested, and are cbindgen-covered, but the
-conformance/ABI paths still run the C file in both builds. Two wall items
-closed 2026-12-07: `obs-properties.c` (P1-27.2/.3/.6, **ODD L101**) — the
-full 109-export `abi_properties` bridge landed — and `config-file.c`
-(P1-09.5, **ODD L102**) — the full 32-export `abi_config` bridge landed
-(the `config/` area runs Rust-backed since; the swap gate found one real
-port bug — the line-based `parse_into` silently dropped text after a
-header's `]` — fixed with the token-based rewrite). The 38-file swap set
-(all 9 graphics math files, all 4 callback files, 18 libobs/util files
+conformance/ABI paths still run the C file in both builds. Three wall items
+closed: `obs-properties.c` (P1-27.2/.3/.6, **ODD L101**, 2026-12-07) — the
+full 109-export `abi_properties` bridge landed —; `config-file.c`
+(P1-09.5, **ODD L102**, 2026-12-07) — the full 32-export `abi_config`
+bridge landed (the `config/` area runs Rust-backed since; the swap gate
+found one real port bug — the line-based `parse_into` silently dropped text
+after a header's `]` — fixed with the token-based rewrite); and `obs-data.c`
+(P1-25.6, **ODD L103**, 2026-12-08) — the full 156-export `abi_data` bridge
+landed (the `obsdata/` area runs Rust-backed since; the swap gate found one
+real port bug — the seven item getters read the user layer only instead of
+the effective value — fixed). The 39-file swap set
+(all 9 graphics math files, all 4 callback files, 19 libobs/util files
 incl. the serializers/lexers/bmem/dstr/task, pipe-posix, threading-posix,
 platform-nix-dbus, platform-nix-portal and **config-file.c**, the hotkey
-name map, 4 shared helpers, **obs-properties.c**) is what the swap
+name map, 4 shared helpers, **obs-properties.c**, **obs-data.c**) is what the swap
 conformance and the byte-identical ABI trace certify. Acceptable: the
-Phase-1 hot paths (math, signal, containers, properties, config-file I/O)
-are Rust-backed end-to-end; each remaining wall is a bounded, owned recipe
-(full obs-ffi bridge for that file), not a port gap.
+Phase-1 hot paths (math, signal, containers, properties, config-file I/O,
+data/JSON I/O) are Rust-backed end-to-end; the WP-43 full-bridge wall is
+closed for every leaf library the rewrite has ported — what remains of
+Finding C is the platform pair (P1-06.2/.3 `platform-nix.c` sleep, P1-07.4
+`platform.c` fs), each a bounded, owned recipe (full obs-ffi bridge for
+that file), not a port gap.
 
 **D. Verification-scope findings (P1-09.4, P1-20.3, P1-24.3).** P1-09.4:
 the P0-18 corpus holds no config files, so the byte-identical round trip
@@ -468,15 +475,15 @@ one by one against run 46130478940 (2026-11-28):
    golden regenerate-and-diff is green on Linux x86_64 only — the C
    reference build does not run on macOS/Windows in CI (P1-32.2, named
    gap).
-1. **Rust-backed util/math/data/signal — MET for util/math/signal,
-   PARTIAL for obs-data.** The swap build replaces 37 C files (all math,
+1. **Rust-backed util/math/data/signal — MET for util/math/signal/data.**
+   The swap build replaces 39 C files (all math,
    all signal, the util set, 4 shared helpers) with the Rust staticlib —
    swap conformance 534 ok and the ABI trace byte-identical (Linux).
    `config-file.c` and `obs-properties.c` joined the swap set 2026-12-07
    (ODD L102 / L101) — the `config/` and `props/` areas run Rust-backed
-   since. `obs-data.c` is ported and golden-green but not in the swap set
-   (Finding C) — its conformance area runs C-vs-C until the full-bridge
-   recipe lands.
+   since. `obs-data.c` joined the swap set 2026-12-08 (P1-25.6, ODD L103 —
+   the full 156-export `abi_data` bridge) — the `obsdata/` area runs
+   Rust-backed since (swap conformance 20/20, the trace byte-identical).
 
 The phase file's exit line ("all `libobs/util`, math, `callback` and
 `obs-data` code is served by Rust crates on all OSes; goldens, ABI test

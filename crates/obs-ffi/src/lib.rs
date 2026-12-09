@@ -79,6 +79,10 @@ pub mod abi_pipe;
 // P1-27.6 (WP-43): the obs-properties exports (S-015, 109 C symbols).
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_properties;
+// P1-25.6 (WP-43): the obs-data exports (S-014, 156 C symbols — the last
+// WP-43 full-bridge wall item).
+#[cfg(any(test, feature = "c-swap"))]
+pub mod abi_data;
 // P1-28.4 (WP-43): the hotkey key<->name map (S-024 M4).
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_hotkey_name_map;

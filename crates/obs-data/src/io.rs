@@ -11,7 +11,7 @@ use std::path::Path;
 
 use obs_util::os_fs::{os_file_exists, os_safe_replace};
 
-use crate::json::{self, Json};
+use crate::json::{self, Json, ParseError};
 use crate::model::{
     Layer, ObsData, ObsDataArray, Ty, Value, array_push_back, effective_value, set_layer_value,
 };
@@ -24,6 +24,24 @@ use crate::model::{
 /// when the file cannot be opened, or is empty / BOM-only. Invalid UTF-8
 /// is a documented deviation (a `String` cannot carry raw bytes; the FFI
 /// layer handles bytes directly).
+/// S-023-R57 raw form (the C `os_fread_utf8`): a leading UTF-8 BOM is
+/// stripped, an empty file reads as `None`, and NO UTF-8 validation happens
+/// (the C reads raw bytes; the JSON parser validates — the strict
+/// [`os_quick_read_utf8_file`] would reject a file the C reads and its
+/// parser then errors on, losing the C's parse-error log).
+pub fn os_quick_read_utf8_file_bytes(path: &str) -> Option<Vec<u8>> {
+    let b = fs::read(path).ok()?;
+    let b = if b.len() >= 3 && b[..3] == [0xEF, 0xBB, 0xBF] {
+        &b[3..]
+    } else {
+        &b[..]
+    };
+    if b.is_empty() {
+        return None;
+    }
+    Some(b.to_vec())
+}
+
 pub fn os_quick_read_utf8_file(path: &str) -> Option<String> {
     let b = fs::read(path).ok()?;
     let b = if b.len() >= 3 && b[..3] == [0xEF, 0xBB, 0xBF] {
@@ -61,6 +79,57 @@ fn ext_path(path: &str, ext: &str) -> String {
     }
 }
 
+/// The outcome of [`os_quick_write_utf8_file_safe`] (S-023-R60): which
+/// stage failed — the C reference logs the first two stages (LOG_ERROR
+/// "invalid temporary extension specified" / "failed to write to <temp>")
+/// and not the replace (the crate has no logger; the FFI layer wires the
+/// logs — the config bridge's precedent).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SafeWriteOutcome {
+    /// The replace succeeded.
+    Ok,
+    /// NULL/empty temp extension (C: LOG_ERROR, no write attempted).
+    InvalidTempExt,
+    /// The temp write failed (C: LOG_ERROR naming the temp path; the
+    /// payload carries it).
+    TempWriteFailed(String),
+    /// The replace failed (C: no log; the temp file stays).
+    ReplaceFailed,
+}
+
+/// S-023-R60: write `<path>.<temp_ext>` and replace the target, keeping
+/// the target as `<path>.<backup_ext>` when a non-empty backup extension
+/// is given; the outcome reports which stage failed (the C logs the first
+/// two, not the replace).
+pub fn os_quick_write_utf8_file_safe_ex(
+    path: &str,
+    data: &[u8],
+    marker: bool,
+    temp_ext: Option<&str>,
+    backup_ext: Option<&str>,
+) -> SafeWriteOutcome {
+    let Some(temp_ext) = temp_ext.filter(|e| !e.is_empty()) else {
+        return SafeWriteOutcome::InvalidTempExt;
+    };
+    let temp = ext_path(path, temp_ext);
+    if !os_quick_write_utf8_file(&temp, data, marker) {
+        return SafeWriteOutcome::TempWriteFailed(temp);
+    }
+    let backup = backup_ext
+        .filter(|e| !e.is_empty())
+        .map(|e| ext_path(path, e));
+    if os_safe_replace(
+        Path::new(path),
+        Path::new(&temp),
+        backup.as_deref().map(Path::new),
+    ) == 0
+    {
+        SafeWriteOutcome::Ok
+    } else {
+        SafeWriteOutcome::ReplaceFailed
+    }
+}
+
 /// S-023-R60: write `<path>.<temp_ext>` and replace the target, keeping
 /// the target as `<path>.<backup_ext>` when a non-empty backup extension
 /// is given. `false` for a NULL/empty temp extension (a LOG_ERROR in C)
@@ -72,21 +141,10 @@ pub fn os_quick_write_utf8_file_safe(
     temp_ext: Option<&str>,
     backup_ext: Option<&str>,
 ) -> bool {
-    let Some(temp_ext) = temp_ext.filter(|e| !e.is_empty()) else {
-        return false;
-    };
-    let temp = ext_path(path, temp_ext);
-    if !os_quick_write_utf8_file(&temp, data, marker) {
-        return false;
-    }
-    let backup = backup_ext
-        .filter(|e| !e.is_empty())
-        .map(|e| ext_path(path, e));
-    os_safe_replace(
-        Path::new(path),
-        Path::new(&temp),
-        backup.as_deref().map(Path::new),
-    ) == 0
+    matches!(
+        os_quick_write_utf8_file_safe_ex(path, data, marker, temp_ext, backup_ext),
+        SafeWriteOutcome::Ok
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -222,11 +280,18 @@ fn json_to_data(inner: &crate::model::DataRc, name: &[u8], v: &Json) {
 
 /// S-014 §6.3: parse `text` and convert the members (document order) to
 /// user values. A top-level **array** yields a valid **empty** object
-/// (QUIRK Q2); any jansson-level parse failure is an error (the C logs
-/// one LOG_ERROR line, which is not wired yet).
-#[allow(clippy::result_unit_err)] // unit error is the contract (S-014 logs one line)
-pub fn data_create_from_json(text: &str) -> Result<ObsData, ()> {
-    let v = json::parse(text.as_bytes())?;
+/// (QUIRK Q2); any jansson-level parse failure is a [`ParseError`] (the C
+/// logs its line + text as one LOG_ERROR line, which the FFI layer emits).
+pub fn data_create_from_json(text: &str) -> Result<ObsData, ParseError> {
+    data_create_from_json_bytes(text.as_bytes())
+}
+
+/// [`data_create_from_json`] over raw bytes (the C feeds the raw file
+/// string to jansson; invalid UTF-8 inside strings/keys is a parse error —
+/// jansson "unable to decode byte"; the lossy `&str` round trip would
+/// silently accept it, the `16-json-read-errors` vector pins the rejection).
+pub fn data_create_from_json_bytes(text: &[u8]) -> Result<ObsData, ParseError> {
+    let v = json::parse(text)?;
     let d = ObsData::create();
     if let Json::Obj(members) = v {
         for (k, v2) in members {
@@ -244,26 +309,75 @@ pub fn data_create_from_json(text: &str) -> Result<ObsData, ()> {
 /// empty: `None` with no log; invalid text: the parse error (logged in
 /// the C).
 pub fn data_create_from_json_file(path: &str) -> Option<ObsData> {
-    let text = os_quick_read_utf8_file(path)?;
-    data_create_from_json(&text).ok()
+    let bytes = os_quick_read_utf8_file_bytes(path)?;
+    data_create_from_json_bytes(&bytes).ok()
 }
 
 /// R71: like R70, but when the load fails and a non-empty `ext` is given,
 /// the backup `path.ext` (a leading dot is not doubled) is **renamed over**
 /// `path` (a LOG_WARNING in C) and the load retried; otherwise `None`.
 pub fn data_create_from_json_file_safe(path: &str, ext: &str) -> Option<ObsData> {
-    let r = data_create_from_json_file(path);
-    if r.is_none() && !ext.is_empty() {
+    data_create_from_json_file_safe_ex(path, ext).data
+}
+
+/// The R71 safe-load outcome: the loaded object plus the C's log triggers
+/// in order (the crate has no logger — the FFI layer wires them; the
+/// `17-json-files` vector pins the sequence).
+pub struct JsonFileSafeOutcome {
+    /// The loaded object (`None`: the load failed).
+    pub data: Option<ObsData>,
+    /// The primary read succeeded but its parse failed, with jansson's
+    /// line + text (C: the `create_from_json` LOG_ERROR — a read failure is
+    /// silent in C too).
+    pub primary_error: Option<ParseError>,
+    /// The backup file existed and was consumed (C: the "attempting backup
+    /// file" LOG_WARNING).
+    pub backup_attempted: bool,
+    /// The retried (backup) load's parse failure (C: the second
+    /// `create_from_json` LOG_ERROR).
+    pub retry_error: Option<ParseError>,
+}
+
+/// [`data_create_from_json_file_safe_ex`] over the C's flow (R71): the
+/// primary load (raw read + parse), then — when it failed and a non-empty
+/// `ext` is given and the backup exists — the backup is renamed over the
+/// target (the C ignores the rename result and retries regardless) and the
+/// load retried. The backup is consumed even when it is corrupt (Q6).
+pub fn data_create_from_json_file_safe_ex(path: &str, ext: &str) -> JsonFileSafeOutcome {
+    let mut primary_error = None;
+    let mut data = match os_quick_read_utf8_file_bytes(path) {
+        None => None,
+        Some(bytes) => match data_create_from_json_bytes(&bytes) {
+            Ok(o) => Some(o),
+            Err(e) => {
+                primary_error = Some(e);
+                None
+            }
+        },
+    };
+    let mut backup_attempted = false;
+    let mut retry_error = None;
+    if data.is_none() && !ext.is_empty() {
         let backup = ext_path(path, ext);
         if os_file_exists(Path::new(&backup)) {
-            // the backup is consumed even if it is corrupt; the rename
-            // works also when the target is missing
-            if fs::rename(&backup, path).is_ok() {
-                return data_create_from_json_file(path);
+            backup_attempted = true;
+            // the C ignores the rename result and retries anyway
+            let _ = fs::rename(&backup, path);
+            match os_quick_read_utf8_file_bytes(path) {
+                None => {}
+                Some(bytes) => match data_create_from_json_bytes(&bytes) {
+                    Ok(o) => data = Some(o),
+                    Err(e) => retry_error = Some(e),
+                },
             }
         }
     }
-    r
+    JsonFileSafeOutcome {
+        data,
+        primary_error,
+        backup_attempted,
+        retry_error,
+    }
 }
 
 /// R72: write the compact JSON (no BOM); `false` when the write fails.

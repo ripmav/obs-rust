@@ -150,6 +150,11 @@ int __attribute__((weak)) os_rename(const char *from, const char *to)
 	(void)to;
 	abort();
 }
+char * __attribute__((weak)) os_quick_read_utf8_file(const char *path)
+{
+	(void)path;
+	abort();
+}
 bool __attribute__((weak)) os_quick_write_utf8_file(const char *path, const char *data, size_t len, bool marker)
 {
 	(void)path;

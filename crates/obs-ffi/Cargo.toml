@@ -31,6 +31,7 @@ obs-util-small = { path = "../obs-util-small" }
 obs-netutil = { path = "../obs-netutil" }
 obs-file-updater = { path = "../obs-file-updater" }
 obs-properties = { path = "../obs-properties" }
+obs-data = { path = "../obs-data" }
 obs-bpm = { path = "../obs-bpm" }
 
 [features]
