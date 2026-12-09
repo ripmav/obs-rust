@@ -50,10 +50,13 @@
 //! pointer is valid at least as long as the C one. The item name is
 //! immutable after creation, so its slot is set once. `get_last_json`
 //! mirrors the C single-buffer behaviour (the most recent `get_json*`
-//! content; NULL before the first call). Names and string values cross the
-//! boundary lossily (the crate's safe API is `&str`/`String`; the
-//! conformance vectors are ASCII — the properties/config precedent); the
-//! JSON output of the data the vectors build is byte-identical.
+//! content; NULL before the first call). Names, string values and fps
+//! options cross the boundary byte-exactly (the crate's `_bytes` API —
+//! S-014 §4.1/§9: names are byte strings, invalid UTF-8 included; bug
+//! review round 1 made every name-taking export byte-exact — the setters
+//! were so all along, the lookups were not); the JSON file path is the one
+//! remaining lossy crossing (the `Path` conversion); the JSON output of the
+//! data the vectors build is byte-identical.
 //!
 //! JSON byte-identity (the P1-24.3 contract): every json path routes to the
 //! crate's port (the P1-24.1/.2 renderer, byte-identical to jansson 2.15.1
@@ -108,10 +111,10 @@ use std::sync::Mutex;
 use obs_data as od;
 use obs_math::{Quat, Vec2, Vec3, Vec4};
 use od::api::{
-    FpsOption, data_clear, data_erase, data_item_set_autoselect_frames_per_second,
+    FpsOption, data_clear, data_erase_bytes, data_item_set_autoselect_frames_per_second,
     data_item_set_default_frames_per_second, data_item_set_frames_per_second,
-    data_set_autoselect_frames_per_second, data_set_default_frames_per_second,
-    data_set_frames_per_second,
+    data_set_autoselect_frames_per_second_bytes, data_set_default_frames_per_second_bytes,
+    data_set_frames_per_second_bytes,
 };
 use od::io::{
     SafeWriteOutcome, data_create_from_json_bytes, data_create_from_json_file_safe_ex,
@@ -122,8 +125,8 @@ use od::io::{
 use od::model::{
     NumType, ObsData, ObsDataArray, ObsDataItem, Ty, array_count, array_enum, array_erase,
     array_insert, array_item, array_push_back, array_push_back_array, data_apply, data_first,
-    data_get_defaults, data_item_byname, data_item_gettype, data_item_next, data_item_numtype,
-    data_item_release, data_item_remove,
+    data_get_defaults, data_item_byname_bytes, data_item_gettype, data_item_next,
+    data_item_numtype, data_item_release, data_item_remove,
 };
 
 use crate::abi_common::{bfree, bstrdup_bytes, c_bytes};
@@ -545,9 +548,10 @@ fn item_finalize(ptr: *mut c_void) {
 // conversion helpers
 // ---------------------------------------------------------------------------
 
-/// A NULL-safe C string as a lossy owned `String` (the crate stores
-/// `String`s; non-UTF-8 bytes are U+FFFD-replaced — the conformance
-/// vectors are ASCII; the properties/config `cstr` precedent).
+/// A NULL-safe C string as a lossy owned `String` — only the JSON file
+/// path/extension crossing uses it (Rust's `Path` needs a lossy
+/// conversion; the vectors use ASCII paths). Names, string values and fps
+/// options go through [`c_bytes`] byte-exactly (the crate's `_bytes` API).
 fn cname(p: *const c_char) -> Option<String> {
     c_bytes(p).map(|b| String::from_utf8_lossy(b).into_owned())
 }
@@ -591,12 +595,12 @@ fn numtype_code(t: NumType) -> u32 {
 /// bridge keeps the copy in the box's scratch slot — valid until the next
 /// fps-get on this box or the box dies).
 /// The crate fps getter by name (the [`fps_get_c`] routing target).
-type FpsGetByName = fn(&ObsData, &str, Option<&mut (u32, u32)>, &mut FpsOption) -> bool;
+type FpsGetByName = fn(&ObsData, &[u8], Option<&mut (u32, u32)>, &mut FpsOption) -> bool;
 
 fn fps_get_c(
     b: &mut CData,
     get: FpsGetByName,
-    name: &str,
+    name: &[u8],
     fps: *mut MediaFramesPerSecond,
     option: *mut *const c_char,
 ) -> bool {
@@ -632,7 +636,7 @@ fn fps_get_c(
         && !option.is_null()
     {
         // SAFETY: C-ABI — a fresh C-owned copy.
-        let p = unsafe { bstrdup_bytes(s.as_bytes()) };
+        let p = unsafe { bstrdup_bytes(&s) };
         let old = std::mem::replace(&mut b.option_scratch, p);
         if !old.is_null() {
             // SAFETY: the replaced scratch slot, freed exactly once.
@@ -680,7 +684,7 @@ fn fps_get_item_c(
         && !option.is_null()
     {
         // SAFETY: C-ABI — a fresh C-owned copy.
-        let p = unsafe { bstrdup_bytes(s.as_bytes()) };
+        let p = unsafe { bstrdup_bytes(&s) };
         let old = std::mem::replace(&mut b.option_scratch, p);
         if !old.is_null() {
             // SAFETY: the replaced scratch slot, freed exactly once.
@@ -1020,10 +1024,10 @@ pub unsafe extern "C" fn obs_data_apply(target: *mut c_void, apply_data: *mut c_
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_erase(data: *mut c_void, name: *const c_char) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
-    data_erase(&b.objs[0], &nm);
+    data_erase_bytes(&b.objs[0], nm);
     sync_mirrors();
 }
 
@@ -1250,10 +1254,10 @@ pub unsafe extern "C" fn obs_data_item_byname(
     data: *mut c_void,
     name: *const c_char,
 ) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = data_item_byname(&b.objs[0], &nm) else {
+    let Some(h) = data_item_byname_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = item_bind(h);
@@ -1731,10 +1735,10 @@ pub unsafe extern "C" fn obs_data_get_string(
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_int(data: *mut c_void, name: *const c_char) -> i64 {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return 0;
     };
-    od::api::data_get_int(&b.objs[0], &nm)
+    od::api::data_get_int_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_double` (S-014 R20). NULL handle/name: the zero value.
@@ -1744,10 +1748,10 @@ pub unsafe extern "C" fn obs_data_get_int(data: *mut c_void, name: *const c_char
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_double(data: *mut c_void, name: *const c_char) -> f64 {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return 0.0;
     };
-    od::api::data_get_double(&b.objs[0], &nm)
+    od::api::data_get_double_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_bool` (S-014 R20). NULL handle/name: the zero value.
@@ -1757,10 +1761,10 @@ pub unsafe extern "C" fn obs_data_get_double(data: *mut c_void, name: *const c_c
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_bool(data: *mut c_void, name: *const c_char) -> bool {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return false;
     };
-    od::api::data_get_bool(&b.objs[0], &nm)
+    od::api::data_get_bool_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_obj` (S-014). A new handle reference (the C `get` returns one);
@@ -1771,10 +1775,10 @@ pub unsafe extern "C" fn obs_data_get_bool(data: *mut c_void, name: *const c_cha
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_obj(data: *mut c_void, name: *const c_char) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = od::api::data_get_obj(&b.objs[0], &nm) else {
+    let Some(h) = od::api::data_get_obj_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = data_bind(h);
@@ -1790,10 +1794,10 @@ pub unsafe extern "C" fn obs_data_get_obj(data: *mut c_void, name: *const c_char
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_array(data: *mut c_void, name: *const c_char) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = od::api::data_get_array(&b.objs[0], &nm) else {
+    let Some(h) = od::api::data_get_array_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = arr_bind(h);
@@ -1825,10 +1829,10 @@ pub unsafe extern "C" fn obs_data_get_default_string(
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_default_int(data: *mut c_void, name: *const c_char) -> i64 {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return 0;
     };
-    od::api::data_get_default_int(&b.objs[0], &nm)
+    od::api::data_get_default_int_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_default_double` (S-014 R20). NULL handle/name: the zero value.
@@ -1841,10 +1845,10 @@ pub unsafe extern "C" fn obs_data_get_default_double(
     data: *mut c_void,
     name: *const c_char,
 ) -> f64 {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return 0.0;
     };
-    od::api::data_get_default_double(&b.objs[0], &nm)
+    od::api::data_get_default_double_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_default_bool` (S-014 R20). NULL handle/name: the zero value.
@@ -1854,10 +1858,10 @@ pub unsafe extern "C" fn obs_data_get_default_double(
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_default_bool(data: *mut c_void, name: *const c_char) -> bool {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return false;
     };
-    od::api::data_get_default_bool(&b.objs[0], &nm)
+    od::api::data_get_default_bool_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_default_obj` (S-014). A new handle reference (the C `get` returns one);
@@ -1871,10 +1875,10 @@ pub unsafe extern "C" fn obs_data_get_default_obj(
     data: *mut c_void,
     name: *const c_char,
 ) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = od::api::data_get_default_obj(&b.objs[0], &nm) else {
+    let Some(h) = od::api::data_get_default_obj_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = data_bind(h);
@@ -1893,10 +1897,10 @@ pub unsafe extern "C" fn obs_data_get_default_array(
     data: *mut c_void,
     name: *const c_char,
 ) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = od::api::data_get_default_array(&b.objs[0], &nm) else {
+    let Some(h) = od::api::data_get_default_array_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = arr_bind(h);
@@ -1931,10 +1935,10 @@ pub unsafe extern "C" fn obs_data_get_autoselect_int(
     data: *mut c_void,
     name: *const c_char,
 ) -> i64 {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return 0;
     };
-    od::api::data_get_autoselect_int(&b.objs[0], &nm)
+    od::api::data_get_autoselect_int_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_autoselect_double` (S-014 R20). NULL handle/name: the zero value.
@@ -1947,10 +1951,10 @@ pub unsafe extern "C" fn obs_data_get_autoselect_double(
     data: *mut c_void,
     name: *const c_char,
 ) -> f64 {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return 0.0;
     };
-    od::api::data_get_autoselect_double(&b.objs[0], &nm)
+    od::api::data_get_autoselect_double_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_autoselect_bool` (S-014 R20). NULL handle/name: the zero value.
@@ -1963,10 +1967,10 @@ pub unsafe extern "C" fn obs_data_get_autoselect_bool(
     data: *mut c_void,
     name: *const c_char,
 ) -> bool {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return false;
     };
-    od::api::data_get_autoselect_bool(&b.objs[0], &nm)
+    od::api::data_get_autoselect_bool_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_get_autoselect_obj` (S-014). A new handle reference (the C `get` returns one);
@@ -1980,10 +1984,10 @@ pub unsafe extern "C" fn obs_data_get_autoselect_obj(
     data: *mut c_void,
     name: *const c_char,
 ) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = od::api::data_get_autoselect_obj(&b.objs[0], &nm) else {
+    let Some(h) = od::api::data_get_autoselect_obj_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = data_bind(h);
@@ -2002,10 +2006,10 @@ pub unsafe extern "C" fn obs_data_get_autoselect_array(
     data: *mut c_void,
     name: *const c_char,
 ) -> *mut c_void {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return std::ptr::null_mut();
     };
-    let Some(h) = od::api::data_get_autoselect_array(&b.objs[0], &nm) else {
+    let Some(h) = od::api::data_get_autoselect_array_bytes(&b.objs[0], nm) else {
         return std::ptr::null_mut();
     };
     let ptr = arr_bind(h);
@@ -2022,10 +2026,10 @@ pub unsafe extern "C" fn obs_data_get_autoselect_array(
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_has_user_value(data: *mut c_void, name: *const c_char) -> bool {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return false;
     };
-    od::api::data_has_user_value(&b.objs[0], &nm)
+    od::api::data_has_user_value_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_has_default_value` (S-014 R23/R24). NULL handle/name: false.
@@ -2038,10 +2042,10 @@ pub unsafe extern "C" fn obs_data_has_default_value(
     data: *mut c_void,
     name: *const c_char,
 ) -> bool {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return false;
     };
-    od::api::data_has_default_value(&b.objs[0], &nm)
+    od::api::data_has_default_value_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_has_autoselect_value` (S-014 R23/R24). NULL handle/name: false.
@@ -2054,10 +2058,10 @@ pub unsafe extern "C" fn obs_data_has_autoselect_value(
     data: *mut c_void,
     name: *const c_char,
 ) -> bool {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return false;
     };
-    od::api::data_has_autoselect_value(&b.objs[0], &nm)
+    od::api::data_has_autoselect_value_bytes(&b.objs[0], nm)
 }
 
 /// C `obs_data_unset_user_value` (S-014 R30). NULL handle/name: no-op.
@@ -2067,10 +2071,10 @@ pub unsafe extern "C" fn obs_data_has_autoselect_value(
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_unset_user_value(data: *mut c_void, name: *const c_char) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
-    od::api::data_unset_user_value(&b.objs[0], &nm);
+    od::api::data_unset_user_value_bytes(&b.objs[0], nm);
     sync_mirrors();
 }
 
@@ -2081,10 +2085,10 @@ pub unsafe extern "C" fn obs_data_unset_user_value(data: *mut c_void, name: *con
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_unset_default_value(data: *mut c_void, name: *const c_char) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
-    od::api::data_unset_default_value(&b.objs[0], &nm);
+    od::api::data_unset_default_value_bytes(&b.objs[0], nm);
     sync_mirrors();
 }
 
@@ -2095,10 +2099,10 @@ pub unsafe extern "C" fn obs_data_unset_default_value(data: *mut c_void, name: *
 /// NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_unset_autoselect_value(data: *mut c_void, name: *const c_char) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
-    od::api::data_unset_autoselect_value(&b.objs[0], &nm);
+    od::api::data_unset_autoselect_value_bytes(&b.objs[0], nm);
     sync_mirrors();
 }
 
@@ -2841,7 +2845,7 @@ pub unsafe extern "C" fn obs_data_set_vec2(
     name: *const c_char,
     val: *const Vec2,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2849,7 +2853,7 @@ pub unsafe extern "C" fn obs_data_set_vec2(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_vec2(&b.objs[0], &nm, val);
+    od::api::data_set_vec2_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -2864,7 +2868,7 @@ pub unsafe extern "C" fn obs_data_set_default_vec2(
     name: *const c_char,
     val: *const Vec2,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2872,7 +2876,7 @@ pub unsafe extern "C" fn obs_data_set_default_vec2(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_default_vec2(&b.objs[0], &nm, val);
+    od::api::data_set_default_vec2_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -2887,7 +2891,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_vec2(
     name: *const c_char,
     val: *const Vec2,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2895,7 +2899,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_vec2(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_autoselect_vec2(&b.objs[0], &nm, val);
+    od::api::data_set_autoselect_vec2_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -2910,7 +2914,7 @@ pub unsafe extern "C" fn obs_data_set_vec3(
     name: *const c_char,
     val: *const Vec3,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2918,7 +2922,7 @@ pub unsafe extern "C" fn obs_data_set_vec3(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_vec3(&b.objs[0], &nm, val);
+    od::api::data_set_vec3_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -2933,7 +2937,7 @@ pub unsafe extern "C" fn obs_data_set_default_vec3(
     name: *const c_char,
     val: *const Vec3,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2941,7 +2945,7 @@ pub unsafe extern "C" fn obs_data_set_default_vec3(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_default_vec3(&b.objs[0], &nm, val);
+    od::api::data_set_default_vec3_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -2956,7 +2960,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_vec3(
     name: *const c_char,
     val: *const Vec3,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2964,7 +2968,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_vec3(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_autoselect_vec3(&b.objs[0], &nm, val);
+    od::api::data_set_autoselect_vec3_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -2979,7 +2983,7 @@ pub unsafe extern "C" fn obs_data_set_vec4(
     name: *const c_char,
     val: *const Vec4,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -2987,7 +2991,7 @@ pub unsafe extern "C" fn obs_data_set_vec4(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_vec4(&b.objs[0], &nm, val);
+    od::api::data_set_vec4_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -3002,7 +3006,7 @@ pub unsafe extern "C" fn obs_data_set_default_vec4(
     name: *const c_char,
     val: *const Vec4,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -3010,7 +3014,7 @@ pub unsafe extern "C" fn obs_data_set_default_vec4(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_default_vec4(&b.objs[0], &nm, val);
+    od::api::data_set_default_vec4_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -3025,7 +3029,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_vec4(
     name: *const c_char,
     val: *const Vec4,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -3033,7 +3037,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_vec4(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_autoselect_vec4(&b.objs[0], &nm, val);
+    od::api::data_set_autoselect_vec4_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -3048,7 +3052,7 @@ pub unsafe extern "C" fn obs_data_set_quat(
     name: *const c_char,
     val: *const Quat,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -3056,7 +3060,7 @@ pub unsafe extern "C" fn obs_data_set_quat(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_quat(&b.objs[0], &nm, val);
+    od::api::data_set_quat_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -3071,7 +3075,7 @@ pub unsafe extern "C" fn obs_data_set_default_quat(
     name: *const c_char,
     val: *const Quat,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -3079,7 +3083,7 @@ pub unsafe extern "C" fn obs_data_set_default_quat(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_default_quat(&b.objs[0], &nm, val);
+    od::api::data_set_default_quat_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -3094,7 +3098,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_quat(
     name: *const c_char,
     val: *const Quat,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
     // SAFETY: `val` is a live C struct of this layout (the C contract; a
@@ -3102,7 +3106,7 @@ pub unsafe extern "C" fn obs_data_set_autoselect_quat(
     let Some(val) = (unsafe { val.as_ref() }) else {
         return;
     };
-    od::api::data_set_autoselect_quat(&b.objs[0], &nm, val);
+    od::api::data_set_autoselect_quat_bytes(&b.objs[0], nm, val);
     sync_mirrors();
 }
 
@@ -3114,11 +3118,11 @@ pub unsafe extern "C" fn obs_data_set_autoselect_quat(
 /// NUL-terminated string; `val` is NULL or a live C struct out parameter.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_vec2(data: *mut c_void, name: *const c_char, val: *mut Vec2) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Vec2 { x: 0.0, y: 0.0 };
-    if od::api::data_get_vec2(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_vec2_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3136,11 +3140,11 @@ pub unsafe extern "C" fn obs_data_get_default_vec2(
     name: *const c_char,
     val: *mut Vec2,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Vec2 { x: 0.0, y: 0.0 };
-    if od::api::data_get_default_vec2(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_default_vec2_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3158,11 +3162,11 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec2(
     name: *const c_char,
     val: *mut Vec2,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Vec2 { x: 0.0, y: 0.0 };
-    if od::api::data_get_autoselect_vec2(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_autoselect_vec2_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3176,16 +3180,25 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec2(
 /// NUL-terminated string; `val` is NULL or a live C struct out parameter.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_vec3(data: *mut c_void, name: *const c_char, val: *mut Vec3) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
-    let mut out = Vec3 {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        w: 0.0,
+    // C: the success path writes ONLY x/y/z and the missing path writes
+    // nothing — seed the crate value from the caller's struct so the `w`
+    // lane (and the whole out-param when the member is missing) survives
+    // (the fps fix pattern; bug review round 1 BUG 1).
+    let mut out = if val.is_null() {
+        Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        }
+    } else {
+        // SAFETY: `val` is a live C out struct (checked below).
+        unsafe { *val }
     };
-    if od::api::data_get_vec3(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_vec3_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3203,16 +3216,25 @@ pub unsafe extern "C" fn obs_data_get_default_vec3(
     name: *const c_char,
     val: *mut Vec3,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
-    let mut out = Vec3 {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        w: 0.0,
+    // C: the success path writes ONLY x/y/z and the missing path writes
+    // nothing — seed the crate value from the caller's struct so the `w`
+    // lane (and the whole out-param when the member is missing) survives
+    // (the fps fix pattern; bug review round 1 BUG 1).
+    let mut out = if val.is_null() {
+        Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        }
+    } else {
+        // SAFETY: `val` is a live C out struct (checked below).
+        unsafe { *val }
     };
-    if od::api::data_get_default_vec3(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_default_vec3_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3230,16 +3252,25 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec3(
     name: *const c_char,
     val: *mut Vec3,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
-    let mut out = Vec3 {
-        x: 0.0,
-        y: 0.0,
-        z: 0.0,
-        w: 0.0,
+    // C: the success path writes ONLY x/y/z and the missing path writes
+    // nothing — seed the crate value from the caller's struct so the `w`
+    // lane (and the whole out-param when the member is missing) survives
+    // (the fps fix pattern; bug review round 1 BUG 1).
+    let mut out = if val.is_null() {
+        Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        }
+    } else {
+        // SAFETY: `val` is a live C out struct (checked below).
+        unsafe { *val }
     };
-    if od::api::data_get_autoselect_vec3(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_autoselect_vec3_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3253,7 +3284,7 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec3(
 /// NUL-terminated string; `val` is NULL or a live C struct out parameter.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_vec4(data: *mut c_void, name: *const c_char, val: *mut Vec4) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Vec4 {
@@ -3262,7 +3293,7 @@ pub unsafe extern "C" fn obs_data_get_vec4(data: *mut c_void, name: *const c_cha
         z: 0.0,
         w: 0.0,
     };
-    if od::api::data_get_vec4(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_vec4_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3280,7 +3311,7 @@ pub unsafe extern "C" fn obs_data_get_default_vec4(
     name: *const c_char,
     val: *mut Vec4,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Vec4 {
@@ -3289,7 +3320,7 @@ pub unsafe extern "C" fn obs_data_get_default_vec4(
         z: 0.0,
         w: 0.0,
     };
-    if od::api::data_get_default_vec4(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_default_vec4_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3307,7 +3338,7 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec4(
     name: *const c_char,
     val: *mut Vec4,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Vec4 {
@@ -3316,7 +3347,7 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec4(
         z: 0.0,
         w: 0.0,
     };
-    if od::api::data_get_autoselect_vec4(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_autoselect_vec4_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3330,7 +3361,7 @@ pub unsafe extern "C" fn obs_data_get_autoselect_vec4(
 /// NUL-terminated string; `val` is NULL or a live C struct out parameter.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_quat(data: *mut c_void, name: *const c_char, val: *mut Quat) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Quat {
@@ -3339,7 +3370,7 @@ pub unsafe extern "C" fn obs_data_get_quat(data: *mut c_void, name: *const c_cha
         z: 0.0,
         w: 0.0,
     };
-    if od::api::data_get_quat(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_quat_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3357,7 +3388,7 @@ pub unsafe extern "C" fn obs_data_get_default_quat(
     name: *const c_char,
     val: *mut Quat,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Quat {
@@ -3366,7 +3397,7 @@ pub unsafe extern "C" fn obs_data_get_default_quat(
         z: 0.0,
         w: 0.0,
     };
-    if od::api::data_get_default_quat(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_default_quat_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3384,7 +3415,7 @@ pub unsafe extern "C" fn obs_data_get_autoselect_quat(
     name: *const c_char,
     val: *mut Quat,
 ) {
-    let (Some(b), Some(nm)) = (data_of(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of(data), c_bytes(name)) else {
         return;
     };
     let mut out = Quat {
@@ -3393,7 +3424,7 @@ pub unsafe extern "C" fn obs_data_get_autoselect_quat(
         z: 0.0,
         w: 0.0,
     };
-    if od::api::data_get_autoselect_quat(&b.objs[0], &nm, &mut out) && !val.is_null() {
+    if od::api::data_get_autoselect_quat_bytes(&b.objs[0], nm, &mut out) && !val.is_null() {
         // SAFETY: `val` is a live C out struct (checked above).
         unsafe { *val = out };
     }
@@ -3416,16 +3447,11 @@ pub unsafe extern "C" fn obs_data_set_frames_per_second(
     fps: MediaFramesPerSecond,
     option: *const c_char,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
-    let opt = cname(option);
-    data_set_frames_per_second(
-        &b.objs[0],
-        &nm,
-        (fps.numerator, fps.denominator),
-        opt.as_deref(),
-    );
+    let opt = c_bytes(option);
+    data_set_frames_per_second_bytes(&b.objs[0], nm, (fps.numerator, fps.denominator), opt);
     sync_mirrors();
 }
 
@@ -3441,16 +3467,11 @@ pub unsafe extern "C" fn obs_data_set_default_frames_per_second(
     fps: MediaFramesPerSecond,
     option: *const c_char,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
-    let opt = cname(option);
-    data_set_default_frames_per_second(
-        &b.objs[0],
-        &nm,
-        (fps.numerator, fps.denominator),
-        opt.as_deref(),
-    );
+    let opt = c_bytes(option);
+    data_set_default_frames_per_second_bytes(&b.objs[0], nm, (fps.numerator, fps.denominator), opt);
     sync_mirrors();
 }
 
@@ -3466,15 +3487,15 @@ pub unsafe extern "C" fn obs_data_set_autoselect_frames_per_second(
     fps: MediaFramesPerSecond,
     option: *const c_char,
 ) {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return;
     };
-    let opt = cname(option);
-    data_set_autoselect_frames_per_second(
+    let opt = c_bytes(option);
+    data_set_autoselect_frames_per_second_bytes(
         &b.objs[0],
-        &nm,
+        nm,
         (fps.numerator, fps.denominator),
-        opt.as_deref(),
+        opt,
     );
     sync_mirrors();
 }
@@ -3494,10 +3515,16 @@ pub unsafe extern "C" fn obs_data_get_frames_per_second(
     fps: *mut MediaFramesPerSecond,
     option: *mut *const c_char,
 ) -> bool {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return false;
     };
-    fps_get_c(b, od::api::data_get_frames_per_second, &nm, fps, option)
+    fps_get_c(
+        b,
+        od::api::data_get_frames_per_second_bytes,
+        nm,
+        fps,
+        option,
+    )
 }
 
 /// C `obs_data_get_default_frames_per_second(data, name, fps, option)`
@@ -3512,13 +3539,13 @@ pub unsafe extern "C" fn obs_data_get_default_frames_per_second(
     fps: *mut MediaFramesPerSecond,
     option: *mut *const c_char,
 ) -> bool {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return false;
     };
     fps_get_c(
         b,
-        od::api::data_get_default_frames_per_second,
-        &nm,
+        od::api::data_get_default_frames_per_second_bytes,
+        nm,
         fps,
         option,
     )
@@ -3536,13 +3563,13 @@ pub unsafe extern "C" fn obs_data_get_autoselect_frames_per_second(
     fps: *mut MediaFramesPerSecond,
     option: *mut *const c_char,
 ) -> bool {
-    let (Some(b), Some(nm)) = (data_of_mut(data), cname(name)) else {
+    let (Some(b), Some(nm)) = (data_of_mut(data), c_bytes(name)) else {
         return false;
     };
     fps_get_c(
         b,
-        od::api::data_get_autoselect_frames_per_second,
-        &nm,
+        od::api::data_get_autoselect_frames_per_second_bytes,
+        nm,
         fps,
         option,
     )
@@ -3570,8 +3597,8 @@ pub unsafe extern "C" fn obs_data_item_set_frames_per_second(
     let Some(b) = item_of_mut(hptr) else {
         return;
     };
-    let opt = cname(option);
-    data_item_set_frames_per_second(&b.objs[0], (fps.numerator, fps.denominator), opt.as_deref());
+    let opt = c_bytes(option);
+    data_item_set_frames_per_second(&b.objs[0], (fps.numerator, fps.denominator), opt);
     sync_mirrors();
 }
 
@@ -3595,12 +3622,8 @@ pub unsafe extern "C" fn obs_data_item_set_default_frames_per_second(
     let Some(b) = item_of_mut(hptr) else {
         return;
     };
-    let opt = cname(option);
-    data_item_set_default_frames_per_second(
-        &b.objs[0],
-        (fps.numerator, fps.denominator),
-        opt.as_deref(),
-    );
+    let opt = c_bytes(option);
+    data_item_set_default_frames_per_second(&b.objs[0], (fps.numerator, fps.denominator), opt);
     sync_mirrors();
 }
 
@@ -3624,12 +3647,8 @@ pub unsafe extern "C" fn obs_data_item_set_autoselect_frames_per_second(
     let Some(b) = item_of_mut(hptr) else {
         return;
     };
-    let opt = cname(option);
-    data_item_set_autoselect_frames_per_second(
-        &b.objs[0],
-        (fps.numerator, fps.denominator),
-        opt.as_deref(),
-    );
+    let opt = c_bytes(option);
+    data_item_set_autoselect_frames_per_second(&b.objs[0], (fps.numerator, fps.denominator), opt);
     sync_mirrors();
 }
 
@@ -4176,6 +4195,97 @@ mod tests {
             let mut rel = item;
             obs_data_item_release(&mut rel);
 
+            obs_data_release(a);
+        }
+    }
+
+    // ODD bug review round 1 (BUG 1) pinned at the bridge level: the C
+    // `get_vec3` writes ONLY x/y/z on success and NOTHING on a missing
+    // object — the caller's `w` lane survives the success path and the
+    // whole out-param survives the missing path (the fps pattern). The old
+    // bridge seeded a zeroed Vec3 and wrote it back, zeroing `w`.
+    #[test]
+    fn vec3_w_lane_parity() {
+        let _l = TEST_LOCK.lock().unwrap();
+        // SAFETY: every handle is live for the call and released below.
+        unsafe {
+            let a = obs_data_create();
+            let v = Vec3 {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0,
+                w: 99.0,
+            };
+            let setters: [unsafe extern "C" fn(*mut c_void, *const c_char, *const Vec3); 3] = [
+                obs_data_set_vec3,
+                obs_data_set_default_vec3,
+                obs_data_set_autoselect_vec3,
+            ];
+            let getters: [unsafe extern "C" fn(*mut c_void, *const c_char, *mut Vec3); 3] = [
+                obs_data_get_vec3,
+                obs_data_get_default_vec3,
+                obs_data_get_autoselect_vec3,
+            ];
+            let missing = c("missing");
+            for (i, name) in [c("v"), c("d"), c("s")].iter().enumerate() {
+                // SAFETY: `a` is a live handle, `name` live string (the
+                // outer unsafe block covers these calls).
+                setters[i](a, name.as_ptr(), &v);
+                // success: x/y/z written, the caller's `w` survives
+                let mut out = Vec3 {
+                    x: 9.0,
+                    y: 8.0,
+                    z: 7.0,
+                    w: 6.0,
+                };
+                // SAFETY: every handle is live for the call.
+                getters[i](a, name.as_ptr(), &mut out);
+                assert_eq!((out.x, out.y, out.z), (1.0, 2.0, 3.0));
+                assert_eq!(out.w, 6.0, "the caller's w lane must survive");
+                // missing member: the ENTIRE out-param is untouched (C parity)
+                let mut out2 = Vec3 {
+                    x: 9.0,
+                    y: 8.0,
+                    z: 7.0,
+                    w: 6.0,
+                };
+                // SAFETY: every handle is live for the call.
+                getters[i](a, missing.as_ptr(), &mut out2);
+                assert_eq!(
+                    (out2.x, out2.y, out2.z, out2.w),
+                    (9.0, 8.0, 7.0, 6.0),
+                    "the caller's preset must survive the missing-member case"
+                );
+            }
+            obs_data_release(a);
+        }
+    }
+
+    // ODD bug review round 1 (BUG 2) pinned at the bridge level: names are
+    // byte strings (S-014 §4.1/§9 — invalid UTF-8 included). The old bridge
+    // stored names byte-exactly (the `_bytes` setters) but looked them up
+    // lossily, so an item stored under invalid UTF-8 was unreachable,
+    // unerasable and reported the wrong type-presence. Every name-taking
+    // export routes the raw bytes now (the crate's `_bytes` API).
+    #[test]
+    fn non_utf8_name_roundtrip() {
+        let _l = TEST_LOCK.lock().unwrap();
+        // SAFETY: every handle is live for the call and released below.
+        unsafe {
+            let a = obs_data_create();
+            let bad = CString::new(vec![b'k', 0xff]).unwrap(); // "k\xff"
+            obs_data_set_int(a, bad.as_ptr(), 7);
+            // the byte-exact name resolves for every lookup family
+            assert_eq!(obs_data_get_int(a, bad.as_ptr()), 7);
+            assert!(obs_data_has_user_value(a, bad.as_ptr()));
+            let it = obs_data_item_byname(a, bad.as_ptr());
+            assert!(!it.is_null(), "item_byname must find the byte-exact name");
+            let mut rel = it;
+            obs_data_item_release(&mut rel);
+            // erase is no longer a silent no-op
+            obs_data_erase(a, bad.as_ptr());
+            assert!(!obs_data_has_user_value(a, bad.as_ptr()));
+            assert_eq!(obs_data_get_int(a, bad.as_ptr()), 0);
             obs_data_release(a);
         }
     }

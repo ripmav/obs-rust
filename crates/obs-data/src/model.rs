@@ -653,8 +653,14 @@ pub fn data_first(d: &ObsData) -> Option<ObsDataItem> {
 
 /// R40: a handle to the item with this name, +1 reference.
 pub fn data_item_byname(d: &ObsData, name: &str) -> Option<ObsDataItem> {
+    data_item_byname_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_item_byname`] (the C name is a byte
+/// string).
+pub fn data_item_byname_bytes(d: &ObsData, name: &[u8]) -> Option<ObsDataItem> {
     let data = d.inner.borrow();
-    find_item(&data.items, name.as_bytes()).map(|item| ObsDataItem { item })
+    find_item(&data.items, name).map(|item| ObsDataItem { item })
 }
 
 /// R40/R41: `it` becomes the successor (+1 reference on it, the reference

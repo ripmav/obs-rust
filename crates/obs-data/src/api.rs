@@ -24,8 +24,9 @@ pub enum FpsOption {
     /// A passed pointer the call did not set (printed `<unset>` by the
     /// conformance runner).
     Unset,
-    /// The option member's text (its `get_string`, `""` for a non-string).
-    Value(String),
+    /// The option member's raw bytes (its `get_string`, `""` for a
+    /// non-string — the C option is a byte string).
+    Value(Vec<u8>),
 }
 
 // ---------------------------------------------------------------------------
@@ -239,7 +240,12 @@ pub fn data_get_string(d: &ObsData, name: &str) -> String {
 /// R20/R22: the effective number; a double truncates toward zero (out of
 /// `i64` range or NaN saturates, D5), a non-number item reads as `0`.
 pub fn data_get_int(d: &ObsData, name: &str) -> i64 {
-    match eff_value(d, name) {
+    data_get_int_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_int`] (the C name is a byte string).
+pub fn data_get_int_bytes(d: &ObsData, name: &[u8]) -> i64 {
+    match eff_value_bytes(d, name) {
         Some(Value::Int(i)) => i,
         Some(Value::Dbl(f)) => f.trunc() as i64,
         _ => 0,
@@ -256,7 +262,12 @@ pub fn data_get_uint(d: &ObsData, name: &str) -> u64 {
 
 /// R20/R22: an int member converts to a double (round to nearest).
 pub fn data_get_double(d: &ObsData, name: &str) -> f64 {
-    match eff_value(d, name) {
+    data_get_double_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_double`].
+pub fn data_get_double_bytes(d: &ObsData, name: &[u8]) -> f64 {
+    match eff_value_bytes(d, name) {
         Some(Value::Int(i)) => i as f64,
         Some(Value::Dbl(f)) => f,
         _ => 0.0,
@@ -264,21 +275,36 @@ pub fn data_get_double(d: &ObsData, name: &str) -> f64 {
 }
 
 pub fn data_get_bool(d: &ObsData, name: &str) -> bool {
-    matches!(eff_value(d, name), Some(Value::Bool(true)))
+    data_get_bool_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_bool`].
+pub fn data_get_bool_bytes(d: &ObsData, name: &[u8]) -> bool {
+    matches!(eff_value_bytes(d, name), Some(Value::Bool(true)))
 }
 
 /// R20/R02/R26: a **new reference** to the effective object; a present
 /// NULL object (or a non-object) reads as `None` without falling back to
 /// a default.
 pub fn data_get_obj(d: &ObsData, name: &str) -> Option<ObsData> {
-    match eff_value(d, name) {
+    data_get_obj_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_obj`].
+pub fn data_get_obj_bytes(d: &ObsData, name: &[u8]) -> Option<ObsData> {
+    match eff_value_bytes(d, name) {
         Some(Value::Obj(Some(o))) => Some(ObsData { inner: o }),
         _ => None,
     }
 }
 
 pub fn data_get_array(d: &ObsData, name: &str) -> Option<ObsDataArray> {
-    match eff_value(d, name) {
+    data_get_array_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_array`].
+pub fn data_get_array_bytes(d: &ObsData, name: &[u8]) -> Option<ObsDataArray> {
+    match eff_value_bytes(d, name) {
         Some(Value::Arr(Some(a))) => Some(ObsDataArray { inner: a }),
         _ => None,
     }
@@ -292,7 +318,12 @@ pub fn data_get_default_string(d: &ObsData, name: &str) -> String {
     }
 }
 pub fn data_get_default_int(d: &ObsData, name: &str) -> i64 {
-    match layer_of(d, name, crate::model::Layer::Default) {
+    data_get_default_int_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_default_int`].
+pub fn data_get_default_int_bytes(d: &ObsData, name: &[u8]) -> i64 {
+    match layer_of_bytes(d, name, crate::model::Layer::Default) {
         Some(Value::Int(i)) => i,
         Some(Value::Dbl(f)) => f.trunc() as i64,
         _ => 0,
@@ -306,26 +337,46 @@ pub fn data_get_default_uint(d: &ObsData, name: &str) -> u64 {
     }
 }
 pub fn data_get_default_double(d: &ObsData, name: &str) -> f64 {
-    match layer_of(d, name, crate::model::Layer::Default) {
+    data_get_default_double_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_default_double`].
+pub fn data_get_default_double_bytes(d: &ObsData, name: &[u8]) -> f64 {
+    match layer_of_bytes(d, name, crate::model::Layer::Default) {
         Some(Value::Int(i)) => i as f64,
         Some(Value::Dbl(f)) => f,
         _ => 0.0,
     }
 }
 pub fn data_get_default_bool(d: &ObsData, name: &str) -> bool {
+    data_get_default_bool_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_default_bool`].
+pub fn data_get_default_bool_bytes(d: &ObsData, name: &[u8]) -> bool {
     matches!(
-        layer_of(d, name, crate::model::Layer::Default),
+        layer_of_bytes(d, name, crate::model::Layer::Default),
         Some(Value::Bool(true))
     )
 }
 pub fn data_get_default_obj(d: &ObsData, name: &str) -> Option<ObsData> {
-    match layer_of(d, name, crate::model::Layer::Default) {
+    data_get_default_obj_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_default_obj`].
+pub fn data_get_default_obj_bytes(d: &ObsData, name: &[u8]) -> Option<ObsData> {
+    match layer_of_bytes(d, name, crate::model::Layer::Default) {
         Some(Value::Obj(Some(o))) => Some(ObsData { inner: o }),
         _ => None,
     }
 }
 pub fn data_get_default_array(d: &ObsData, name: &str) -> Option<ObsDataArray> {
-    match layer_of(d, name, crate::model::Layer::Default) {
+    data_get_default_array_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_default_array`].
+pub fn data_get_default_array_bytes(d: &ObsData, name: &[u8]) -> Option<ObsDataArray> {
+    match layer_of_bytes(d, name, crate::model::Layer::Default) {
         Some(Value::Arr(Some(a))) => Some(ObsDataArray { inner: a }),
         _ => None,
     }
@@ -339,7 +390,12 @@ pub fn data_get_autoselect_string(d: &ObsData, name: &str) -> String {
     }
 }
 pub fn data_get_autoselect_int(d: &ObsData, name: &str) -> i64 {
-    match layer_of(d, name, crate::model::Layer::Autoselect) {
+    data_get_autoselect_int_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_autoselect_int`].
+pub fn data_get_autoselect_int_bytes(d: &ObsData, name: &[u8]) -> i64 {
+    match layer_of_bytes(d, name, crate::model::Layer::Autoselect) {
         Some(Value::Int(i)) => i,
         Some(Value::Dbl(f)) => f.trunc() as i64,
         _ => 0,
@@ -353,26 +409,46 @@ pub fn data_get_autoselect_uint(d: &ObsData, name: &str) -> u64 {
     }
 }
 pub fn data_get_autoselect_double(d: &ObsData, name: &str) -> f64 {
-    match layer_of(d, name, crate::model::Layer::Autoselect) {
+    data_get_autoselect_double_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_autoselect_double`].
+pub fn data_get_autoselect_double_bytes(d: &ObsData, name: &[u8]) -> f64 {
+    match layer_of_bytes(d, name, crate::model::Layer::Autoselect) {
         Some(Value::Int(i)) => i as f64,
         Some(Value::Dbl(f)) => f,
         _ => 0.0,
     }
 }
 pub fn data_get_autoselect_bool(d: &ObsData, name: &str) -> bool {
+    data_get_autoselect_bool_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_autoselect_bool`].
+pub fn data_get_autoselect_bool_bytes(d: &ObsData, name: &[u8]) -> bool {
     matches!(
-        layer_of(d, name, crate::model::Layer::Autoselect),
+        layer_of_bytes(d, name, crate::model::Layer::Autoselect),
         Some(Value::Bool(true))
     )
 }
 pub fn data_get_autoselect_obj(d: &ObsData, name: &str) -> Option<ObsData> {
-    match layer_of(d, name, crate::model::Layer::Autoselect) {
+    data_get_autoselect_obj_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_autoselect_obj`].
+pub fn data_get_autoselect_obj_bytes(d: &ObsData, name: &[u8]) -> Option<ObsData> {
+    match layer_of_bytes(d, name, crate::model::Layer::Autoselect) {
         Some(Value::Obj(Some(o))) => Some(ObsData { inner: o }),
         _ => None,
     }
 }
 pub fn data_get_autoselect_array(d: &ObsData, name: &str) -> Option<ObsDataArray> {
-    match layer_of(d, name, crate::model::Layer::Autoselect) {
+    data_get_autoselect_array_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_get_autoselect_array`].
+pub fn data_get_autoselect_array_bytes(d: &ObsData, name: &[u8]) -> Option<ObsDataArray> {
+    match layer_of_bytes(d, name, crate::model::Layer::Autoselect) {
         Some(Value::Arr(Some(a))) => Some(ObsDataArray { inner: a }),
         _ => None,
     }
@@ -381,8 +457,11 @@ pub fn data_get_autoselect_array(d: &ObsData, name: &str) -> Option<ObsDataArray
 // ---------------------------------------------------------------------------
 // byte-exact forms (S-014 §3.1: names and string values are byte strings —
 // they may be invalid UTF-8 once set through the FFI. The `&str` API above
-// renders them lossily; the FFI layer routes the C surface through these
-// variants: the JSON writer then omits the members whose key or string value
+// renders them lossily; every name-taking function has a `_bytes` twin and
+// the FFI layer routes the whole C surface through those (bug review round
+// 1: the setters were byte-exact while the lookups were lossy, so a name
+// stored as raw bytes was unreachable/unerasable): the JSON writer then
+// omits the members whose key or string value
 // is invalid (QUIRK Q5), and the conformance `12-json-write` vector pins the
 // whole path — the swap gate caught the lossy round trip (ODD L103))
 // ---------------------------------------------------------------------------
@@ -619,35 +698,70 @@ pub fn data_item_get_name_bytes(it: &ObsDataItem) -> Vec<u8> {
 /// R24: true iff the item exists and the user layer is present (a present
 /// NULL object/array value counts).
 pub fn data_has_user_value(d: &ObsData, name: &str) -> bool {
-    data_find(d, name)
+    data_has_user_value_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_has_user_value`].
+pub fn data_has_user_value_bytes(d: &ObsData, name: &[u8]) -> bool {
+    crate::model::data_find_bytes(d, name)
         .map(|it| it.borrow().user.is_some())
         .unwrap_or(false)
 }
 pub fn data_has_default_value(d: &ObsData, name: &str) -> bool {
-    data_find(d, name)
+    data_has_default_value_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_has_default_value`].
+pub fn data_has_default_value_bytes(d: &ObsData, name: &[u8]) -> bool {
+    crate::model::data_find_bytes(d, name)
         .map(|it| it.borrow().default.is_some())
         .unwrap_or(false)
 }
 pub fn data_has_autoselect_value(d: &ObsData, name: &str) -> bool {
-    data_find(d, name)
+    data_has_autoselect_value_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_has_autoselect_value`].
+pub fn data_has_autoselect_value_bytes(d: &ObsData, name: &[u8]) -> bool {
+    crate::model::data_find_bytes(d, name)
         .map(|it| it.borrow().autoselect.is_some())
         .unwrap_or(false)
 }
 
 /// R30: remove just the user layer (the item stays, possibly as a shell).
 pub fn data_unset_user_value(d: &ObsData, name: &str) {
-    unset_layer(&d.inner, crate::model::Layer::User, name.as_bytes())
+    data_unset_user_value_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_unset_user_value`].
+pub fn data_unset_user_value_bytes(d: &ObsData, name: &[u8]) {
+    unset_layer(&d.inner, crate::model::Layer::User, name)
 }
 pub fn data_unset_default_value(d: &ObsData, name: &str) {
-    unset_layer(&d.inner, crate::model::Layer::Default, name.as_bytes())
+    data_unset_default_value_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_unset_default_value`].
+pub fn data_unset_default_value_bytes(d: &ObsData, name: &[u8]) {
+    unset_layer(&d.inner, crate::model::Layer::Default, name)
 }
 pub fn data_unset_autoselect_value(d: &ObsData, name: &str) {
-    unset_layer(&d.inner, crate::model::Layer::Autoselect, name.as_bytes())
+    data_unset_autoselect_value_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_unset_autoselect_value`].
+pub fn data_unset_autoselect_value_bytes(d: &ObsData, name: &[u8]) {
+    unset_layer(&d.inner, crate::model::Layer::Autoselect, name)
 }
 
 /// R31: remove the item (handles to it stay valid, R41).
 pub fn data_erase(d: &ObsData, name: &str) {
-    crate::model::erase_inner(&d.inner, name.as_bytes())
+    data_erase_bytes(d, name.as_bytes())
+}
+
+/// The byte-exact form of [`data_erase`].
+pub fn data_erase_bytes(d: &ObsData, name: &[u8]) {
+    crate::model::erase_inner(&d.inner, name)
 }
 
 /// R31: remove the user layer of every item (the items stay, with their
@@ -681,17 +795,29 @@ fn vec_obj(f: &[(f32, &str)]) -> ObsData {
 /// R60: stores a **new object** with double members `x`,`y` (in order) as
 /// the user-layer value; floats widen exactly to doubles.
 pub fn data_set_vec2(d: &ObsData, name: &str, v: &Vec2) {
-    data_set_obj(d, name, Some(&vec_obj(&[(v.x, "x"), (v.y, "y")])))
+    data_set_vec2_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_vec2`].
+pub fn data_set_vec2_bytes(d: &ObsData, name: &[u8], v: &Vec2) {
+    data_set_obj_bytes(d, name, Some(&vec_obj(&[(v.x, "x"), (v.y, "y")])))
 }
 pub fn data_set_vec3(d: &ObsData, name: &str, v: &Vec3) {
-    data_set_obj(
+    data_set_vec3_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_vec3`].
+pub fn data_set_vec3_bytes(d: &ObsData, name: &[u8], v: &Vec3) {
+    data_set_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z")])),
     )
 }
 pub fn data_set_vec4(d: &ObsData, name: &str, v: &Vec4) {
-    data_set_obj(
+    data_set_vec4_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_vec4`].
+pub fn data_set_vec4_bytes(d: &ObsData, name: &[u8], v: &Vec4) {
+    data_set_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z"), (v.w, "w")])),
@@ -699,7 +825,11 @@ pub fn data_set_vec4(d: &ObsData, name: &str, v: &Vec4) {
 }
 /// R60: a quat is stored like vec4 (member order `x,y,z,w`).
 pub fn data_set_quat(d: &ObsData, name: &str, v: &Quat) {
-    data_set_obj(
+    data_set_quat_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_quat`].
+pub fn data_set_quat_bytes(d: &ObsData, name: &[u8], v: &Quat) {
+    data_set_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z"), (v.w, "w")])),
@@ -707,24 +837,40 @@ pub fn data_set_quat(d: &ObsData, name: &str, v: &Quat) {
 }
 
 pub fn data_set_default_vec2(d: &ObsData, name: &str, v: &Vec2) {
-    data_set_default_obj(d, name, Some(&vec_obj(&[(v.x, "x"), (v.y, "y")])))
+    data_set_default_vec2_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_default_vec2`].
+pub fn data_set_default_vec2_bytes(d: &ObsData, name: &[u8], v: &Vec2) {
+    data_set_default_obj_bytes(d, name, Some(&vec_obj(&[(v.x, "x"), (v.y, "y")])))
 }
 pub fn data_set_default_vec3(d: &ObsData, name: &str, v: &Vec3) {
-    data_set_default_obj(
+    data_set_default_vec3_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_default_vec3`].
+pub fn data_set_default_vec3_bytes(d: &ObsData, name: &[u8], v: &Vec3) {
+    data_set_default_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z")])),
     )
 }
 pub fn data_set_default_vec4(d: &ObsData, name: &str, v: &Vec4) {
-    data_set_default_obj(
+    data_set_default_vec4_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_default_vec4`].
+pub fn data_set_default_vec4_bytes(d: &ObsData, name: &[u8], v: &Vec4) {
+    data_set_default_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z"), (v.w, "w")])),
     )
 }
 pub fn data_set_default_quat(d: &ObsData, name: &str, v: &Quat) {
-    data_set_default_obj(
+    data_set_default_quat_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_default_quat`].
+pub fn data_set_default_quat_bytes(d: &ObsData, name: &[u8], v: &Quat) {
+    data_set_default_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z"), (v.w, "w")])),
@@ -732,24 +878,40 @@ pub fn data_set_default_quat(d: &ObsData, name: &str, v: &Quat) {
 }
 
 pub fn data_set_autoselect_vec2(d: &ObsData, name: &str, v: &Vec2) {
-    data_set_autoselect_obj(d, name, Some(&vec_obj(&[(v.x, "x"), (v.y, "y")])))
+    data_set_autoselect_vec2_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_autoselect_vec2`].
+pub fn data_set_autoselect_vec2_bytes(d: &ObsData, name: &[u8], v: &Vec2) {
+    data_set_autoselect_obj_bytes(d, name, Some(&vec_obj(&[(v.x, "x"), (v.y, "y")])))
 }
 pub fn data_set_autoselect_vec3(d: &ObsData, name: &str, v: &Vec3) {
-    data_set_autoselect_obj(
+    data_set_autoselect_vec3_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_autoselect_vec3`].
+pub fn data_set_autoselect_vec3_bytes(d: &ObsData, name: &[u8], v: &Vec3) {
+    data_set_autoselect_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z")])),
     )
 }
 pub fn data_set_autoselect_vec4(d: &ObsData, name: &str, v: &Vec4) {
-    data_set_autoselect_obj(
+    data_set_autoselect_vec4_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_autoselect_vec4`].
+pub fn data_set_autoselect_vec4_bytes(d: &ObsData, name: &[u8], v: &Vec4) {
+    data_set_autoselect_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z"), (v.w, "w")])),
     )
 }
 pub fn data_set_autoselect_quat(d: &ObsData, name: &str, v: &Quat) {
-    data_set_autoselect_obj(
+    data_set_autoselect_quat_bytes(d, name.as_bytes(), v)
+}
+/// The byte-exact form of [`data_set_autoselect_quat`].
+pub fn data_set_autoselect_quat_bytes(d: &ObsData, name: &[u8], v: &Quat) {
+    data_set_autoselect_obj_bytes(
         d,
         name,
         Some(&vec_obj(&[(v.x, "x"), (v.y, "y"), (v.z, "z"), (v.w, "w")])),
@@ -760,7 +922,11 @@ pub fn data_set_autoselect_quat(d: &ObsData, name: &str, v: &Quat) {
 /// missing members read as 0. Returns false and leaves `out` **untouched**
 /// when there is no object value (missing item, other type, NULL object).
 pub fn data_get_vec2(d: &ObsData, name: &str, out: &mut Vec2) -> bool {
-    let Some(o) = data_get_obj(d, name) else {
+    data_get_vec2_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_vec2`].
+pub fn data_get_vec2_bytes(d: &ObsData, name: &[u8], out: &mut Vec2) -> bool {
+    let Some(o) = data_get_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -768,7 +934,12 @@ pub fn data_get_vec2(d: &ObsData, name: &str, out: &mut Vec2) -> bool {
     true
 }
 pub fn data_get_vec3(d: &ObsData, name: &str, out: &mut Vec3) -> bool {
-    let Some(o) = data_get_obj(d, name) else {
+    data_get_vec3_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_vec3`]: `out.w` is untouched (the C
+/// vec3 has no w component).
+pub fn data_get_vec3_bytes(d: &ObsData, name: &[u8], out: &mut Vec3) -> bool {
+    let Some(o) = data_get_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -778,7 +949,11 @@ pub fn data_get_vec3(d: &ObsData, name: &str, out: &mut Vec3) -> bool {
     true
 }
 pub fn data_get_vec4(d: &ObsData, name: &str, out: &mut Vec4) -> bool {
-    let Some(o) = data_get_obj(d, name) else {
+    data_get_vec4_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_vec4`].
+pub fn data_get_vec4_bytes(d: &ObsData, name: &[u8], out: &mut Vec4) -> bool {
+    let Some(o) = data_get_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -788,7 +963,11 @@ pub fn data_get_vec4(d: &ObsData, name: &str, out: &mut Vec4) -> bool {
     true
 }
 pub fn data_get_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool {
-    let Some(o) = data_get_obj(d, name) else {
+    data_get_quat_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_quat`].
+pub fn data_get_quat_bytes(d: &ObsData, name: &[u8], out: &mut Quat) -> bool {
+    let Some(o) = data_get_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -799,7 +978,11 @@ pub fn data_get_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool {
 }
 
 pub fn data_get_default_vec2(d: &ObsData, name: &str, out: &mut Vec2) -> bool {
-    let Some(o) = data_get_default_obj(d, name) else {
+    data_get_default_vec2_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_default_vec2`].
+pub fn data_get_default_vec2_bytes(d: &ObsData, name: &[u8], out: &mut Vec2) -> bool {
+    let Some(o) = data_get_default_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -807,7 +990,11 @@ pub fn data_get_default_vec2(d: &ObsData, name: &str, out: &mut Vec2) -> bool {
     true
 }
 pub fn data_get_default_vec3(d: &ObsData, name: &str, out: &mut Vec3) -> bool {
-    let Some(o) = data_get_default_obj(d, name) else {
+    data_get_default_vec3_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_default_vec3`].
+pub fn data_get_default_vec3_bytes(d: &ObsData, name: &[u8], out: &mut Vec3) -> bool {
+    let Some(o) = data_get_default_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -816,7 +1003,11 @@ pub fn data_get_default_vec3(d: &ObsData, name: &str, out: &mut Vec3) -> bool {
     true
 }
 pub fn data_get_default_vec4(d: &ObsData, name: &str, out: &mut Vec4) -> bool {
-    let Some(o) = data_get_default_obj(d, name) else {
+    data_get_default_vec4_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_default_vec4`].
+pub fn data_get_default_vec4_bytes(d: &ObsData, name: &[u8], out: &mut Vec4) -> bool {
+    let Some(o) = data_get_default_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -826,7 +1017,11 @@ pub fn data_get_default_vec4(d: &ObsData, name: &str, out: &mut Vec4) -> bool {
     true
 }
 pub fn data_get_default_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool {
-    let Some(o) = data_get_default_obj(d, name) else {
+    data_get_default_quat_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_default_quat`].
+pub fn data_get_default_quat_bytes(d: &ObsData, name: &[u8], out: &mut Quat) -> bool {
+    let Some(o) = data_get_default_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -837,7 +1032,11 @@ pub fn data_get_default_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool {
 }
 
 pub fn data_get_autoselect_vec2(d: &ObsData, name: &str, out: &mut Vec2) -> bool {
-    let Some(o) = data_get_autoselect_obj(d, name) else {
+    data_get_autoselect_vec2_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_autoselect_vec2`].
+pub fn data_get_autoselect_vec2_bytes(d: &ObsData, name: &[u8], out: &mut Vec2) -> bool {
+    let Some(o) = data_get_autoselect_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -845,7 +1044,11 @@ pub fn data_get_autoselect_vec2(d: &ObsData, name: &str, out: &mut Vec2) -> bool
     true
 }
 pub fn data_get_autoselect_vec3(d: &ObsData, name: &str, out: &mut Vec3) -> bool {
-    let Some(o) = data_get_autoselect_obj(d, name) else {
+    data_get_autoselect_vec3_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_autoselect_vec3`].
+pub fn data_get_autoselect_vec3_bytes(d: &ObsData, name: &[u8], out: &mut Vec3) -> bool {
+    let Some(o) = data_get_autoselect_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -854,7 +1057,11 @@ pub fn data_get_autoselect_vec3(d: &ObsData, name: &str, out: &mut Vec3) -> bool
     true
 }
 pub fn data_get_autoselect_vec4(d: &ObsData, name: &str, out: &mut Vec4) -> bool {
-    let Some(o) = data_get_autoselect_obj(d, name) else {
+    data_get_autoselect_vec4_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_autoselect_vec4`].
+pub fn data_get_autoselect_vec4_bytes(d: &ObsData, name: &[u8], out: &mut Vec4) -> bool {
+    let Some(o) = data_get_autoselect_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -864,7 +1071,11 @@ pub fn data_get_autoselect_vec4(d: &ObsData, name: &str, out: &mut Vec4) -> bool
     true
 }
 pub fn data_get_autoselect_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool {
-    let Some(o) = data_get_autoselect_obj(d, name) else {
+    data_get_autoselect_quat_bytes(d, name.as_bytes(), out)
+}
+/// The byte-exact form of [`data_get_autoselect_quat`].
+pub fn data_get_autoselect_quat_bytes(d: &ObsData, name: &[u8], out: &mut Quat) -> bool {
+    let Some(o) = data_get_autoselect_obj_bytes(d, name) else {
         return false;
     };
     out.x = data_get_double(&o, "x") as f32;
@@ -881,7 +1092,7 @@ pub fn data_get_autoselect_quat(d: &ObsData, name: &str, out: &mut Quat) -> bool
 /// The R65 fps object (the C `make_frames_per_second`): with `None`
 /// option `{numerator, denominator}` as **doubles** (in this order); with
 /// `Some(option)` `{option}` (the fps is ignored).
-fn fps_object(fps: (u32, u32), option: Option<&str>) -> ObsData {
+fn fps_object(fps: (u32, u32), option: Option<&[u8]>) -> ObsData {
     let o = ObsData::create();
     match option {
         None => {
@@ -903,7 +1114,7 @@ fn fps_object(fps: (u32, u32), option: Option<&str>) -> ObsData {
                 &o.inner,
                 crate::model::Layer::User,
                 b"option",
-                Value::Str(s.as_bytes().to_vec()),
+                Value::Str(s.to_vec()),
             );
         }
     }
@@ -912,7 +1123,18 @@ fn fps_object(fps: (u32, u32), option: Option<&str>) -> ObsData {
 
 /// R65: stores a new object value ([`fps_object`]).
 pub fn data_set_frames_per_second(d: &ObsData, name: &str, fps: (u32, u32), option: Option<&str>) {
-    data_set_obj(d, name, Some(&fps_object(fps, option)))
+    data_set_frames_per_second_bytes(d, name.as_bytes(), fps, option.map(|s| s.as_bytes()))
+}
+
+/// The byte-exact form of [`data_set_frames_per_second`] (the C name and
+/// option are byte strings).
+pub fn data_set_frames_per_second_bytes(
+    d: &ObsData,
+    name: &[u8],
+    fps: (u32, u32),
+    option: Option<&[u8]>,
+) {
+    data_set_obj_bytes(d, name, Some(&fps_object(fps, option)))
 }
 
 /// R65, default layer.
@@ -922,7 +1144,17 @@ pub fn data_set_default_frames_per_second(
     fps: (u32, u32),
     option: Option<&str>,
 ) {
-    data_set_default_obj(d, name, Some(&fps_object(fps, option)))
+    data_set_default_frames_per_second_bytes(d, name.as_bytes(), fps, option.map(|s| s.as_bytes()))
+}
+
+/// The byte-exact form of [`data_set_default_frames_per_second`].
+pub fn data_set_default_frames_per_second_bytes(
+    d: &ObsData,
+    name: &[u8],
+    fps: (u32, u32),
+    option: Option<&[u8]>,
+) {
+    data_set_default_obj_bytes(d, name, Some(&fps_object(fps, option)))
 }
 
 /// R65, autoselect layer.
@@ -932,7 +1164,22 @@ pub fn data_set_autoselect_frames_per_second(
     fps: (u32, u32),
     option: Option<&str>,
 ) {
-    data_set_autoselect_obj(d, name, Some(&fps_object(fps, option)))
+    data_set_autoselect_frames_per_second_bytes(
+        d,
+        name.as_bytes(),
+        fps,
+        option.map(|s| s.as_bytes()),
+    )
+}
+
+/// The byte-exact form of [`data_set_autoselect_frames_per_second`].
+pub fn data_set_autoselect_frames_per_second_bytes(
+    d: &ObsData,
+    name: &[u8],
+    fps: (u32, u32),
+    option: Option<&[u8]>,
+) {
+    data_set_autoselect_obj_bytes(d, name, Some(&fps_object(fps, option)))
 }
 
 /// The R66 read core over an already-retrieved fps object (the C
@@ -947,7 +1194,7 @@ fn fps_get_from_obj(
         return false;
     };
     if *option == FpsOption::Unset && data_has_user_value(o, "option") {
-        *option = FpsOption::Value(data_get_string(o, "option"));
+        *option = FpsOption::Value(data_get_string_bytes(o, b"option").unwrap_or_default());
         return true;
     }
     let Some(fps) = fps else {
@@ -980,7 +1227,17 @@ pub fn data_get_frames_per_second(
     fps: Option<&mut (u32, u32)>,
     option: &mut FpsOption,
 ) -> bool {
-    fps_get_from_obj(data_get_obj(d, name).as_ref(), fps, option)
+    data_get_frames_per_second_bytes(d, name.as_bytes(), fps, option)
+}
+
+/// The byte-exact form of [`data_get_frames_per_second`].
+pub fn data_get_frames_per_second_bytes(
+    d: &ObsData,
+    name: &[u8],
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_get_obj_bytes(d, name).as_ref(), fps, option)
 }
 
 /// R66 over the default-layer object (C `obs_data_get_default_frames_per_second`).
@@ -990,7 +1247,17 @@ pub fn data_get_default_frames_per_second(
     fps: Option<&mut (u32, u32)>,
     option: &mut FpsOption,
 ) -> bool {
-    fps_get_from_obj(data_get_default_obj(d, name).as_ref(), fps, option)
+    data_get_default_frames_per_second_bytes(d, name.as_bytes(), fps, option)
+}
+
+/// The byte-exact form of [`data_get_default_frames_per_second`].
+pub fn data_get_default_frames_per_second_bytes(
+    d: &ObsData,
+    name: &[u8],
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_get_default_obj_bytes(d, name).as_ref(), fps, option)
 }
 
 /// R66 over the autoselect-layer object (C `obs_data_get_autoselect_frames_per_second`).
@@ -1000,7 +1267,17 @@ pub fn data_get_autoselect_frames_per_second(
     fps: Option<&mut (u32, u32)>,
     option: &mut FpsOption,
 ) -> bool {
-    fps_get_from_obj(data_get_autoselect_obj(d, name).as_ref(), fps, option)
+    data_get_autoselect_frames_per_second_bytes(d, name.as_bytes(), fps, option)
+}
+
+/// The byte-exact form of [`data_get_autoselect_frames_per_second`].
+pub fn data_get_autoselect_frames_per_second_bytes(
+    d: &ObsData,
+    name: &[u8],
+    fps: Option<&mut (u32, u32)>,
+    option: &mut FpsOption,
+) -> bool {
+    fps_get_from_obj(data_get_autoselect_obj_bytes(d, name).as_ref(), fps, option)
 }
 
 // ---------------------------------------------------------------------------
@@ -1365,14 +1642,14 @@ pub fn data_item_unset_autoselect_value(it: &ObsDataItem) {
 // ---------------------------------------------------------------------------
 
 /// R65 item form: set the handle's item user layer to [`fps_object`].
-pub fn data_item_set_frames_per_second(it: &ObsDataItem, fps: (u32, u32), option: Option<&str>) {
+pub fn data_item_set_frames_per_second(it: &ObsDataItem, fps: (u32, u32), option: Option<&[u8]>) {
     data_item_set_obj(it, Some(&fps_object(fps, option)))
 }
 /// R65 item form: the default layer.
 pub fn data_item_set_default_frames_per_second(
     it: &ObsDataItem,
     fps: (u32, u32),
-    option: Option<&str>,
+    option: Option<&[u8]>,
 ) {
     data_item_set_default_obj(it, Some(&fps_object(fps, option)))
 }
@@ -1380,7 +1657,7 @@ pub fn data_item_set_default_frames_per_second(
 pub fn data_item_set_autoselect_frames_per_second(
     it: &ObsDataItem,
     fps: (u32, u32),
-    option: Option<&str>,
+    option: Option<&[u8]>,
 ) {
     data_item_set_autoselect_obj(it, Some(&fps_object(fps, option)))
 }
@@ -1695,7 +1972,7 @@ mod tests {
         let mut fo = (7, 7);
         let mut opt = FpsOption::Unset;
         assert!(data_get_frames_per_second(&s, "o", Some(&mut fo), &mut opt));
-        assert!(matches!(opt, FpsOption::Value(ref s) if s == "fast"));
+        assert!(matches!(opt, FpsOption::Value(ref s) if s.as_slice() == b"fast"));
         assert_eq!(fo, (7, 7), "fps untouched when the option is stored");
         // no object at all: false, untouched
         let mut fnu = (7, 7);
@@ -1885,7 +2162,7 @@ mod tests {
         assert!(data_get_default_frames_per_second(
             &o, "d2", None, &mut opt2
         ));
-        assert_eq!(opt2, FpsOption::Value("none".to_string()));
+        assert_eq!(opt2, FpsOption::Value(b"none".to_vec()));
 
         // the item forms: set/get through a held handle, all three layers
         let it = crate::model::data_item_byname(&o, "d").expect("item");
@@ -1905,7 +2182,7 @@ mod tests {
             &mut FpsOption::NotRequested
         ));
         assert_eq!(fid, (50, 1));
-        data_item_set_autoselect_frames_per_second(&it, (1, 1), Some("x"));
+        data_item_set_autoselect_frames_per_second(&it, (1, 1), Some(b"x"));
         let mut fia = (7, 7);
         let mut opti = FpsOption::Unset;
         assert!(data_item_get_autoselect_frames_per_second(
@@ -1913,7 +2190,7 @@ mod tests {
             Some(&mut fia),
             &mut opti
         ));
-        assert_eq!(opti, FpsOption::Value("x".to_string()));
+        assert_eq!(opti, FpsOption::Value(b"x".to_vec()));
         // the item's effective read sees the user layer (25/1)
         let mut fie = (7, 7);
         assert!(data_item_get_frames_per_second(
