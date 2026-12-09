@@ -9,10 +9,14 @@
 //!   S-013 R07–R09).
 //! - [`fourcc`]: `video_format_from_fourcc` from `video-fourcc.c`
 //!   (P2-01.3, S-013 R06).
+//! - [`matrices`]: the 54 YUV→RGB conversion tables and the
+//!   `video_format_get_parameters` / `_for_format` API from
+//!   `video-matrices.c` (P2-02.1/.2, S-013 R50–R55; D-4: the reference's
+//!   unsynchronised lazy tables become a `OnceLock`).
 //!
-//! Not ported yet (later Phase-2 subtasks): format conversion, the colour
-//! matrices, the video frame API, the name functions (`format_is_yuv`,
-//! `get_video_format_name`, `resolve_video_range`, …), scaler and resampler.
+//! Not ported yet (later Phase-2 subtasks): format conversion, the video
+//! frame API, the name functions (`format_is_yuv`, `get_video_format_name`,
+//! `resolve_video_range`, …), scaler and resampler.
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/media-io/` (tag 33.0.1). The
@@ -23,3 +27,4 @@
 pub mod audio;
 pub mod enums;
 pub mod fourcc;
+pub mod matrices;

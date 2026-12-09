@@ -27,6 +27,9 @@ cflags+=(${CONFORMANCE_EXTRA_CFLAGS:-})
 # would make that resolve to the shim (include cycle, silently dropped). No
 # `-I$LIBOBS/util` — every source includes the util headers via the `util/...`
 # prefix (resolved through -I$LIBOBS), so the shim can never shadow the real uthash.
+# video-matrices.c is NOT linked here: ref-dump-media.c #includes it (P2-02.3)
+# to reach its file-static format_info/bpp_info tables — linking it as well
+# would duplicate the two exported functions.
 "$cc" -std=gnu11 -O0 -g -Wall -Wno-unused-function -Wno-deprecated-declarations \
 	-I"$LIBOBS" -I"$JANSSON/usr/include" -I"$JANSSON/include" \
 	"${cflags[@]}" \
@@ -36,7 +39,7 @@ cflags+=(${CONFORMANCE_EXTRA_CFLAGS:-})
 	"$here/ref-dump-media.c" \
 	"$LIBOBS"/graphics/{vec2,vec3,vec4,matrix3,matrix4,quat,axisang,plane,bounds,math-extra}.c \
 	"$LIBOBS"/obs-data.c "$LIBOBS"/callback/calldata.c \
-	"$LIBOBS"/media-io/{format-conversion,video-frame,video-matrices,video-fourcc}.c \
+	"$LIBOBS"/media-io/{format-conversion,video-frame,video-fourcc}.c \
 	"$LIBOBS"/util/{bmem,base,threading-posix,utf8,dstr}.c \
 	"$here/../conformance/gen/stubs.c" \
 	"$here/refdump_stubs.c" \

@@ -7,6 +7,10 @@
  *    keep every field access and every arithmetic step identical.
  *  - format-conversion.c: all six exported YUV compress/decompress
  *    functions over a generated 64x36 gradient, FNV-1a-64 hashed.
+ *  - video-matrices.c (P2-02.3): all 54 conversion tables (the file is
+ *    #included, not linked, so the dumper reaches the file-static tables)
+ *    plus the video_format_get_parameters / _for_format grid — the same
+ *    line format as the mediaconv runner's `vparams` command.
  *
  * Determinism: the "sine" waves are pure-arithmetic (fixed-point triangle
  * ramps), NOT libm sinf — libm sinf differs by ULPs across glibc/musl/
@@ -20,6 +24,13 @@
 #include "media-io/audio-io.h"
 #include "media-io/format-conversion.h"
 #include "util/util_uint64.h"
+
+/* P2-02.3: video-matrices.c is #included instead of linked (build.sh drops
+ * it from the link line): the dumper must reach the file-static
+ * format_info/bpp_info tables to dump all 54 matrices bit for bit — the
+ * public API only exposes the bpc 8/10/12/16 tables. Same compile recipe
+ * and headers as the conformance build. */
+#include "media-io/video-matrices.c"
 
 extern uint32_t next_u32(void);
 extern void rd_reset_prng(void);
@@ -283,9 +294,134 @@ static void rd_dump_pixels_range(void)
 	       (unsigned long long)fnv1a64(i420_u, sizeof(i420_u)), (unsigned long long)fnv1a64(i420_v, sizeof(i420_v)));
 }
 
+/* ------------------------------------------------------------------------- P2-02.3: colour matrices */
+
+/* All 54 tables: 3 format sets (601, 709, 2100_PQ) × bpc 8..16 × {partial,
+ * full}, straight out of the C tables (R53 pins the construction order). */
+static void rd_dump_matrices(void)
+{
+	printf("# media/matrices\n");
+	/* The C builds the tables lazily on the first parameters call; trigger
+	 * that here so the dump does not depend on the section order. */
+	initialize_matrices();
+	for (size_t i = 0; i < NUM_FORMATS; i++) {
+		for (uint32_t bpc = 8; bpc <= 16; bpc++) {
+			const uint32_t idx = bpc - 8;
+			for (int full = 0; full <= 1; full++) {
+				printf("m cs=%d bpc=%u full=%d\n", (int)format_info[i].color_space, bpc, full);
+				for (int r = 0; r < 4; r++) {
+					printf(" ");
+					for (int c = 0; c < 4; c++)
+						printf(" %.9g", format_info[i].matrix[idx][full][r * 4 + c]);
+					printf("\n");
+				}
+			}
+		}
+	}
+}
+
+/* One vparams case in the mediaconv runner's line format
+ * (gen/mediaconv_runner.c cmd_vparams); trailing `nomin`/`nomax` tokens
+ * mark the NULL-pointer cases (R55), which the runner's output cannot
+ * show (the sentinel does). */
+static void rd_print_params(const char *cs, const char *range, const char *fmt, bool ok,
+			    bool nomin_null, bool nomax_null, const float m[16], const float mn[3], const float mx[3])
+{
+	printf("vparams cs=%s range=%s fmt=%s ok=%d%s%s\n", cs, range, fmt, ok, nomin_null ? " nomin" : "",
+	       nomax_null ? " nomax" : "");
+	for (int r = 0; r < 4; r++) {
+		printf("  row%d", r);
+		for (int c = 0; c < 4; c++)
+			printf(" %.9g", m[r * 4 + c]);
+		printf("\n");
+	}
+	printf("  min");
+	for (int i = 0; i < 3; i++)
+		printf(" %.9g", mn[i]);
+	printf("\n  max");
+	for (int i = 0; i < 3; i++)
+		printf(" %.9g", mx[i]);
+	printf("\n");
+}
+
+/* The parameters API over the full (colorspace, range, format) grid:
+ * every colourspace enumerator + the three unknown probes (6, 99, -1 —
+ * R50 false path), every range value class (DEFAULT, PARTIAL, FULL, 7 —
+ * R51/Q-5b), and the format classes covering every bit depth (R52:
+ * I420/RGBA 8, I010 10, I412 12, P216 16). */
+static void rd_dump_params(void)
+{
+	printf("# media/params\n");
+	static const int cses[] = {0, 1, 2, 3, 4, 5, 6, 99, -1};
+	static const int ranges[] = {0, 1, 2, 7};
+	static const int fmts[] = {1, 6, 17, 20, 22}; /* I420, RGBA, I010, I412, P216 */
+
+	for (size_t c = 0; c < sizeof(cses) / sizeof(cses[0]); c++) {
+		for (size_t r = 0; r < sizeof(ranges) / sizeof(ranges[0]); r++) {
+			char cs_s[16], range_s[16];
+			snprintf(cs_s, sizeof(cs_s), "%d", cses[c]);
+			snprintf(range_s, sizeof(range_s), "%d", ranges[r]);
+
+			/* video_format_get_parameters (no format argument) */
+			float m[16], mn[3], mx[3];
+			for (int i = 0; i < 16; i++)
+				m[i] = 7.0f; /* sentinel: shows whether the function wrote the value */
+			for (int i = 0; i < 3; i++)
+				mn[i] = mx[i] = 7.0f;
+			bool ok = video_format_get_parameters(cses[c], ranges[r], m, mn, mx);
+			rd_print_params(cs_s, range_s, "-", ok, false, false, m, mn, mx);
+
+			/* video_format_get_parameters_for_format */
+			for (size_t f = 0; f < sizeof(fmts) / sizeof(fmts[0]); f++) {
+				for (int i = 0; i < 16; i++)
+					m[i] = 7.0f;
+				for (int i = 0; i < 3; i++)
+					mn[i] = mx[i] = 7.0f;
+				char fmt_s[16];
+				snprintf(fmt_s, sizeof(fmt_s), "%d", fmts[f]);
+				ok = video_format_get_parameters_for_format(cses[c], ranges[r], fmts[f], m, mn, mx);
+				rd_print_params(cs_s, range_s, fmt_s, ok, false, false, m, mn, mx);
+			}
+		}
+	}
+
+	/* R55: NULL min_range/max_range pointers are legal (not written;
+	 * the sentinel stays). The four NULL combinations of script 30. */
+	struct null_case {
+		int cs, range, fmt;
+		bool use_format, nomin_null, nomax_null;
+	};
+	static const struct null_case nulls[] = {{2, 1, 0, false, true, false}, {2, 1, 0, false, false, true},
+					     {2, 1, 0, false, true, true},  {2, 2, 17, true, true, true}};
+	for (size_t n = 0; n < sizeof(nulls) / sizeof(nulls[0]); n++) {
+		const struct null_case *nc = &nulls[n];
+		float m[16], mn[3], mx[3];
+		for (int i = 0; i < 16; i++)
+			m[i] = 7.0f;
+		for (int i = 0; i < 3; i++)
+			mn[i] = mx[i] = 7.0f;
+		char cs_s[16], range_s[16], fmt_s[16];
+		snprintf(cs_s, sizeof(cs_s), "%d", nc->cs);
+		snprintf(range_s, sizeof(range_s), "%d", nc->range);
+		bool ok;
+		if (nc->use_format) {
+			snprintf(fmt_s, sizeof(fmt_s), "%d", nc->fmt);
+			ok = video_format_get_parameters_for_format(nc->cs, nc->range, nc->fmt, m,
+								    nc->nomin_null ? NULL : mn, nc->nomax_null ? NULL : mx);
+		} else {
+			snprintf(fmt_s, sizeof(fmt_s), "-");
+			ok = video_format_get_parameters(nc->cs, nc->range, m, nc->nomin_null ? NULL : mn,
+							nc->nomax_null ? NULL : mx);
+		}
+		rd_print_params(cs_s, range_s, fmt_s, ok, nc->nomin_null, nc->nomax_null, m, mn, mx);
+	}
+}
+
 void obs_ref_dump_media(void)
 {
 	rd_dump_audio();
 	rd_dump_pixels();
 	rd_dump_pixels_range();
+	rd_dump_matrices();
+	rd_dump_params();
 }
