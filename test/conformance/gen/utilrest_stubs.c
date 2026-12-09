@@ -76,14 +76,20 @@ uint32_t obs_source_get_output_flags(const obs_source_t *s) { return s->info.out
 static char fake_device_id[128];
 const char *ur_dev_setting;
 const char *obs_source_get_name(const obs_source_t *s) { return s->context.name; }
-obs_data_t *obs_source_get_settings(const obs_source_t *s) { (void)s; return (obs_data_t *)&ur_dev_setting; }
-const char *obs_data_get_string(obs_data_t *d, const char *name)
+/* P1-25.6 (PR #124): obs-data.c left the conformance build (the swap set), so the
+ * strong obs_data symbols the fake pulse monitor needs come from the Rust staticlib.
+ * obs_source_get_settings now returns a real, registry-bound obs_data_t carrying the
+ * device_id setting (the C obs_source_get_settings returns source->context.settings +
+ * a ref; the pulseaudio-output.c feedback check reads device_id and releases it). */
+static obs_data_t *ur_settings;
+obs_data_t *obs_source_get_settings(const obs_source_t *s)
 {
-	(void)d;
-	if (strcmp(name, "device_id")) return "";
-	return ur_dev_setting ? ur_dev_setting : "";
+	if (!ur_settings)
+		ur_settings = obs_data_create();
+	obs_data_set_string(ur_settings, "device_id", ur_dev_setting ? ur_dev_setting : "");
+	obs_data_addref(ur_settings);
+	return ur_settings;
 }
-void obs_data_release(obs_data_t *d) { (void)d; }
 
 static obs_source_audio_capture_t cap_cb; static void *cap_param; int ur_cap_adds, ur_cap_removes;
 void obs_source_add_audio_capture_callback(obs_source_t *s, obs_source_audio_capture_t cb, void *p)
