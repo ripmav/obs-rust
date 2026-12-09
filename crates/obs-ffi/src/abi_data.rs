@@ -54,16 +54,22 @@
 //! options cross the boundary byte-exactly (the crate's `_bytes` API —
 //! S-014 §4.1/§9: names are byte strings, invalid UTF-8 included; bug
 //! review round 1 made every name-taking export byte-exact — the setters
-//! were so all along, the lookups were not); the JSON file path is the one
-//! remaining lossy crossing (the `Path` conversion); the JSON output of the
-//! data the vectors build is byte-identical.
+//! were so all along, the lookups were not); the safe loader's JSON file
+//! path is the one remaining lossy crossing (the `Path` conversion — the
+//! plain loader passes the path through byte-exactly to the C platform
+//! file API); the JSON output of the data the vectors build is
+//! byte-identical.
 //!
 //! JSON byte-identity (the P1-24.3 contract): every json path routes to the
 //! crate's port (the P1-24.1/.2 renderer, byte-identical to jansson 2.15.1
 //! per the corpus round trip + the `obsdata/` vectors); the bridge adds no
-//! formatting of its own. `obs_data_save_json*` writes through the crate's
-//! `os_quick_write_utf8_file*` (no BOM — the C `save_json` marker is false;
-//! the output is platform-neutral, the P1-09.5 BOM lesson does not apply).
+//! formatting of its own. `obs_data_create_from_json_file` reads through
+//! the C platform file API (`os_quick_read_utf8_file` — the conformance
+//! runners' providers trace/serve it, as the C reference does);
+//! `obs_data_save_json` writes through the C platform file API the same
+//! way (`os_quick_write_utf8_file`, no BOM — the C `save_json` marker is
+//! false); the `*_safe` variants keep the crate's temp/backup writers (no
+//! vector traces them in the swap build).
 //!
 //! NULL handling: the C reference dereferences a NULL `obs_data_t` in most
 //! functions (the D2 defect — a NULL item name crashes even on an empty
@@ -119,8 +125,7 @@ use od::api::{
 use od::io::{
     SafeWriteOutcome, data_create_from_json_bytes, data_create_from_json_file_safe_ex,
     data_get_json, data_get_json_defaults, data_get_json_pretty, data_get_json_pretty_defaults,
-    data_get_last_json, os_quick_read_utf8_file_bytes, os_quick_write_utf8_file,
-    os_quick_write_utf8_file_safe_ex,
+    data_get_last_json, os_quick_write_utf8_file_safe_ex,
 };
 use od::model::{
     NumType, ObsData, ObsDataArray, ObsDataItem, Ty, array_count, array_enum, array_erase,
@@ -132,6 +137,21 @@ use od::model::{
 use crate::abi_common::{bfree, bstrdup_bytes, c_bytes};
 use crate::abi_properties::MediaFramesPerSecond;
 use crate::{LOG_ERROR, LOG_WARNING, blog};
+
+// The platform file API (util/platform.h): the JSON file reads go through
+// the C API — not the crate's Rust `fs::read` — so the swap build behaves
+// like the C reference (the conformance runners link their own providers —
+// the helpers runner's tracing fake, the obsdata stubs' real reader,
+// modservice's platform-nix.c; production links libobs).
+unsafe extern "C" {
+    fn os_quick_read_utf8_file(path: *const c_char) -> *mut c_char;
+    fn os_quick_write_utf8_file(
+        path: *const c_char,
+        data: *const c_char,
+        len: usize,
+        marker: bool,
+    ) -> bool;
+}
 
 /// C `void (*)(obs_data_t *data, void *param)` — the `obs_data_array_enum`
 /// callback. `Option` (the house F-2 pattern, P1-27.6): a C NULL function
@@ -757,20 +777,29 @@ fn log_json_parse_error(line: c_int, text: &str) {
 /// `json_file` is NULL or a live NUL-terminated path.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_create_from_json_file(json_file: *const c_char) -> *mut c_void {
-    let Some(path) = cname(json_file) else {
+    if json_file.is_null() {
         return std::ptr::null_mut();
-    };
-    // C: read raw (BOM stripped, no validation) -> create_from_json (the
-    // parse failure logs); a read failure is silent.
-    let ptr = match os_quick_read_utf8_file_bytes(&path) {
-        None => std::ptr::null_mut(),
-        Some(bytes) => match data_create_from_json_bytes(&bytes) {
+    }
+    // C: read raw through the platform file API (BOM stripped, no
+    // validation) -> create_from_json (the parse failure logs); a read
+    // failure is silent.
+    // SAFETY: json_file is a live NUL-terminated path (checked above).
+    let raw = unsafe { os_quick_read_utf8_file(json_file) };
+    let ptr = if raw.is_null() {
+        std::ptr::null_mut()
+    } else {
+        // SAFETY: raw is a live NUL-terminated buffer (the platform API's contract).
+        let bytes = unsafe { CStr::from_ptr(raw) }.to_bytes();
+        let out = match data_create_from_json_bytes(bytes) {
             Ok(o) => data_bind(o),
             Err(e) => {
                 log_json_parse_error(e.line as c_int, &e.text);
                 std::ptr::null_mut()
             }
-        },
+        };
+        // SAFETY: raw came from the platform file API's bmalloc allocator.
+        unsafe { bfree(raw) };
+        out
     };
     sync_mirrors();
     ptr
@@ -918,15 +947,22 @@ pub unsafe extern "C" fn obs_data_get_last_json(data: *mut c_void) -> *const c_c
 /// NUL-terminated path.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_save_json(data: *mut c_void, file: *const c_char) -> bool {
-    let (Some(b), Some(path)) = (data_of_mut(data), cname(file)) else {
+    let Some(b) = data_of_mut(data) else {
         return false;
     };
+    if file.is_null() {
+        return false;
+    }
     // C: save_json writes obs_data_get_json(data) — the data->json buffer
     // (the last_json source); keep the bridge's slots in step.
     let text = data_get_json(&b.objs[0]);
     slot_update(&mut b.json[0], text.as_bytes());
     slot_update(&mut b.last_json, text.as_bytes());
-    os_quick_write_utf8_file(&path, text.as_bytes(), false)
+    // C: write through the platform file API (the conformance runners'
+    // providers trace/serve it).
+    // SAFETY: file is a live NUL-terminated path (checked above) and text
+    // outlives the call.
+    unsafe { os_quick_write_utf8_file(file, text.as_ptr().cast(), text.len(), false) }
 }
 
 /// C `obs_data_save_json_safe(data, file, temp_ext, backup_ext)` (S-014

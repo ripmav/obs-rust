@@ -1237,14 +1237,51 @@ mod test_standin {
         -1
     }
 
+    // The platform file API's write side (the abi_data bridge's
+    // obs_data_save_json and the file-updater's write_file_data call it):
+    // the conformance runners link their own providers (the helpers
+    // runner's tracing fake, the obsdata stubs' real writer); the unit
+    // tests write real temp files through the crate's Rust writer — the
+    // same create/truncate + BOM-marker semantics as the C platform API.
     #[unsafe(no_mangle)]
-    pub extern "C" fn os_quick_write_utf8_file(
-        _path: *const c_char,
-        _data: *const c_char,
-        _len: usize,
-        _marker: bool,
+    pub unsafe extern "C" fn os_quick_write_utf8_file(
+        path: *const c_char,
+        data: *const c_char,
+        len: usize,
+        marker: bool,
     ) -> bool {
-        false
+        // SAFETY: path is a live NUL-terminated C string (the platform API's contract).
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
+        let bytes = if data.is_null() {
+            &[][..]
+        } else {
+            // SAFETY: data/len a live buffer (the platform API's contract).
+            unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) }
+        };
+        obs_data::io::os_quick_write_utf8_file(&path, bytes, marker)
+    }
+
+    // The platform file API's read side (the abi_data bridge's
+    // obs_data_create_from_json_file calls it): the conformance runners
+    // link their own providers (the helpers runner's tracing fake, the
+    // obsdata stubs' real reader); the unit tests read real temp files
+    // through the crate's Rust reader — the same BOM-stripped,
+    // empty-is-NULL semantics as the C platform API.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn os_quick_read_utf8_file(path: *const c_char) -> *mut c_char {
+        // SAFETY: path is a live NUL-terminated C string (the platform API's contract).
+        let path = unsafe { CStr::from_ptr(path) }
+            .to_string_lossy()
+            .into_owned();
+        match obs_data::io::os_quick_read_utf8_file_bytes(&path) {
+            None => ptr::null_mut(),
+            Some(bytes) => {
+                // SAFETY: a fresh bmem allocation; the caller frees it with bfree.
+                unsafe { bstrdup_bytes(&bytes) }
+            }
+        }
     }
 
     #[cfg(windows)]

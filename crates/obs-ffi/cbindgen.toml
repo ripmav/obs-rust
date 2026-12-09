@@ -127,6 +127,7 @@ exclude = [
     "obs_data_set_string_c",
     "os_copyfile",
     "os_mkdir",
+    "os_quick_read_utf8_file",
     "os_quick_write_utf8_file",
     "os_rename",
     "os_rmdir",
