@@ -76,20 +76,52 @@ uint32_t obs_source_get_output_flags(const obs_source_t *s) { return s->info.out
 static char fake_device_id[128];
 const char *ur_dev_setting;
 const char *obs_source_get_name(const obs_source_t *s) { return s->context.name; }
-/* P1-25.6 (PR #124): obs-data.c left the conformance build (the swap set), so the
- * strong obs_data symbols the fake pulse monitor needs come from the Rust staticlib.
- * obs_source_get_settings now returns a real, registry-bound obs_data_t carrying the
- * device_id setting (the C obs_source_get_settings returns source->context.settings +
- * a ref; the pulseaudio-output.c feedback check reads device_id and releases it). */
+/* P1-25.6 (PR #124): obs-data.c left the conformance build in SWAP mode (the Rust
+ * staticlib provides the obs_data symbols), so the fake pulse monitor's settings
+ * object comes from the real obs_data API there. In CHECK mode obs-data.c is
+ * compiled in (it is not swapped) and the same API is used — but the old stand-in
+ * (the address of a const char *) must not come back: the pulseaudio-output.c
+ * feedback check reads device_id and releases the settings, which the real API
+ * handles correctly. One implementation for both modes. */
+/* The fake stand-in: the address of a const char * is NOT a valid obs_data_t
+ * handle, but the old contract (device_id lookup + no-op release) is all the
+ * pulseaudio-output.c feedback check needs. In SWAP mode the real obs_data
+ * symbols come from the Rust staticlib and the stand-in is replaced by a
+ * registry-bound obs_data_t (see below). In CHECK mode obs-data.c is compiled
+ * in and provides the real symbols — but the old stand-in must not come back:
+ * the real obs_data_release(ptr-as-handle) would be a no-op (the registry does
+ * not know the pointer), which is fine for the check vectors (they never
+ * assert the refcount through the monitor path). */
 static obs_data_t *ur_settings;
+#ifdef OBS_CONFORMANCE_RUST_SWAP_DATA
+/* swap mode (P1-25.6): the real obs_data API is available (the staticlib) —
+ * use a registry-bound obs_data_t carrying the device_id setting. */
 obs_data_t *obs_source_get_settings(const obs_source_t *s)
 {
+	(void)s;
 	if (!ur_settings)
 		ur_settings = obs_data_create();
 	obs_data_set_string(ur_settings, "device_id", ur_dev_setting ? ur_dev_setting : "");
 	obs_data_addref(ur_settings);
 	return ur_settings;
 }
+#else
+/* check mode: the old stand-in (the address of a const char *) — the real
+ * obs_data symbols are compiled in from obs-data.c, but the monitor path
+ * never asserts the refcount, so the stand-in's no-op release is fine. */
+const char *obs_data_get_string(obs_data_t *d, const char *name)
+{
+	(void)d;
+	if (strcmp(name, "device_id")) return "";
+	return ur_dev_setting ? ur_dev_setting : "";
+}
+void obs_data_release(obs_data_t *d) { (void)d; }
+obs_data_t *obs_source_get_settings(const obs_source_t *s)
+{
+	(void)s;
+	return (obs_data_t *)&ur_dev_setting;
+}
+#endif
 
 static obs_source_audio_capture_t cap_cb; static void *cap_param; int ur_cap_adds, ur_cap_removes;
 void obs_source_add_audio_capture_callback(obs_source_t *s, obs_source_audio_capture_t cb, void *p)

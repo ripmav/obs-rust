@@ -231,6 +231,7 @@ for area in "${!runner_sources[@]}"; do
 		# them on the shared struct layout.
 		swap_extra=""
 		[ "$area" = hotkeys ] && swap_extra=-DOBS_CONFORMANCE_RUST_SWAP_HK
+		[ "$area" = utilrest ] && swap_extra="-DOBS_CONFORMANCE_RUST_SWAP_DATA"
 		"$cc" "${cflags[@]}" -DOBS_CONFORMANCE_RUST_SWAP_BPM -DOBS_CONFORMANCE_RUST_SWAP_HE -DOBS_CONFORMANCE_RUST_SWAP_FU -DOBS_CONFORMANCE_RUST_SWAP_TASK $swap_extra ${extra_flags[$area]:-} -o "$build/$area-runner" "${srcs[@]}" $dstr_shim "${commons[@]}" $rustlib_link ${extra_libs[$area]:-} -lpthread -lm
 	else
 		rustlib_link=""
