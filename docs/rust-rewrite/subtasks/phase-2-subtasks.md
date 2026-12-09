@@ -12,21 +12,18 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-01 Format enums and helpers
 
-- [ ] **P2-01.1 Enums**
-  - Files: `libobs/media-io/video-io.h` (338), `libobs/media-io/audio-io.h` (228).
+- [x] **P2-01.1 Enums** — Files: `libobs/media-io/video-io.h` (338), `libobs/media-io/audio-io.h` (228). — **delivered 2026-12-09 (P2-01, branch feat/p2-01-format-enums-helpers):** `crates/obs-media-io` module `enums` (the subtask's `crates/obs-media` is the crate `obs-media-io`): `video_format` (26), `video_trc`, `video_colorspace`, `video_range_type`, `video_scale_type`, `audio_format`, `speaker_layout` (7POINT1 = 8), all `#[repr(i32)]` + `TryFrom<i32>`; header constants (`MAX_*`, `TOTAL_AUDIO_SIZE`, `*_OUTPUT_*`) and `#[repr(C)]` mirrors of `video_data`, `audio_data`, `audio_output_data`, `video_scale_info`, `audio_convert_info` with compile-time `size_of`/`offset_of` assertions (video_frame / media_frames_per_second deferred to their own subtasks). Generated cross-check: `tests/enums_header.rs` parses the values out of the pinned headers and compares them name-for-name/value-for-value; `examples/mediaconv_dump.rs` reproduces the `01-enums-layouts` lines — diff against the committed vector byte-identical (minus the two later-subtask structs). Name functions deliberately not ported (later subtasks).
   - Steps: extract `video_format` (26 values, `NONE`=0…`R10L`=25), `audio_format`, `speaker_layout`, `video_colorspace`, `video_range_type` verbatim; write `#[repr(C)]`/`#[repr(i32)]` enums plus `TryFrom` in `crates/obs-media` module `enums` (S-013 target crate); acceptance is the `mediaconv` `enums` command (script `01-enums-layouts`: every value, `sizeof`, `offsetof`).
   - Spec: S-013 §3 (R01–R05), §4.
   - Vectors: test/conformance/scripts/mediaconv/ (27 scripts).
   - Done when: numeric values asserted equal to the C headers via a generated test (mediaconv script `01` green).
-- [ ] **P2-01.2 Helpers**
-  - Files: `libobs/media-io/audio-io.h` (228; static-inline helpers), `libobs/media-io/media-io-defs.h` (20).
+- [x] **P2-01.2 Helpers** — Files: `libobs/media-io/audio-io.h` (228; static-inline helpers), `libobs/media-io/media-io-defs.h` (20). — **delivered 2026-12-09 (P2-01):** `crates/obs-media-io` module `audio`: all eight `audio-io.h` helpers + `util_mul_div64` in the R09 **wrapping** u64 form (the C formula operation for operation — `obs-util-small`'s saturating version does not match vector 41 and is not reused). Table tests cover every layout × format combination plus all 37 vector-40 and 29 vector-41 cases. D-3: `audio_frames_to_ns(0, n)` returns `Err(ZeroSampleRate)` instead of the C SIGFPE (documented deviation); `ns_to_audio_frames(0, n)` = 0 like C. Local `run.sh check mediaconv`: 40 green; 41 is the known host-dependent UB case (aarch64 div-by-zero returns 0 instead of trapping).
   - Steps: port `get_audio_channels`, `get_audio_bytes_per_channel`, `get_audio_planes`, `is_audio_planar`, `get_audio_size`, `get_total_audio_size`, `audio_frames_to_ns`/`ns_to_audio_frames`, `util_mul_div64` to `crates/obs-media`; table-test every layout × format combination.
   - Spec: S-013 R07–R09.
   - Vectors: mediaconv `ainfo`, `frames_to_ns`, `ns_to_frames`.
   - Pitfalls: D-3 — `audio_frames_to_ns(0, n)` divides by zero in C; return an error and print `result crash` (vector 41).
   - Done when: table test.
-- [ ] **P2-01.3 FourCC**
-  - Files: `libobs/media-io/video-fourcc.c` (51).
+- [x] **P2-01.3 FourCC** — Files: `libobs/media-io/video-fourcc.c` (51). — **delivered 2026-12-09 (P2-01):** `crates/obs-media-io` module `fourcc`: `video_format_from_fourcc` arm for arm (const-pattern `MAKE_FOURCC` aliases, case sensitive, Q-7 VYUY→YUY2 included; unknown → `NONE`; no format→fourcc direction added). Unit test covers all 16 aliases + the vector-03 unknowns/raw probes; dump diff against `03-fourcc.expected` (name suffixes stripped — `get_video_format_name` is out of scope) byte-identical.
   - Steps: port the `video_format_from_fourcc` switch (little-endian packed, first char = lowest byte; every `MAKE_FOURCC` alias; C has no format→fourcc direction); unknown → `NONE`.
   - Spec: S-013 R06.
   - Vectors: mediaconv `fourcc` (script 03).
