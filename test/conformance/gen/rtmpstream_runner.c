@@ -39,6 +39,23 @@ int fake_getifaddrs(struct ifaddrs **out);
 void fake_freeifaddrs(struct ifaddrs *a);
 int fake_ioctl(int fd, unsigned long req, ...);
 
+
+/* P1-25.6 (PR #124): obs-data.c left the conformance build (the swap set), so the
+ * obs_data symbols come from the Rust staticlib in swap mode. The fakes win in
+ * BOTH modes: the runner's fake_data pointers are not valid staticlib handles,
+ * so the staticlib's obs_data functions cannot read them. The #define mapping
+ * redirects the rtmp-stream.c calls to the fakes. */
+#define obs_data_get_int fake_obs_data_get_int
+#define obs_data_get_bool fake_obs_data_get_bool
+#define obs_data_get_string fake_obs_data_get_string
+#define obs_data_has_user_value fake_obs_data_has_user_value
+#define obs_data_set_int fake_obs_data_set_int
+#define obs_data_set_default_int fake_obs_data_set_default_int
+#define obs_data_set_default_bool fake_obs_data_set_default_bool
+#define obs_data_set_default_string fake_obs_data_set_default_string
+#define obs_data_release fake_obs_data_release
+#define obs_data_addref fake_obs_data_addref
+
 #include "harness.h"
 #include "../../../plugins/obs-outputs/net-if.c"
 #include "../../../plugins/obs-outputs/rtmp-stream.c"
@@ -124,12 +141,19 @@ static struct kv *kv_find(struct fake_data *d, const char *k, bool create)
 	exit(2);
 }
 
-long long obs_data_get_int(obs_data_t *data, const char *name)
+/* P1-25.6 (PR #124): obs-data.c left the conformance build (the swap set), so the
+ * obs_data symbols come from the Rust staticlib in swap mode. The fake kv storage
+ * is renamed (fake_obs_data_*) and the public symbols are weak — the staticlib's
+ * strong definitions win in swap mode; the fakes win in check mode (obs-data.c
+ * is compiled in, but the runner's fake_data pointers are not valid staticlib
+ * handles, so the fakes must win — they are the only definitions that work
+ * with the fake_data layout). */
+long long fake_obs_data_get_int(obs_data_t *data, const char *name)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, false);
 	return e ? e->i : 0;
 }
-bool obs_data_get_bool(obs_data_t *data, const char *name)
+bool fake_obs_data_get_bool(obs_data_t *data, const char *name)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, false);
 	return e ? e->i != 0 : false;
@@ -139,35 +163,39 @@ const char *obs_data_get_string(obs_data_t *data, const char *name)
 	struct kv *e = kv_find((struct fake_data *)data, name, false);
 	return e && e->kind == 2 ? e->s : "";
 }
-bool obs_data_has_user_value(obs_data_t *data, const char *name)
+bool fake_obs_data_has_user_value(obs_data_t *data, const char *name)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, false);
 	return e && e->user;
 }
-void obs_data_set_int(obs_data_t *data, const char *name, long long v)
+void fake_obs_data_set_int(obs_data_t *data, const char *name, long long v)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, true);
 	e->kind = 0, e->i = v, e->user = true;
 }
-void obs_data_set_default_int(obs_data_t *data, const char *name, long long v)
+void fake_obs_data_set_default_int(obs_data_t *data, const char *name, long long v)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, true);
 	if (!e->user)
 		e->kind = 0, e->i = v;
 }
-void obs_data_set_default_bool(obs_data_t *data, const char *name, bool v)
+void fake_obs_data_set_default_bool(obs_data_t *data, const char *name, bool v)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, true);
 	if (!e->user)
 		e->kind = 1, e->i = v;
 }
-void obs_data_set_default_string(obs_data_t *data, const char *name, const char *v)
+void fake_obs_data_set_default_string(obs_data_t *data, const char *name, const char *v)
 {
 	struct kv *e = kv_find((struct fake_data *)data, name, true);
 	if (!e->user)
 		e->kind = 2, snprintf(e->s, sizeof(e->s), "%s", v);
 }
-void obs_data_release(obs_data_t *data)
+void fake_obs_data_release(obs_data_t *data)
+{
+	(void)data;
+}
+void fake_obs_data_addref(obs_data_t *data)
 {
 	(void)data;
 }
