@@ -1193,14 +1193,22 @@ fn fps_get_from_obj(
     let Some(o) = o else {
         return false;
     };
-    if *option == FpsOption::Unset && data_has_user_value(o, "option") {
+    // C parity (obs-data.c:2079, :2104-2105): the existence check is
+    // *item existence in any layer* (`obs_data_item_byname`), and the
+    // value read is the *effective* value — not the user layer alone
+    // (bug review round 2, finding 3: a default-layer-only fps was
+    // invisible to the user-layer check).
+    let opt_item = crate::model::data_find_bytes(o, b"option");
+    if *option == FpsOption::Unset && opt_item.is_some() {
         *option = FpsOption::Value(data_get_string_bytes(o, b"option").unwrap_or_default());
         return true;
     }
     let Some(fps) = fps else {
         return false;
     };
-    if !data_has_user_value(o, "numerator") || !data_has_user_value(o, "denominator") {
+    if crate::model::data_find_bytes(o, b"numerator").is_none()
+        || crate::model::data_find_bytes(o, b"denominator").is_none()
+    {
         return false;
     }
     let n = data_get_int(o, "numerator").clamp(0, 4_294_967_295);
@@ -1997,6 +2005,52 @@ mod tests {
         // fps = NULL (None): false unless the option answered
         let mut on = FpsOption::Unset;
         assert!(!data_get_frames_per_second(&o, "fps", None, &mut on));
+        // bug review round 2, finding 3: the existence check is *item
+        // existence in any layer* (C parity, obs-data.c:2079/:2104) —
+        // a default-layer-only fps must be visible, not just a
+        // user-layer one.
+        let dl = d();
+        let sub = d();
+        crate::model::set_layer_value(
+            &sub.inner,
+            crate::model::Layer::Default,
+            b"numerator",
+            Value::Dbl(30.0),
+        );
+        crate::model::set_layer_value(
+            &sub.inner,
+            crate::model::Layer::Default,
+            b"denominator",
+            Value::Dbl(1.0),
+        );
+        data_set_obj(&dl, "dl", Some(&sub));
+        let mut fd = (7, 7);
+        let mut od = FpsOption::Unset;
+        assert!(
+            data_get_frames_per_second(&dl, "dl", Some(&mut fd), &mut od),
+            "a default-layer-only fps is visible (item existence, not user layer)"
+        );
+        assert_eq!(fd, (30, 1));
+        // the option member is also found in any layer
+        let ol = d();
+        let sub = d();
+        crate::model::set_layer_value(
+            &sub.inner,
+            crate::model::Layer::Default,
+            b"option",
+            Value::Str(b"slow".to_vec()),
+        );
+        data_set_obj(&ol, "ol", Some(&sub));
+        let mut fo2 = (7, 7);
+        let mut oo = FpsOption::Unset;
+        assert!(data_get_frames_per_second(
+            &ol,
+            "ol",
+            Some(&mut fo2),
+            &mut oo
+        ));
+        assert!(matches!(oo, FpsOption::Value(ref s) if s.as_slice() == b"slow"));
+        assert_eq!(fo2, (7, 7), "fps untouched when the option is stored");
     }
 
     #[test]
