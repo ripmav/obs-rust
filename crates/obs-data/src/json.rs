@@ -11,6 +11,11 @@
 //! Text is byte oriented: keys and string values may carry invalid UTF-8
 //! (the model stores byte strings); the writer then omits the affected
 //! members entirely (QUIRK Q5) without error.
+//!
+//! A parse failure carries jansson's `json_error_t` line + text
+//! ([`ParseError`]): the reader reports them the way jansson's `error_set`
+//! does (its `lex_scan` saved-token context), because the C logs
+//! `Failed reading json string (%d): %s` (S-014 R70).
 
 /// A parsed / renderable JSON value (byte oriented, insertion ordered).
 #[derive(Clone, Debug, PartialEq)]
@@ -26,25 +31,35 @@ pub enum Json {
     Obj(Vec<(Vec<u8>, Json)>),
 }
 
+/// A parse failure carrying jansson's `json_error_t` line + text (S-014
+/// R70: the C logs `Failed reading json string (%d): %s`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    /// jansson's `error.line`: the 1-based line the failure was found on.
+    pub line: usize,
+    /// jansson's `error.text`: the message plus `near '<token>'` (the text
+    /// jansson's lexer saved for the token) or `near end of file`.
+    pub text: String,
+}
+
 /// Parse `text` as **one** JSON text with jansson's rules (S-014 §6.3).
 ///
 /// The top-level value must be an object or an array; any trailing
-/// non-whitespace is an error. BOMs are not skipped. The error is a unit:
-/// S-014 logs one informational `LOG_ERROR` line on failure, which the
-/// caller emits (this crate has no logger yet).
-#[allow(clippy::result_unit_err)] // unit error is the contract (see docs)
-pub fn parse(text: &[u8]) -> Result<Json, ()> {
+/// non-whitespace is an error. BOMs are not skipped. The error carries
+/// jansson's line + text; this crate has no logger, the caller emits it.
+pub fn parse(text: &[u8]) -> Result<Json, ParseError> {
     let mut p = P { b: text, i: 0 };
     p.ws();
+    // jansson checks the top-level token before it parses the value
+    if !matches!(p.peek(), Some(b'{') | Some(b'[')) {
+        return Err(p.err(p.i, "'[' or '{' expected"));
+    }
     let v = p.value(0)?;
     p.ws();
     if p.i != p.b.len() {
-        return Err(());
+        return Err(p.err(p.i, "end of file expected"));
     }
-    match &v {
-        Json::Obj(_) | Json::Arr(_) => Ok(v),
-        _ => Err(()),
-    }
+    Ok(v)
 }
 
 /// Render `v` per S-014 §6.2 (compact or pretty), omitting members whose
@@ -291,7 +306,7 @@ fn real_fmt(f: f64) -> String {
 // Reader (S-014 §6.3)
 // ---------------------------------------------------------------------------
 
-const MAX_DEPTH: u32 = 2047;
+const MAX_DEPTH: u32 = 2048; // jansson's JSON_PARSER_MAX_DEPTH
 
 struct P<'a> {
     b: &'a [u8],
@@ -315,7 +330,47 @@ impl<'a> P<'a> {
             self.i += 1;
         }
     }
-    fn literal(&mut self, lit: &[u8]) -> Result<(), ()> {
+
+    /// jansson's `error_set` for a failure whose lexer stopped at `pos`:
+    /// the message plus the token the lexer saved (`lex->saved_text`), or
+    /// `near end of file` when it saved none — and no context at all when
+    /// it saved more than 20 bytes or hit a byte its UTF-8 decoder rejects
+    /// (jansson's own limits). A lexer error (an invalid escape, a control
+    /// character, an undecodable byte) wins over the parser's message:
+    /// jansson's lexer runs before the parser's checks and `error_set`
+    /// keeps the first error.
+    ///
+    /// shortcut: an undecodable byte right after a number or identifier
+    /// loses jansson's `near '<token>'` context — jansson's decoder fails
+    /// while it reads the *next* token's first byte and keeps that token's
+    /// saved text, while this scans from the parser's own error position.
+    /// The `16-json-read-errors` vector does not cover it; upgrade if a
+    /// vector ever does.
+    fn err(&self, pos: usize, msg: &str) -> ParseError {
+        let (saved, end, own) = scan_token(self.b, pos);
+        let msg = match &own {
+            Some(e) => e.msg.clone(),
+            None => msg.to_string(),
+        };
+        let line = 1 + self.b[..end.min(self.b.len())]
+            .iter()
+            .filter(|&&c| c == b'\n')
+            .count();
+        let text = if saved.is_empty() {
+            if own.is_some_and(|e| e.utf8) {
+                msg // a decoder error has no token to name
+            } else {
+                format!("{msg} near end of file")
+            }
+        } else if saved.len() <= 20 {
+            format!("{msg} near '{}'", String::from_utf8_lossy(&saved))
+        } else {
+            msg // jansson drops the context past 20 saved bytes
+        };
+        ParseError { line, text }
+    }
+
+    fn literal(&mut self, lit: &[u8]) -> Result<(), ParseError> {
         if self.b[self.i..].starts_with(lit) {
             // a token must be delimited: an identifier character after the
             // literal (e.g. `truex`) is an error
@@ -324,41 +379,71 @@ impl<'a> P<'a> {
                 .get(self.i + lit.len())
                 .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
             {
-                return Err(());
+                return Err(self.err(self.i, "invalid token"));
             }
             self.i += lit.len();
             Ok(())
         } else {
-            Err(())
+            Err(self.err(self.i, "invalid token"))
         }
     }
 
-    fn value(&mut self, depth: u32) -> Result<Json, ()> {
+    fn value(&mut self, depth: u32) -> Result<Json, ParseError> {
+        // jansson: parse_value fails above the depth limit, with the value's
+        // token already scanned (so the message names that token)
+        if depth + 1 > MAX_DEPTH {
+            return Err(self.err(self.i, "maximum parsing depth reached"));
+        }
+        // The scalar arms are separate functions: this one recurses once per
+        // nesting level and the documented limit (2047) must stay inside a
+        // test thread's stack, so their locals must not ride along.
         match self.peek() {
             Some(b'{') => self.object(depth),
             Some(b'[') => self.array(depth),
-            Some(b'"') => Ok(Json::Str(self.string()?)),
-            Some(b't') => {
-                self.literal(b"true")?;
-                Ok(Json::Bool(true))
-            }
-            Some(b'f') => {
-                self.literal(b"false")?;
-                Ok(Json::Bool(false))
-            }
-            Some(b'n') => {
-                self.literal(b"null")?;
-                Ok(Json::Null)
-            }
+            Some(b'"') => self.str_value(),
+            Some(b't') => self.kw_value(b"true", Json::Bool(true)),
+            Some(b'f') => self.kw_value(b"false", Json::Bool(false)),
+            Some(b'n') => self.kw_value(b"null", Json::Null),
             Some(b'-') | Some(b'0'..=b'9') => self.number(),
-            _ => Err(()),
+            _ => Err(self.bad_token()),
         }
     }
 
-    fn object(&mut self, depth: u32) -> Result<Json, ()> {
-        if depth + 1 > MAX_DEPTH {
-            return Err(());
+    /// A string value; jansson rejects `\u0000` in `parse_value`, after the
+    /// string is scanned.
+    fn str_value(&mut self) -> Result<Json, ParseError> {
+        let start = self.i;
+        let (s, nul) = self.string()?;
+        if nul {
+            return Err(self.err(start, "\\u0000 is not allowed without JSON_ALLOW_NUL"));
         }
+        Ok(Json::Str(s))
+    }
+
+    /// `true` / `false` / `null`.
+    fn kw_value(&mut self, lit: &[u8], v: Json) -> Result<Json, ParseError> {
+        self.literal(lit)?;
+        Ok(v)
+    }
+
+    /// jansson's parse_value: an invalid token, or a token that can only
+    /// appear where a value cannot (the end of the input is jansson's
+    /// `TOKEN_EOF`, which lands in the same `default` branch).
+    fn bad_token(&self) -> ParseError {
+        self.err(
+            self.i,
+            if matches!(
+                self.peek(),
+                None | Some(b'}') | Some(b']') | Some(b':') | Some(b',')
+            ) {
+                "unexpected token"
+            } else {
+                "invalid token"
+            },
+        )
+    }
+
+    fn object(&mut self, depth: u32) -> Result<Json, ParseError> {
         self.next(); // '{'
         self.ws();
         if self.peek() == Some(b'}') {
@@ -368,33 +453,44 @@ impl<'a> P<'a> {
         let mut members = Vec::new();
         loop {
             self.ws();
-            if self.peek() != Some(b'"') {
-                return Err(());
-            }
-            let key = self.string()?;
-            if members.iter().any(|(k, _)| *k == key) {
-                return Err(()); // duplicate keys are an error (byte-wise)
-            }
+            let key = self.object_key(&members)?;
             self.ws();
+            let pos = self.i;
             if self.next() != Some(b':') {
-                return Err(());
+                return Err(self.err(pos, "':' expected"));
             }
             self.ws();
             let v = self.value(depth + 1)?;
             members.push((key, v));
             self.ws();
+            let pos = self.i;
             match self.next() {
                 Some(b',') => {}
                 Some(b'}') => return Ok(Json::Obj(members)),
-                _ => return Err(()),
+                _ => return Err(self.err(pos, "'}' expected")),
             }
         }
     }
 
-    fn array(&mut self, depth: u32) -> Result<Json, ()> {
-        if depth + 1 > MAX_DEPTH {
-            return Err(());
+    /// One object key: a string, without a NUL byte, and not a duplicate —
+    /// jansson's order in `parse_object` (a separate function so the
+    /// recursive frame stays small).
+    fn object_key(&mut self, members: &[(Vec<u8>, Json)]) -> Result<Vec<u8>, ParseError> {
+        let start = self.i;
+        if self.peek() != Some(b'"') {
+            return Err(self.err(start, "string or '}' expected"));
         }
+        let (key, nul) = self.string()?;
+        if nul {
+            return Err(self.err(start, "NUL byte in object key not supported"));
+        }
+        if members.iter().any(|(k, _)| *k == key) {
+            return Err(self.err(start, "duplicate object key"));
+        }
+        Ok(key)
+    }
+
+    fn array(&mut self, depth: u32) -> Result<Json, ParseError> {
         self.next(); // '['
         self.ws();
         if self.peek() == Some(b']') {
@@ -404,12 +500,18 @@ impl<'a> P<'a> {
         let mut elems = Vec::new();
         loop {
             self.ws();
+            // jansson's `while (lex->token)`: at the end of the input the
+            // element loop ends and the ']' check reports it
+            if self.peek().is_none() {
+                return Err(self.err(self.i, "']' expected"));
+            }
             elems.push(self.value(depth + 1)?);
             self.ws();
+            let pos = self.i;
             match self.next() {
                 Some(b',') => {}
                 Some(b']') => return Ok(Json::Arr(elems)),
-                _ => return Err(()),
+                _ => return Err(self.err(pos, "']' expected")),
             }
         }
     }
@@ -419,7 +521,7 @@ impl<'a> P<'a> {
     /// `-`, `1e` are errors. Integer overflow is an **error**; real overflow
     /// (`1e400`) is an **error**; real underflow keeps the sign
     /// (`-1e-400` → `-0.0`). `-0` is the integer 0.
-    fn number(&mut self) -> Result<Json, ()> {
+    fn number(&mut self) -> Result<Json, ParseError> {
         let start = self.i;
         if self.peek() == Some(b'-') {
             self.i += 1;
@@ -427,7 +529,7 @@ impl<'a> P<'a> {
         match self.next() {
             Some(b'0') => {
                 if matches!(self.peek(), Some(b'0'..=b'9')) {
-                    return Err(()); // leading zero
+                    return Err(self.err(start, "invalid token")); // leading zero
                 }
             }
             Some(b'1'..=b'9') => {
@@ -435,14 +537,14 @@ impl<'a> P<'a> {
                     self.i += 1;
                 }
             }
-            _ => return Err(()),
+            _ => return Err(self.err(start, "invalid token")),
         }
         let mut is_real = false;
         if self.peek() == Some(b'.') {
             is_real = true;
             self.i += 1;
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(());
+                return Err(self.err(start, "invalid token"));
             }
             while matches!(self.peek(), Some(b'0'..=b'9')) {
                 self.i += 1;
@@ -455,7 +557,7 @@ impl<'a> P<'a> {
                 self.i += 1;
             }
             if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(());
+                return Err(self.err(start, "invalid token"));
             }
             while matches!(self.peek(), Some(b'0'..=b'9')) {
                 self.i += 1;
@@ -465,11 +567,21 @@ impl<'a> P<'a> {
         if is_real {
             let v: f64 = text.parse().expect("scanned grammar");
             if v.is_infinite() {
-                return Err(()); // overflow is an error
+                return Err(self.err(start, "real number overflow"));
             }
             Ok(Json::Real(v))
         } else {
-            let v: i64 = text.parse().map_err(|_| ())?; // integer overflow is an error
+            // integer overflow is an error (jansson: strtoll's ERANGE)
+            let v: i64 = text.parse().map_err(|_| {
+                self.err(
+                    start,
+                    if text.starts_with('-') {
+                        "too big negative integer"
+                    } else {
+                        "too big integer"
+                    },
+                )
+            })?;
             Ok(Json::Int(v))
         }
     }
@@ -477,22 +589,31 @@ impl<'a> P<'a> {
     /// §6.3 rule 6: control characters are errors; escapes
     /// `\" \\ \/ \b \f \n \r \t \uXXXX`; `\u0000` is an error; surrogates
     /// must form a valid high+low pair; raw bytes must be well-formed UTF-8.
-    fn string(&mut self) -> Result<Vec<u8>, ()> {
-        self.next(); // '"'
+    ///
+    /// Returns the decoded bytes and whether a `\u0000` escape was seen —
+    /// jansson accepts it in the string and rejects it later (`parse_value`
+    /// for a value, `parse_object` for a key), so the caller decides the
+    /// message. A string that carries both a `\u0000` and a later escape or
+    /// surrogate error reports the later one, as jansson's scan runs first.
+    fn string(&mut self) -> Result<(Vec<u8>, bool), ParseError> {
+        let start = self.i;
+        self.next(); // '"
         let mut out = Vec::new();
+        let mut nul = false;
         loop {
             let Some(c) = self.next() else {
-                return Err(());
+                return Err(self.err(start, "premature end of input"));
             };
             match c {
                 b'"' => {
                     // raw bytes must be well-formed UTF-8 (same rules as
                     // §6.2; the escape-decoded parts are valid by
-                    // construction)
+                    // construction) — jansson's stream decoder rejects them
+                    // while it scans, which `err` reports
                     if std::str::from_utf8(&out).is_err() {
-                        return Err(());
+                        return Err(self.err(start, "invalid string"));
                     }
-                    return Ok(out);
+                    return Ok((out, nul));
                 }
                 b'\\' => match self.next() {
                     Some(b'"') => out.push(b'"'),
@@ -504,17 +625,22 @@ impl<'a> P<'a> {
                     Some(b'r') => out.push(0x0D),
                     Some(b't') => out.push(0x09),
                     Some(b'u') => {
-                        let hi = self.hex4()?;
+                        let hi = self.hex4(start)?;
                         if hi == 0 {
-                            return Err(()); // \u0000
+                            nul = true; // rejected by the caller, not here
                         }
                         if (0xD800..=0xDBFF).contains(&hi) {
                             if self.next() != Some(b'\\') || self.next() != Some(b'u') {
-                                return Err(());
+                                return Err(
+                                    self.err(start, &format!("invalid Unicode '\\u{hi:04X}'"))
+                                );
                             }
-                            let lo = self.hex4()?;
+                            let lo = self.hex4(start)?;
                             if !(0xDC00..=0xDFFF).contains(&lo) {
-                                return Err(());
+                                return Err(self.err(
+                                    start,
+                                    &format!("invalid Unicode '\\u{hi:04X}\\u{lo:04X}'"),
+                                ));
                             }
                             let cp: u32 =
                                 0x10000 + (((hi - 0xD800) as u32) << 10) + (lo - 0xDC00) as u32;
@@ -526,7 +652,7 @@ impl<'a> P<'a> {
                                     .as_bytes(),
                             );
                         } else if (0xDC00..=0xDFFF).contains(&hi) {
-                            return Err(()); // lone low surrogate
+                            return Err(self.err(start, &format!("invalid Unicode '\\u{hi:04X}'"))); // lone low surrogate
                         } else {
                             let mut buf = [0u8; 4];
                             out.extend_from_slice(
@@ -537,28 +663,399 @@ impl<'a> P<'a> {
                             );
                         }
                     }
-                    _ => return Err(()),
+                    _ => return Err(self.err(start, "invalid escape")),
                 },
-                c if c < 0x20 => return Err(()),
+                // jansson's scan rejects a control character before the
+                // string ends (`err` names it exactly)
+                c if c < 0x20 => return Err(self.err(start, "invalid string")),
                 c => out.push(c),
             }
         }
     }
 
-    fn hex4(&mut self) -> Result<u16, ()> {
+    /// Four hex digits of a `\uXXXX` escape; `start` is the string's opening
+    /// quote, so the error names the whole string token (jansson's saved
+    /// text). The scan already checked the digits, so this cannot fail on
+    /// input jansson accepts.
+    fn hex4(&mut self, start: usize) -> Result<u16, ParseError> {
         let mut v: u16 = 0;
         for _ in 0..4 {
             let Some(c) = self.next() else {
-                return Err(());
+                return Err(self.err(start, "invalid escape"));
             };
-            let d = (c as char).to_digit(16).ok_or(())?;
+            let d = (c as char)
+                .to_digit(16)
+                .ok_or_else(|| self.err(start, "invalid escape"))?;
             v = v
                 .checked_mul(16)
                 .and_then(|x| x.checked_add(d as u16))
-                .ok_or(())?;
+                .ok_or_else(|| self.err(start, "invalid escape"))?;
         }
         Ok(v)
     }
+}
+
+// ---------------------------------------------------------------------------
+// The error lexer — jansson's `lex_scan`, used for the error text only
+// ---------------------------------------------------------------------------
+
+/// The error jansson's lexer raises while it scans a token: its `error_set`
+/// runs before the parser's checks and keeps the first error.
+struct LexErr {
+    msg: String,
+    /// `true` when jansson's UTF-8 stream decoder rejected a byte — jansson
+    /// names no token for those.
+    utf8: bool,
+}
+
+impl LexErr {
+    fn new(msg: impl Into<String>) -> LexErr {
+        LexErr {
+            msg: msg.into(),
+            utf8: false,
+        }
+    }
+
+    fn utf8(byte: u8) -> LexErr {
+        LexErr {
+            msg: format!("unable to decode byte 0x{byte:x}"),
+            utf8: true,
+        }
+    }
+}
+
+/// One character of jansson's stream.
+#[derive(Clone, Copy)]
+enum Byte<'a> {
+    /// One decoded character, as its raw UTF-8 bytes.
+    C(&'a [u8]),
+    /// `STREAM_STATE_EOF`.
+    Eof,
+    /// `STREAM_STATE_ERROR`: the byte the decoder rejected.
+    Bad(u8),
+}
+
+impl Byte<'_> {
+    /// The byte, for the ASCII checks jansson makes on a scanned character.
+    fn ascii(self) -> Option<u8> {
+        match self {
+            Byte::C(s) if s.len() == 1 => Some(s[0]),
+            _ => None,
+        }
+    }
+}
+
+/// jansson's `utf8_check_first` + `utf8_check_full`: the length of the UTF-8
+/// sequence at the start of `s` (never empty), or the byte its decoder
+/// rejects.
+fn char_at(s: &[u8]) -> Result<usize, u8> {
+    let b0 = s[0];
+    let n = match b0 {
+        0x00..=0x7F => 1,
+        0xC2..=0xDF => 2, // 0xC0/0xC1 are overlong ASCII: rejected
+        0xE0..=0xEF => 3,
+        0xF0..=0xF4 => 4,
+        _ => return Err(b0),
+    };
+    if s.len() < n {
+        return Err(b0);
+    }
+    let mut value: u32 = match n {
+        2 => u32::from(b0 & 0x1F),
+        3 => u32::from(b0 & 0x0F),
+        _ => u32::from(b0 & 0x07),
+    };
+    for &b in &s[1..n] {
+        if !(0x80..=0xBF).contains(&b) {
+            return Err(b0);
+        }
+        value = (value << 6) + u32::from(b & 0x3F);
+    }
+    if value > 0x10FFFF || (0xD800..=0xDFFF).contains(&value) {
+        return Err(b0);
+    }
+    if (n == 2 && value < 0x80) || (n == 3 && value < 0x800) || (n == 4 && value < 0x10000) {
+        return Err(b0); // overlong
+    }
+    Ok(n)
+}
+
+/// jansson's lexer cursor over one token: the stream position, the saved
+/// text (`lex->saved_text`) and the get/unget pairs that decide it.
+struct Lex<'a> {
+    b: &'a [u8],
+    j: usize,
+    saved: Vec<u8>,
+}
+
+impl<'a> Lex<'a> {
+    /// `lex_scan` skips the whitespace before a token.
+    fn ws(&mut self) {
+        while matches!(
+            self.b.get(self.j),
+            Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+        ) {
+            self.j += 1;
+        }
+    }
+
+    /// `stream_get`: the next character, or the state jansson's stream is in.
+    fn read(&mut self) -> Byte<'a> {
+        // `get(0..)` of an empty slice is `Some(&[])`: the end is the end
+        match if self.j < self.b.len() {
+            self.b.get(self.j..)
+        } else {
+            None
+        } {
+            None => Byte::Eof,
+            Some(rest) => match char_at(rest) {
+                Ok(n) => {
+                    let s = &rest[..n];
+                    self.j += n;
+                    Byte::C(s)
+                }
+                Err(byte) => Byte::Bad(byte),
+            },
+        }
+    }
+
+    /// `lex_get_save`: read and save (jansson saves nothing at EOF or on a
+    /// decoder error).
+    fn get_save(&mut self) -> Byte<'a> {
+        let c = self.read();
+        if let Byte::C(s) = c {
+            self.saved.extend_from_slice(s);
+        }
+        c
+    }
+
+    /// `lex_get`: read without saving.
+    fn get(&mut self) -> Byte<'a> {
+        self.read()
+    }
+
+    /// `lex_unget`: put the character back, the saved text keeps it.
+    fn unget(&mut self, c: Byte<'a>) {
+        if let Byte::C(s) = c {
+            self.j -= s.len();
+        }
+    }
+
+    /// `lex_unget_unsave`: put the character back and drop it from the text.
+    fn unget_unsave(&mut self, c: Byte<'a>) {
+        if let Byte::C(s) = c {
+            self.j -= s.len();
+            self.saved.truncate(self.saved.len() - s.len());
+        }
+    }
+
+    /// `lex_scan_string`'s first pass: the raw source text of the string
+    /// token, stopping at the lexer's own errors.
+    fn scan_string(&mut self) -> Option<LexErr> {
+        loop {
+            match self.get_save() {
+                Byte::Eof => return Some(LexErr::new("premature end of input")),
+                Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                Byte::C(s) => match s[0] {
+                    b'"' => return None,
+                    b'\\' => {
+                        let e = self.get_save();
+                        if let Byte::Bad(byte) = e {
+                            return Some(LexErr::utf8(byte));
+                        }
+                        match e.ascii() {
+                            Some(b'u') => {
+                                // the four digits; the character that fails
+                                // the check is saved before it is checked
+                                for _ in 0..4 {
+                                    let h = self.get_save();
+                                    if let Byte::Bad(byte) = h {
+                                        return Some(LexErr::utf8(byte));
+                                    }
+                                    if !h.ascii().is_some_and(|c| c.is_ascii_hexdigit()) {
+                                        return Some(LexErr::new("invalid escape"));
+                                    }
+                                }
+                            }
+                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => {}
+                            // jansson: the end of the input after a backslash
+                            // is "not a valid escape"
+                            _ => return Some(LexErr::new("invalid escape")),
+                        }
+                    }
+                    c if c < 0x20 => {
+                        // un-get + un-save: the control character is not part
+                        // of the token
+                        self.unget_unsave(Byte::C(s));
+                        return Some(LexErr::new(if c == b'\n' {
+                            "unexpected newline".to_string()
+                        } else {
+                            format!("control character 0x{c:x}")
+                        }));
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    /// jansson "eats up the whole identifier for clearer error messages";
+    /// the character that ends it is un-saved again.
+    fn scan_ident(&mut self) -> Option<LexErr> {
+        loop {
+            match self.get_save() {
+                Byte::Eof => return None,
+                Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                c if c.ascii().is_some_and(|c| c.is_ascii_alphabetic()) => {}
+                c => {
+                    self.unget_unsave(c);
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// jansson's `lex_scan_number`: the un-get/un-save pairs decide which
+    /// bytes the error message names (a leading zero keeps only its `0`).
+    /// `self.saved` already holds the first character and `self.j` the
+    /// position after it.
+    fn scan_number(&mut self) -> Option<LexErr> {
+        let b = self.b;
+        let mut c = if b[self.j - 1] == b'-' {
+            match self.get_save() {
+                Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                c => c,
+            }
+        } else {
+            Byte::C(&b[self.j - 1..self.j])
+        };
+        let digit = |c: Byte| c.ascii().is_some_and(|c| c.is_ascii_digit());
+        if c.ascii() == Some(b'0') {
+            let n = match self.get_save() {
+                Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                c => c,
+            };
+            if digit(n) {
+                self.unget_unsave(n);
+                return None; // an invalid token: the leading zero
+            }
+            c = n; // jansson falls through with the byte it saved
+        } else if digit(c) {
+            loop {
+                c = match self.get_save() {
+                    Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                    c => c,
+                };
+                if !digit(c) {
+                    break;
+                }
+            }
+        } else {
+            self.unget_unsave(c);
+            return None; // an invalid token
+        }
+
+        if !matches!(c.ascii(), Some(b'.') | Some(b'E') | Some(b'e')) {
+            self.unget_unsave(c);
+            // jansson: strtoll's ERANGE is the lexer's error
+            return match std::str::from_utf8(&self.saved)
+                .expect("digits")
+                .parse::<i64>()
+            {
+                Ok(_) => None,
+                Err(_) => Some(LexErr::new(if self.saved.starts_with(b"-") {
+                    "too big negative integer"
+                } else {
+                    "too big integer"
+                })),
+            };
+        }
+
+        if c.ascii() == Some(b'.') {
+            // lex_get: the digit after the dot is read WITHOUT saving
+            let n = self.get();
+            if let Byte::Bad(byte) = n {
+                return Some(LexErr::utf8(byte));
+            }
+            if !n.ascii().is_some_and(|c| c.is_ascii_digit()) {
+                self.unget(n);
+                return None; // an invalid token with the '.' saved ("1.")
+            }
+            if let Byte::C(s) = n {
+                self.saved.extend_from_slice(s);
+            }
+            loop {
+                c = match self.get_save() {
+                    Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                    c => c,
+                };
+                if !digit(c) {
+                    break;
+                }
+            }
+        }
+
+        if matches!(c.ascii(), Some(b'E') | Some(b'e')) {
+            c = match self.get_save() {
+                Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                c => c,
+            };
+            if matches!(c.ascii(), Some(b'+') | Some(b'-')) {
+                c = match self.get_save() {
+                    Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                    c => c,
+                };
+            }
+            if !digit(c) {
+                self.unget_unsave(c);
+                return None; // an invalid token ("1e")
+            }
+            loop {
+                c = match self.get_save() {
+                    Byte::Bad(byte) => return Some(LexErr::utf8(byte)),
+                    c => c,
+                };
+                if !digit(c) {
+                    break;
+                }
+            }
+        }
+
+        self.unget_unsave(c);
+        // jansson: strtod's overflow is the lexer's error (underflow is not)
+        match std::str::from_utf8(&self.saved)
+            .expect("digits")
+            .parse::<f64>()
+        {
+            Ok(v) if v.is_infinite() => Some(LexErr::new("real number overflow")),
+            _ => None,
+        }
+    }
+}
+
+/// jansson's `lex_scan` from `pos`: the token's saved source text, the
+/// stream position the scan stops at, and the error the lexer raises while
+/// scanning it.
+fn scan_token(b: &[u8], pos: usize) -> (Vec<u8>, usize, Option<LexErr>) {
+    let mut lx = Lex {
+        b,
+        j: pos,
+        saved: Vec::new(),
+    };
+    lx.ws();
+    let err = match lx.get_save() {
+        Byte::Eof => return (lx.saved, lx.j, None),
+        Byte::Bad(byte) => Some(LexErr::utf8(byte)),
+        Byte::C(s) => match s[0] {
+            b'"' => lx.scan_string(),
+            b'-' | b'0'..=b'9' => lx.scan_number(),
+            b'{' | b'}' | b'[' | b']' | b':' | b',' => None,
+            _ if s[0].is_ascii_alphabetic() => lx.scan_ident(),
+            // an invalid token: the character itself is the token
+            _ => None,
+        },
+    };
+    (lx.saved, lx.j, err)
 }
 
 #[cfg(test)]
@@ -707,6 +1204,142 @@ mod tests {
         // overlong encoding (C0 AF is a 2-byte '/')
         let bad: [u8; 6] = [b'[', b'"', 0xC0, 0xAF, b'"', b']'];
         assert!(parse(&bad).is_err());
+    }
+
+    /// The `obsdata/16-json-read-errors` conformance vector's inputs plus
+    /// edge cases (multi-line input, the end of the input in every position,
+    /// undecodable bytes, a token longer than jansson's 20-byte context
+    /// limit), each pinned to the exact `json_error_t` line + text jansson
+    /// 2.15.1 reports for those bytes — the C logs them as
+    /// "Failed reading json string (LINE): TEXT" (R70) and the bridge test
+    /// in `abi_data.rs` pins the log line. The deep chains are
+    /// `parse_depth_limit` + the vector.
+    #[test]
+    fn parse_error_line_and_text() {
+        const CASES: &[(&[u8], &[u8])] = &[
+        (b"   ", b"(1): '[' or '{' expected near end of file"),
+        (b"5", b"(1): '[' or '{' expected near '5'"),
+        (b"\"str\"", b"(1): '[' or '{' expected near '\"str\"'"),
+        (b"true", b"(1): '[' or '{' expected near 'true'"),
+        (b"null", b"(1): '[' or '{' expected near 'null'"),
+        (b"{", b"(1): string or '}' expected near end of file"),
+        (b"{\"a\":1", b"(1): '}' expected near end of file"),
+        (b"{\"a\":1,}", b"(1): string or '}' expected near '}'"),
+        (b"{,}", b"(1): string or '}' expected near ','"),
+        (b"{\"a\" 1}", b"(1): ':' expected near '1'"),
+        (b"{\"a\":}", b"(1): unexpected token near '}'"),
+        (b"{a:1}", b"(1): string or '}' expected near 'a'"),
+        (b"{'a':1}", b"(1): string or '}' expected near '''"),
+        (b"[1,]", b"(1): unexpected token near ']'"),
+        (b"[1 2]", b"(1): ']' expected near '2'"),
+        (b"{\"a\":1} x", b"(1): end of file expected near 'x'"),
+        (b"{\"a\":1}{\"b\":2}", b"(1): end of file expected near '{'"),
+        (b"{\"a\":1}\x0b", b"(1): end of file expected near '\x0b'"),
+        (b"// c\x0a{}", b"(1): '[' or '{' expected near '/'"),
+        (b"{\"a\":1 /* c */}", b"(1): '}' expected near '/'"),
+        (b"{\"a\":1,\"a\":2}", b"(1): duplicate object key near '\"a\"'"),
+        (b"{\"a\":{\"b\":1,\"b\":1}}", b"(1): duplicate object key near '\"b\"'"),
+        (b"{\"a\":[{\"b\":1,\"b\":1}]}", b"(1): duplicate object key near '\"b\"'"),
+        (b"{\"a\":01}", b"(1): invalid token near '0'"),
+        (b"{\"a\":+1}", b"(1): invalid token near '+'"),
+        (b"{\"a\":.5}", b"(1): invalid token near '.'"),
+        (b"{\"a\":1.}", b"(1): invalid token near '1.'"),
+        (b"{\"a\":-}", b"(1): invalid token near '-'"),
+        (b"{\"a\":1e}", b"(1): invalid token near '1e'"),
+        (b"{\"a\":0x10}", b"(1): '}' expected near 'x'"),
+        (b"{\"a\":NaN}", b"(1): invalid token near 'NaN'"),
+        (b"{\"a\":Infinity}", b"(1): invalid token near 'Infinity'"),
+        (b"{\"a\":99999999999999999999}", b"(1): too big integer near '99999999999999999999'"),
+        (b"{\"a\":9223372036854775808}", b"(1): too big integer near '9223372036854775808'"),
+        (b"{\"a\":-9223372036854775809}", b"(1): too big negative integer near '-9223372036854775809'"),
+        (b"{\"a\":1e400}", b"(1): real number overflow near '1e400'"),
+        (b"{\"a\":-1e400}", b"(1): real number overflow near '-1e400'"),
+        (b"{\"a\":nul}", b"(1): invalid token near 'nul'"),
+        (b"{\"a\":True}", b"(1): invalid token near 'True'"),
+        (b"{\"a\":tru}", b"(1): invalid token near 'tru'"),
+        (b"{\"a\":\"x}", b"(1): premature end of input near '\"x}'"),
+        (b"{\"a\":\"\\x\"}", b"(1): invalid escape near '\"\\x'"),
+        (b"{\"a\":\"\\u12\"}", b"(1): invalid escape near '\"\\u12\"'"),
+        (b"{\"a\":\"\\uzzzz\"}", b"(1): invalid escape near '\"\\uz'"),
+        (b"{\"a\":\"\\u0000\"}", b"(1): \\u0000 is not allowed without JSON_ALLOW_NUL near '\"\\u0000\"'"),
+        (b"{\"a\\u0000\":1}", b"(1): NUL byte in object key not supported near '\"a\\u0000\"'"),
+        (b"{\"a\":\"\\ud800\"}", b"(1): invalid Unicode '\\uD800' near '\"\\ud800\"'"),
+        (b"{\"a\":\"\\ud800x\"}", b"(1): invalid Unicode '\\uD800' near '\"\\ud800x\"'"),
+        (b"{\"a\":\"\\udc00\"}", b"(1): invalid Unicode '\\uDC00' near '\"\\udc00\"'"),
+        (b"{\"a\":\"\\ud800\\u0041\"}", b"(1): invalid Unicode '\\uD800\\u0041' near '\"\\ud800\\u0041\"'"),
+        (b"{\"a\":\"line\x0abreak\"}", b"(1): unexpected newline near '\"line'"),
+        (b"{\"a\":\"tab\x09here\"}", b"(1): control character 0x9 near '\"tab'"),
+        (b"{\"a\":\"\x01\"}", b"(1): control character 0x1 near '\"'"),
+        (b"{\"a\":\"\xff\"}", b"(1): unable to decode byte 0xff near '\"'"),
+        (b"{\"a\":\"\xc3\"}", b"(1): unable to decode byte 0xc3 near '\"'"),
+        (b"{\"a\":\"\xc0\xaf\"}", b"(1): unable to decode byte 0xc0 near '\"'"),
+        (b"{\"a\":\"\xed\xa0\x80\"}", b"(1): unable to decode byte 0xed near '\"'"),
+        (b"{\"\xff\":1}", b"(1): unable to decode byte 0xff near '\"'"),
+        (b"\xef\xbb\xbf{}", b"(1): '[' or '{' expected near '\xef\xbb\xbf'"),
+        (b"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]", b"(1): maximum parsing depth reached near '1'"),
+        (b"{\x0a this is not json", b"(2): string or '}' expected near 'this'"),
+        (b"{\x0a  \"a\": 1,\x0a  b: 2\x0a}", b"(3): string or '}' expected near 'b'"),
+        (b"{\"a\":1,\x0a\x0a\x0a 2}", b"(4): string or '}' expected near '2'"),
+        (b"{\"a\":", b"(1): unexpected token near end of file"),
+        (b"[", b"(1): ']' expected near end of file"),
+        (b"{", b"(1): string or '}' expected near end of file"),
+        (b"{\"a\"", b"(1): ':' expected near end of file"),
+        (b"{\"a\":1,", b"(1): string or '}' expected near end of file"),
+        (b"[1", b"(1): ']' expected near end of file"),
+        (b"[1,", b"(1): ']' expected near end of file"),
+        (b"\xc3\xbf", b"(1): '[' or '{' expected near '\xc3\xbf'"),
+        (b"{\"a\":1}\xc3\xbf", b"(1): end of file expected near '\xc3\xbf'"),
+        (b"{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":1,\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":2}", b"(1): duplicate object key"),
+        (b"[-]", b"(1): invalid token near '-'"),
+        (b"[1e]", b"(1): invalid token near '1e'"),
+        (b"[1.]", b"(1): invalid token near '1.'"),
+        (b"[01]", b"(1): invalid token near '0'"),
+        (b"[+1]", b"(1): invalid token near '+'"),
+        (b"{\"a\":\"\\ud800\\ud800\"}", b"(1): invalid Unicode '\\uD800\\uD800' near '\"\\ud800\\ud800\"'"),
+        (b"{\"a\":\"\\ud800zz\"}", b"(1): invalid Unicode '\\uD800' near '\"\\ud800zz\"'"),
+        (b"{\"a\":1e400,\"b\":2}", b"(1): real number overflow near '1e400'"),
+        (b"{\"a\":tru}", b"(1): invalid token near 'tru'"),
+        (b"[tru]", b"(1): invalid token near 'tru'"),
+        (b"{\"a\":1 \"b\":2}", b"(1): '}' expected near '\"b\"'"),
+        (b"{\"a\":1,,\"b\":2}", b"(1): string or '}' expected near ','"),
+        (b"1", b"(1): '[' or '{' expected near '1'"),
+        (b" ", b"(1): '[' or '{' expected near end of file"),
+        (b"\x09\x0a", b"(2): '[' or '{' expected near end of file"),
+        (b"{\"a\":\"\\u0000x\"}", b"(1): \\u0000 is not allowed without JSON_ALLOW_NUL near '\"\\u0000x\"'"),
+        (b"{\"a\\u0000b\":1}", b"(1): NUL byte in object key not supported near '\"a\\u0000b\"'"),
+        (b"{\"a\":1,\"a\":2,\"a\":3}", b"(1): duplicate object key near '\"a\"'"),
+        (b"{\"a\":.}", b"(1): invalid token near '.'"),
+        (b"{\"a\":-.5}", b"(1): invalid token near '-'"),
+        (b"{\"a\":1e+400}", b"(1): real number overflow near '1e+400'"),
+        (b"{\"a\":1E400}", b"(1): real number overflow near '1E400'"),
+        (b"\"unterminated", b"(1): premature end of input near '\"unterminated'"),
+        (b"{\"a\":\"\\", b"(1): invalid escape near '\"\\'"),
+        (b"{\"a\":\"\\u12", b"(1): invalid escape near '\"\\u12'"),
+        (b"{\"a\":[1,]}", b"(1): unexpected token near ']'"),
+        (b"\xc3\x83(", b"(1): '[' or '{' expected near '\xc3\x83'"),
+        (b"{\"a\":nulll}", b"(1): invalid token near 'nulll'"),
+        (b"[nulll]", b"(1): invalid token near 'nulll'"),
+        (b"{\"a\":1}\x0b", b"(1): end of file expected near '\x0b'"),
+        (b"{\"a\" :}", b"(1): unexpected token near '}'"),
+        (b"[:,]", b"(1): unexpected token near ':'"),
+        (b"{:1}", b"(1): string or '}' expected near ':'"),
+        (b"{\"a\":1}]", b"(1): end of file expected near ']'"),
+        (b"]", b"(1): '[' or '{' expected near ']'"),
+        (b"}", b"(1): '[' or '{' expected near '}'"),
+        (b",", b"(1): '[' or '{' expected near ','"),
+        (b":", b"(1): '[' or '{' expected near ':'"),
+        ];
+        for (text, want) in CASES {
+            let e = match parse(text) {
+                Ok(_) => panic!("input {text:?} must not parse"),
+                Err(e) => e,
+            };
+            assert_eq!(
+                format!("({}): {}", e.line, e.text).into_bytes(),
+                want.to_vec(),
+                "input {text:?}"
+            );
+        }
     }
 
     #[test]

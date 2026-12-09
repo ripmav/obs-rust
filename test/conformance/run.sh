@@ -309,9 +309,10 @@ for area in "${!runner_sources[@]}"; do
 				# (the reference matches its own vectors exactly) and bind for
 				# the first time with P1-25.6 (obs-data.c in the swap set):
 				# log lines compare the level only (jansson's error wording
-				# differs between versions — and the crate's parser exposes no
-				# jansson error position, ODD L103), `info_` lines are
-				# informational (S-014 D1 defect residue — the port's corrected
+				# differs between the host's jansson version and the pinned one
+				# the vectors were generated with; the bridge reproduces the
+				# pinned texts — ODD L103 (9) — but the C side here may not),
+				# `info_` lines are informational (S-014 D1 defect residue — the port's corrected
 				# refcounts differ from the reference's undercount there by
 				# design, the P1-26.1 mirror), and `try X crash` == `try X ok`
 				# (S-014 D2 — the reference crashes on a NULL name, a conforming

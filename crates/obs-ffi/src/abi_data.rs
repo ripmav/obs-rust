@@ -75,14 +75,14 @@
 //! pin this. `set_string` with a NULL value stores the empty string (the
 //! C behaviour the `01-scalars` vector pins).
 //!
-//! Logs the crate documents but cannot emit (it has no logger — the
-//! properties/config precedent): `create_from_json`'s parse failure logs
-//! `"obs-data.c: [obs_data_create_from_json] Failed reading json string"`
-//! at LOG_ERROR — WITHOUT the C's jansson `(%d): %s` line/text suffix (the
-//! crate's hand-rolled parser does not expose a jansson error position;
-//! recorded as a finding in ODD L103). The `create_from_json_file_safe`
-//! backup LOG_WARNING ("attempting backup file") cannot be emitted: the
-//! crate consumes the backup internally and does not report whether it did.
+//! The crate has no logger (the properties/config precedent), so the bridge
+//! emits the logs it documents: `create_from_json`'s parse failure logs
+//! `"obs-data.c: [obs_data_create_from_json] Failed reading json string
+//! (%d): %s"` at LOG_ERROR with jansson's error line + text
+//! ([od::json::ParseError] — the crate's parser carries them, the
+//! `16-json-read-errors` vector pins the texts), and the
+//! `create_from_json_file_safe` backup LOG_WARNING ("attempting backup
+//! file") from the crate's reported trigger.
 //!
 //! Callbacks: `obs_data_array_enum`'s `cb` is the one function-pointer
 //! parameter on this surface (verified against all 156 declarations) — the
@@ -105,7 +105,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::CStr;
-use std::os::raw::{c_char, c_long, c_void};
+use std::os::raw::{c_char, c_int, c_long, c_void};
 use std::sync::Mutex;
 
 use obs_data as od;
@@ -712,30 +712,43 @@ pub unsafe extern "C" fn obs_data_create() -> *mut c_void {
 }
 
 /// C `obs_data_create_from_json(json_string)` (S-014 R70): the parse
-/// failure logs the C message (without the jansson line/text — the crate's
-/// parser does not expose them; ODD L103) and returns NULL.
+/// failure logs the C message with jansson's line + text and returns NULL.
 ///
 /// # Safety
 /// `json_string` is NULL or a live NUL-terminated string (borrowed only for
 /// the copy).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_create_from_json(json_string: *const c_char) -> *mut c_void {
-    let result = match c_bytes(json_string) {
-        None => Err(()), // C: json_loads(NULL) errors; the conforming result is NULL + the log
-        Some(bytes) => data_create_from_json_bytes(bytes),
+    let parsed = match c_bytes(json_string) {
+        // C: json_loads(NULL) fails with line -1 and "wrong arguments"
+        None => {
+            log_json_parse_error(-1, "wrong arguments");
+            None
+        }
+        Some(bytes) => Some(data_create_from_json_bytes(bytes)),
     };
-    let ptr = match result {
-        Ok(o) => data_bind(o),
-        Err(()) => {
-            blog(
-                LOG_ERROR,
-                "obs-data.c: [obs_data_create_from_json] Failed reading json string",
-            );
+    let ptr = match parsed {
+        Some(Ok(o)) => data_bind(o),
+        Some(Err(e)) => {
+            log_json_parse_error(e.line as c_int, &e.text);
             std::ptr::null_mut()
         }
+        None => std::ptr::null_mut(),
     };
     sync_mirrors();
     ptr
+}
+
+/// The C's `blog(LOG_ERROR, "obs-data.c: [obs_data_create_from_json] Failed
+/// reading json string (%d): %s", error.line, error.text)` — jansson's
+/// `json_error_t` line + text.
+fn log_json_parse_error(line: c_int, text: &str) {
+    blog(
+        LOG_ERROR,
+        &format!(
+            "obs-data.c: [obs_data_create_from_json] Failed reading json string ({line}): {text}"
+        ),
+    );
 }
 
 /// C `obs_data_create_from_json_file(json_file)` (S-014 R70).
@@ -749,21 +762,15 @@ pub unsafe extern "C" fn obs_data_create_from_json_file(json_file: *const c_char
     };
     // C: read raw (BOM stripped, no validation) -> create_from_json (the
     // parse failure logs); a read failure is silent.
-    let result = match os_quick_read_utf8_file_bytes(&path) {
-        None => Err(false), // read failure: no log
-        Some(bytes) => data_create_from_json_bytes(&bytes).map_err(|()| true),
-    };
-    let ptr = match result {
-        Ok(o) => data_bind(o),
-        Err(parse_failed) => {
-            if parse_failed {
-                blog(
-                    LOG_ERROR,
-                    "obs-data.c: [obs_data_create_from_json] Failed reading json string",
-                );
+    let ptr = match os_quick_read_utf8_file_bytes(&path) {
+        None => std::ptr::null_mut(),
+        Some(bytes) => match data_create_from_json_bytes(&bytes) {
+            Ok(o) => data_bind(o),
+            Err(e) => {
+                log_json_parse_error(e.line as c_int, &e.text);
+                std::ptr::null_mut()
             }
-            std::ptr::null_mut()
-        }
+        },
     };
     sync_mirrors();
     ptr
@@ -789,11 +796,8 @@ pub unsafe extern "C" fn obs_data_create_from_json_file_safe(
     // the C's log sequence: the primary parse error, the backup warning,
     // the retried load's parse error (the crate reports the triggers; it
     // has no logger).
-    if outcome.primary_parse_failed {
-        blog(
-            LOG_ERROR,
-            "obs-data.c: [obs_data_create_from_json] Failed reading json string",
-        );
+    if let Some(e) = &outcome.primary_error {
+        log_json_parse_error(e.line as c_int, &e.text);
     }
     if outcome.backup_attempted {
         blog(
@@ -801,11 +805,8 @@ pub unsafe extern "C" fn obs_data_create_from_json_file_safe(
             "obs-data.c: [obs_data_create_from_json_file_safe] attempting backup file",
         );
     }
-    if outcome.retry_parse_failed {
-        blog(
-            LOG_ERROR,
-            "obs-data.c: [obs_data_create_from_json] Failed reading json string",
-        );
+    if let Some(e) = &outcome.retry_error {
+        log_json_parse_error(e.line as c_int, &e.text);
     }
     let ptr = match outcome.data {
         Some(o) => data_bind(o),
@@ -3718,6 +3719,7 @@ pub unsafe extern "C" fn obs_data_item_get_autoselect_frames_per_second(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{LogHandler, base_set_log_handler};
     use std::ffi::CString;
     use std::path::PathBuf;
 
@@ -4290,6 +4292,83 @@ mod tests {
         }
     }
 
+    // The C R21 capture (the `va_list` handler cannot be defined in Rust —
+    // the same helper file the abi_config tests use).
+    unsafe extern "C" {
+        fn log_test_cap_store(lvl: c_int, fmt: *const c_char, args: *mut c_void, p: *mut c_void);
+        fn log_test_cap_last(lvl: *mut c_int) -> *const c_char;
+    }
+
+    /// The last captured formatted message + level.
+    fn last_log() -> (c_int, String) {
+        let mut lvl: c_int = -1;
+        // SAFETY: `lvl` is live for the call; the returned pointer is valid until the next log call.
+        let ptr = unsafe { log_test_cap_last(&mut lvl) };
+        if ptr.is_null() {
+            return (lvl, String::new());
+        }
+        // SAFETY: a live NUL-terminated capture slot.
+        let s = unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        (lvl, s)
+    }
+
+    /// R70: the parse failure logs the C line with jansson's error line +
+    /// text — `modservice/13-module-metadata` and `obsdata/16-json-read-errors`
+    /// pin these exact messages (`json::tests::parse_error_line_and_text`
+    /// pins the crate side for 111 inputs).
+    #[test]
+    fn json_parse_error_logs_jansson_line_and_text() {
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
+        // SAFETY: the C log-handler setter; `log_test_cap_store` is a valid C function pointer for the process lifetime (test).
+        unsafe {
+            base_set_log_handler(Some(log_test_cap_store as LogHandler), std::ptr::null_mut())
+        };
+        const PREFIX: &str = "obs-data.c: [obs_data_create_from_json] Failed reading json string ";
+        for (json, want) in [
+            // the `13-module-metadata` "Broken" module vector
+            (
+                "{ this is not json",
+                "(1): string or '}' expected near 'this'",
+            ),
+            ("5", "(1): '[' or '{' expected near '5'"),
+            (
+                r#"{"a":1,"a":2}"#,
+                r#"(1): duplicate object key near '"a"'"#,
+            ),
+            ("{", "(1): string or '}' expected near end of file"),
+        ] {
+            // SAFETY: `json` is a live NUL-terminated C string for the call.
+            let d = unsafe { obs_data_create_from_json(c(json).as_ptr()) };
+            assert!(d.is_null(), "{json:?} must not parse");
+            let (lvl, msg) = last_log();
+            assert_eq!(lvl, LOG_ERROR);
+            assert_eq!(msg, format!("{PREFIX}{want}"), "input {json:?}");
+        }
+        // C: json_loads(NULL) fails with line -1 / "wrong arguments"
+        // SAFETY: NULL argument — the documented defensive case.
+        assert!(unsafe { obs_data_create_from_json(std::ptr::null_mut()) }.is_null());
+        let (lvl, msg) = last_log();
+        assert_eq!(lvl, LOG_ERROR);
+        assert_eq!(msg, format!("{PREFIX}(-1): wrong arguments"));
+
+        // `create_from_json_file` goes through the same log (the C's
+        // `create_from_json_file` calls `create_from_json`)
+        let dir = dir("json-log");
+        let f = dir.join("broken.json");
+        std::fs::write(&f, b"{ this is not json").unwrap();
+        let fc = c(f.to_str().unwrap());
+        // SAFETY: `fc` is a live NUL-terminated C path for the call.
+        assert!(unsafe { obs_data_create_from_json_file(fc.as_ptr()) }.is_null());
+        let (lvl, msg) = last_log();
+        assert_eq!(lvl, LOG_ERROR);
+        assert_eq!(
+            msg,
+            PREFIX.to_owned() + "(1): string or '}' expected near 'this'"
+        );
+    }
+
     #[test]
     fn json_parse_and_file_roundtrip() {
         let _l = TEST_LOCK.lock().unwrap();
@@ -4298,8 +4377,8 @@ mod tests {
             let d = obs_data_create_from_json(c("{\"a\":1}").as_ptr());
             assert!(!d.is_null());
             assert_eq!(obs_data_get_int(d, c("a").as_ptr()), 1);
-            // the parse failure returns NULL (the C logs; the bridge logs
-            // the message without the jansson line/text — ODD L103)
+            // the parse failure returns NULL and logs the C line with
+            // jansson's line + text (the next test)
             assert!(obs_data_create_from_json(c("{invalid").as_ptr()).is_null());
             obs_data_release(d);
 

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use obs_util::os_fs::{os_file_exists, os_safe_replace};
 
-use crate::json::{self, Json};
+use crate::json::{self, Json, ParseError};
 use crate::model::{
     Layer, ObsData, ObsDataArray, Ty, Value, array_push_back, effective_value, set_layer_value,
 };
@@ -280,10 +280,9 @@ fn json_to_data(inner: &crate::model::DataRc, name: &[u8], v: &Json) {
 
 /// S-014 §6.3: parse `text` and convert the members (document order) to
 /// user values. A top-level **array** yields a valid **empty** object
-/// (QUIRK Q2); any jansson-level parse failure is an error (the C logs
-/// one LOG_ERROR line, which is not wired yet).
-#[allow(clippy::result_unit_err)] // unit error is the contract (S-014 logs one line)
-pub fn data_create_from_json(text: &str) -> Result<ObsData, ()> {
+/// (QUIRK Q2); any jansson-level parse failure is a [`ParseError`] (the C
+/// logs its line + text as one LOG_ERROR line, which the FFI layer emits).
+pub fn data_create_from_json(text: &str) -> Result<ObsData, ParseError> {
     data_create_from_json_bytes(text.as_bytes())
 }
 
@@ -291,8 +290,7 @@ pub fn data_create_from_json(text: &str) -> Result<ObsData, ()> {
 /// string to jansson; invalid UTF-8 inside strings/keys is a parse error —
 /// jansson "unable to decode byte"; the lossy `&str` round trip would
 /// silently accept it, the `16-json-read-errors` vector pins the rejection).
-#[allow(clippy::result_unit_err)] // unit error is the contract (S-014 logs one line)
-pub fn data_create_from_json_bytes(text: &[u8]) -> Result<ObsData, ()> {
+pub fn data_create_from_json_bytes(text: &[u8]) -> Result<ObsData, ParseError> {
     let v = json::parse(text)?;
     let d = ObsData::create();
     if let Json::Obj(members) = v {
@@ -328,15 +326,16 @@ pub fn data_create_from_json_file_safe(path: &str, ext: &str) -> Option<ObsData>
 pub struct JsonFileSafeOutcome {
     /// The loaded object (`None`: the load failed).
     pub data: Option<ObsData>,
-    /// The primary read succeeded but its parse failed (C: the
-    /// `create_from_json` LOG_ERROR — a read failure is silent in C too).
-    pub primary_parse_failed: bool,
+    /// The primary read succeeded but its parse failed, with jansson's
+    /// line + text (C: the `create_from_json` LOG_ERROR — a read failure is
+    /// silent in C too).
+    pub primary_error: Option<ParseError>,
     /// The backup file existed and was consumed (C: the "attempting backup
     /// file" LOG_WARNING).
     pub backup_attempted: bool,
-    /// The retried (backup) load's parse failed (C: the second
+    /// The retried (backup) load's parse failure (C: the second
     /// `create_from_json` LOG_ERROR).
-    pub retry_parse_failed: bool,
+    pub retry_error: Option<ParseError>,
 }
 
 /// [`data_create_from_json_file_safe_ex`] over the C's flow (R71): the
@@ -345,19 +344,19 @@ pub struct JsonFileSafeOutcome {
 /// target (the C ignores the rename result and retries regardless) and the
 /// load retried. The backup is consumed even when it is corrupt (Q6).
 pub fn data_create_from_json_file_safe_ex(path: &str, ext: &str) -> JsonFileSafeOutcome {
-    let mut primary_parse_failed = false;
+    let mut primary_error = None;
     let mut data = match os_quick_read_utf8_file_bytes(path) {
         None => None,
         Some(bytes) => match data_create_from_json_bytes(&bytes) {
             Ok(o) => Some(o),
-            Err(()) => {
-                primary_parse_failed = true;
+            Err(e) => {
+                primary_error = Some(e);
                 None
             }
         },
     };
     let mut backup_attempted = false;
-    let mut retry_parse_failed = false;
+    let mut retry_error = None;
     if data.is_none() && !ext.is_empty() {
         let backup = ext_path(path, ext);
         if os_file_exists(Path::new(&backup)) {
@@ -368,16 +367,16 @@ pub fn data_create_from_json_file_safe_ex(path: &str, ext: &str) -> JsonFileSafe
                 None => {}
                 Some(bytes) => match data_create_from_json_bytes(&bytes) {
                     Ok(o) => data = Some(o),
-                    Err(()) => retry_parse_failed = true,
+                    Err(e) => retry_error = Some(e),
                 },
             }
         }
     }
     JsonFileSafeOutcome {
         data,
-        primary_parse_failed,
+        primary_error,
         backup_attempted,
-        retry_parse_failed,
+        retry_error,
     }
 }
 
