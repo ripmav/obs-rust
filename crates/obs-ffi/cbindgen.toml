@@ -143,7 +143,7 @@ exclude = [
     "os_ffi_task_queue_waiting",
     # abi_cf_lexer.rs: the fclose stand-in (cargo test links it). The
     # os_fopen / os_fread_utf8 calls go through the
-    # `obs_util::cplatform::obs_ffi_platc_*` forwarders since P1-07.4
+    # `obs_cplatform::obs_ffi_platc_*` forwarders since P1-07.4
     # (rustc binds an extern reference to a same-crate no_mangle
     # definition at codegen time — the forwarders keep the calls
     # link-time-resolvable); the production exports of the same names are

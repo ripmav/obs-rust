@@ -23,7 +23,7 @@ the two documented aarch64-only vectors (`06-utf8-encode`,
 (41/43 each; the aarch64-only failures are listed in
 `test/conformance/ci-areas.txt`).
 
-## Linkage contract (the `obs_util::cplatform` forwarders — P1-07.4 review finding)
+## Linkage contract (the `obs_cplatform` forwarders — P1-07.4 review finding)
 
 rustc binds an `extern` reference whose symbol matches a same-crate
 `#[no_mangle]`/`#[export_name]` definition to that definition **at codegen
@@ -35,12 +35,15 @@ Rust implementation — bypassing the conformance runner's strong models (the
 helpers area's wall-clock / VFS fakes, the obsdata stubs' file
 reader/writer, `gen/stubs.c`'s `fopen`) at the final link (`helpers/bpm-av1`
 and the file-updater traces caught the first draft). The five contested
-calls therefore go through the `obs_util::cplatform::obs_ffi_platc_*`
-forwarders (`crates/obs-util/src/cplatform.rs`): their symbols are not in
-the obs-ffi crate's no_mangle set, and the forwarders' own calls to the C
-symbols stay unresolved in obs-util — the final link resolves both per
-build (the runner's model where one is linked; this module's exports in
-the `platform/` swap build and production). Pinned end-to-end by the
+calls therefore go through the `obs_cplatform::obs_ffi_platc_*`
+forwarders (`crates/obs-cplatform/src/lib.rs` — a dependency-free crate only
+obs-ffi depends on; CI fix round 3 moved them out of `obs-util` because the
+MSVC backend does not dead-strip unreferenced `#[no_mangle]` functions, so
+they must not sit in a crate whose test binaries link them): their symbols
+are not in the obs-ffi crate's no_mangle set, and the forwarders' own calls
+to the C symbols stay unresolved in obs-cplatform — the final link resolves
+both per build (the runner's model where one is linked; this module's exports
+in the `platform/` swap build and production). Pinned end-to-end by the
 `helpers/` (bpm-av1 + the file-updater traces), `obsdata/` (the stub
 reader/writer) and `platform/` swap conformance runs.
 

@@ -1,8 +1,24 @@
-//! The C ABI forwarders of the `libobs/util/platform.c` surface this crate
-//! ports (P1-07.4) — the link-time contract between the `obs-ffi` bridges
-//! and whichever build provides the symbols.
+//! obs-cplatform: the C ABI forwarders of the `libobs/util/platform.c`
+//! surface the `obs-ffi` bridges import (P1-07.4) — the link-time
+//! contract between the bridges and whichever build provides the symbols.
 //!
-//! Why forwarders (and why in *this* crate): the `obs-ffi` staticlib
+//! A dedicated, dependency-free crate on purpose (CI fix round 3):
+//! only `obs-ffi` depends on it, so the forwarders' objects are linked
+//! into exactly the builds that resolve the C symbols — the obs-ffi
+//! staticlib (`--features c-swap`), the conformance runner builds and
+//! production — and into NO other crate's test binary. The MSVC backend
+//! does not dead-strip unreferenced `#[no_mangle]` functions the way the
+//! ELF backends do (the house documented this at
+//! `crates/obs-ffi/src/abi_bpm.rs`'s test stand-ins), so with the
+//! forwarders inside `obs-util` the MSVC `windows-latest` CI job failed
+//! to link the obs-util/obs-math test binaries (LNK2019 on the five C
+//! externs; GNU ld stripped them on Linux). The forwarders must stay
+//! OUTSIDE `obs-ffi` — rustc binds an `extern` reference to a
+//! `#[no_mangle]` definition of the SAME crate at codegen time, so an
+//! `obs-ffi`-local forwarder would bind to `abi_platform_c`'s export and
+//! bypass the conformance runner's strong models (ODD L106).
+//!
+//! Why forwarders: the `obs-ffi` staticlib
 //! exports the `platform.c` symbols itself (`abi_platform_c` — the swap
 //! set), and **rustc binds an `extern` reference whose symbol matches a
 //! `#[no_mangle]`/`#[export_name]` definition of the crate being compiled
@@ -28,6 +44,10 @@
 //!
 //! The FFI-primitive signatures (no crate types) keep every importer's
 //! call sites cast-free beyond the pointer casts it already does.
+//!
+//! No tests of its own: the crate holds no logic — the forwarders are
+//! link-time contracts (the `docs/tests/abi-platform-c.md` linkage
+//! contract; the conformance runs pin them end-to-end).
 
 use std::os::raw::{c_char, c_void};
 

@@ -144,7 +144,7 @@ unsafe extern "C" {
     // The platform file API (the conformance runner links in-memory fakes;
     // production links libobs). Since P1-07.4 the staticlib also provides
     // the quick-write symbol itself (abi_platform_c, platform.c in the swap
-    // set) — the call goes through the `obs_util::cplatform::obs_ffi_platc_*`
+    // set) — the call goes through the `obs_cplatform::obs_ffi_platc_*`
     // forwarder (rustc binds an extern reference to a same-crate no_mangle
     // definition at codegen time, which would bypass the runner's fake at
     // the final link).
@@ -543,7 +543,7 @@ fn write_file_data(info: *mut update_info, base_path: *const c_char, file: *cons
     // SAFETY: file_data holds at least the NUL terminator appended by
     // do_http_request (num >= 1); the (fake) file API traces the write.
     unsafe {
-        obs_util::cplatform::obs_ffi_platc_quick_write_utf8_file(
+        obs_cplatform::obs_ffi_platc_quick_write_utf8_file(
             full_path,
             (*info).file_data.array as *const c_char,
             (*info).file_data.num - 1,

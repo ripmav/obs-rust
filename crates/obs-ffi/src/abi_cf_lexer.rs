@@ -247,7 +247,7 @@ static SPACE_FILLER: [c_char; 2] = [b' ' as c_char, 0];
 /* C file API (`gen/stubs.c` in the conformance build, platform code in OBS).
 Since P1-07.4 the staticlib also provides os_fopen / os_fread_utf8 itself
 (abi_platform_c — platform.c in the swap set); the calls go through the
-`obs_util::cplatform::obs_ffi_platc_*` forwarders (P1-07.4 — rustc binds an
+`obs_cplatform::obs_ffi_platc_*` forwarders (P1-07.4 — rustc binds an
 extern reference to a same-crate no_mangle definition at codegen time, so a
 direct import would bypass the stubs / the runner providers at the final
 link). fclose stays libc. */
@@ -835,9 +835,8 @@ fn cf_include_file(pp: *mut cf_preprocessor, file_token: *const cf_token) {
     }
 
     // SAFETY: C-ABI — both args are valid NUL-terminated C strings for the call.
-    let file = unsafe {
-        obs_util::cplatform::obs_ffi_platc_fopen(path_nul.as_ptr().cast(), c"rb".as_ptr())
-    };
+    let file =
+        unsafe { obs_cplatform::obs_ffi_platc_fopen(path_nul.as_ptr().cast(), c"rb".as_ptr()) };
     if file.is_null() {
         cf_addew(
             pp,
@@ -852,7 +851,7 @@ fn cf_include_file(pp: *mut cf_preprocessor, file_token: *const cf_token) {
     }
     let mut file_data: *mut c_char = ptr::null_mut();
     // SAFETY: C-ABI — `file` is a live FILE* (checked above); `file_data` is valid out storage.
-    unsafe { obs_util::cplatform::obs_ffi_platc_fread_utf8(file, &mut file_data) };
+    unsafe { obs_cplatform::obs_ffi_platc_fread_utf8(file, &mut file_data) };
     // SAFETY: C-ABI — `file` is the live FILE* opened above.
     unsafe { fclose(file) };
 
@@ -1778,7 +1777,7 @@ mod tests {
     use std::ffi::CString;
 
     // The platform file API calls (os_fopen / os_fread_utf8) go through
-    // the `obs_util::cplatform::obs_ffi_platc_*` forwarders since P1-07.4
+    // the `obs_cplatform::obs_ffi_platc_*` forwarders since P1-07.4
     // (the staticlib exports them itself; a direct import would bind at
     // codegen time and bypass the stubs). The test build resolves the
     // forwarders' symbols to the abi_platform_c exports (the module

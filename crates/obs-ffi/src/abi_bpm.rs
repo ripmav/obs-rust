@@ -135,7 +135,7 @@ unsafe extern "C" {
     fn obs_encoder_get_codec(encoder: *mut c_void) -> *const c_char;
     fn obs_encoder_packet_release(packet: *mut encoder_packet);
     // The os_nstime_to_timespec import goes through the
-    // `obs_util::cplatform::obs_ffi_platc_nstime_to_timespec` forwarder
+    // `obs_cplatform::obs_ffi_platc_nstime_to_timespec` forwarder
     // (P1-07.4): the staticlib exports the symbol itself since platform.c
     // joined the swap set, and rustc binds an extern reference to a
     // same-crate no_mangle definition at codegen time — which would
@@ -173,10 +173,7 @@ fn render_metrics_time(mt: &mut MTime, ns: u64) {
     // SAFETY: tspec is live storage for the conversion (the cplatform
     // import takes it as void*; the layout is the bridge's repr(C) mirror).
     unsafe {
-        obs_util::cplatform::obs_ffi_platc_nstime_to_timespec(
-            ns,
-            (&mut tspec as *mut Timespec).cast(),
-        )
+        obs_cplatform::obs_ffi_platc_nstime_to_timespec(ns, (&mut tspec as *mut Timespec).cast())
     };
     let string = bpm::rfc3339_utc(tspec.tv_sec, tspec.tv_nsec as u64);
     let bytes = string.as_bytes();

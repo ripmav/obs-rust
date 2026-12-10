@@ -41,7 +41,7 @@
 //!
 //! Linkage note (P1-07.4 review finding): the bridges that *call*
 //! these names (`abi_bpm`, `abi_cf_lexer`, `abi_data`,
-//! `abi_file_updater`) go through the `obs_util::cplatform::obs_ffi_platc_*`
+//! `abi_file_updater`) go through the `obs_cplatform::obs_ffi_platc_*`
 //! forwarders — NOT local externs: rustc binds an extern reference whose
 //! symbol matches a same-crate `#[no_mangle]` definition at codegen time
 //! (verified against the generated objects, from any declaration crate),
@@ -52,7 +52,11 @@
 //! file-updater traces caught it. The forwarder symbols
 //! (`obs_ffi_platc_*`) are not in this crate's no_mangle set, so the
 //! bridges' calls stay unresolved here, and the forwarders' own calls to
-//! the C symbols stay unresolved in obs-util — the final link resolves
+//! the C symbols stay unresolved in obs-cplatform (a dependency-free
+//! crate only obs-ffi depends on — CI fix round 3: the MSVC backend does
+//! not dead-strip unreferenced `#[no_mangle]` functions, so the forwarders
+//! must not sit in a crate whose test binaries link them) — the final link
+//! resolves
 //! both per build: the runner's model where one is linked, these
 //! `abi_platform_c` exports in the `platform/` swap build and production.
 //! (`bmalloc_c`/`obs_data_*_c` keep their local-import form on purpose:

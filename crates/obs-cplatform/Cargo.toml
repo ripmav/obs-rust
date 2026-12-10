@@ -1,0 +1,12 @@
+[package]
+name = "obs-cplatform"
+description = "C ABI forwarders of the platform.c surface the obs-ffi bridges import (P1-07.4)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
