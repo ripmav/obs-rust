@@ -1074,6 +1074,12 @@ mod tests {
         // R20: invalid input -> the empty string, not NULL.
         assert_eq!(os_utf8_to_wcs_ptr(b"\xED\xA0\x80", None), vec![0]);
         assert_eq!(os_wcs_to_utf8_ptr(&[0xD800], None), vec![0]);
+        // R15c window (ODD L106 round 2): the ptr form stops at the first
+        // NUL like the buffer form — past-NUL units are not scanned.
+        assert_eq!(
+            os_wcs_to_utf8_ptr(&[0x61, 0, 0xFFFF_FFFF], None),
+            b"a\0".to_vec()
+        );
         // R20: empty input -> the empty string.
         assert_eq!(os_utf8_to_wcs_ptr(b"", None), vec![0]);
         assert_eq!(os_wcs_to_utf8_ptr(&[], None), vec![0]);
