@@ -1423,7 +1423,7 @@ mod tests {
         let mut mbs = [0u8; 16];
         // SAFETY: `dst` is a live NUL-terminated wide string (the scan
         // proved it); `mbs` is 16 bytes.
-        let n = unsafe { os_wcs_to_mbs(dst.as_ptr(), 0, mbs.as_mut_ptr(), 16) };
+        let n = unsafe { os_wcs_to_mbs(dst.as_ptr(), 0, mbs.as_mut_ptr().cast::<c_char>(), 16) };
         assert_eq!(n, 3);
         assert_eq!(&mbs[..3], b"abc");
         // the ptr forms: bmalloc'd, NUL-terminated, len excludes the terminator.
@@ -1468,18 +1468,21 @@ mod tests {
         let neg1 = 0x8000_0000u32;
         let neg2 = 0xFFFF_FFFFu32;
         // SAFETY: the wide inputs are live storage; `dst` is 16 bytes.
-        let rc = unsafe { os_wcs_to_utf8(&raw const neg1, 1, dst.as_mut_ptr(), 16) };
+        let rc =
+            unsafe { os_wcs_to_utf8(&raw const neg1, 1, dst.as_mut_ptr().cast::<c_char>(), 16) };
         assert_eq!(rc, 0);
         assert_eq!(dst[0], 0);
         // SAFETY: the wide input is live storage; `dst` is 16 bytes.
-        let rc = unsafe { os_wcs_to_utf8(&raw const neg2, 1, dst.as_mut_ptr(), 16) };
+        let rc =
+            unsafe { os_wcs_to_utf8(&raw const neg2, 1, dst.as_mut_ptr().cast::<c_char>(), 16) };
         assert_eq!(rc, 0);
         assert_eq!(dst[0], 0);
         // the negative unit mixed with valid ones: still 0 (C checks per
         // element in order — the first negative is the error).
         let mixed = [b'a' as u32, neg2];
         // SAFETY: the wide input is live storage; `dst` is 16 bytes.
-        let rc = unsafe { os_wcs_to_utf8(mixed.as_ptr(), 2, dst.as_mut_ptr(), 16) };
+        let rc =
+            unsafe { os_wcs_to_utf8(mixed.as_ptr(), 2, dst.as_mut_ptr().cast::<c_char>(), 16) };
         assert_eq!(rc, 0);
         assert_eq!(dst[0], 0);
         // ptr form: 0 + the 1-unit empty string (a bmalloc'd NUL).
@@ -1498,7 +1501,8 @@ mod tests {
         let mut dst = [0u8; 16];
         let max = 0x7FFF_FFFFu32;
         // SAFETY: the wide input is a live array; `dst` is 16 bytes.
-        let rc = unsafe { os_wcs_to_utf8(&raw const max, 1, dst.as_mut_ptr(), 16) };
+        let rc =
+            unsafe { os_wcs_to_utf8(&raw const max, 1, dst.as_mut_ptr().cast::<c_char>(), 16) };
         assert_eq!(rc, 6);
         assert_eq!(&dst[..7], &[0xFD, 0xBF, 0xBF, 0xBF, 0xBF, 0xBF, 0][..]);
     }
