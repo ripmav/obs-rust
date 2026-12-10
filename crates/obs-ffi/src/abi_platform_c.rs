@@ -1524,7 +1524,9 @@ mod tests {
             let path_c = c(path);
             let mut wbuf = [0u32; 512];
             // SAFETY: the input is a live C string; `wbuf` is 512 units.
-            let size = unsafe { utf8::os_utf8_to_wcs(path_c.as_ptr(), 0, wbuf.as_mut_ptr(), 512) };
+            // (the bridge's own 4-arg `#[no_mangle]` export — NOT the
+            // 3-slice-arg `obs_util::utf8::os_utf8_to_wcs`; R2 bug 2.)
+            let size = unsafe { os_utf8_to_wcs(path_c.as_ptr(), 0, wbuf.as_mut_ptr(), 512) };
             assert!(size > 0);
             let wide = os_fs::to_wide(&wbuf[..size]);
             assert!(
@@ -1542,6 +1544,21 @@ mod tests {
             let mut st = Stat64::default();
             let rc = unsafe { os_stat(path_c.as_ptr(), &mut st) };
             assert_eq!(rc, -1);
+            // the real end-to-end leg (R2 finding 2c): a REAL file with an
+            // astral name (Rust's `File::create` uses the UTF-16 WinAPI),
+            // so `os_stat` must convert to the surrogate pair and `_wstat64`
+            // must find it (0). A regression to `cp as u16` narrowing
+            // produces the lone surrogate F600 -> `_wstat64` fails -> -1.
+            let d = dir("astral");
+            let file = d.join("\u{1F600}.txt");
+            std::fs::write(&file, b"x").unwrap();
+            let real = c(file.to_str().unwrap());
+            let mut st = Stat64::default();
+            // SAFETY: `real` is a live NUL-terminated C string; `st` is
+            // valid `struct stat` storage (the bridge contract).
+            let rc = unsafe { os_stat(real.as_ptr(), &mut st) };
+            assert_eq!(rc, 0, "astral-named file must stat via surrogate pairs");
+            std::fs::remove_dir_all(&d).ok();
             let long = "C:\\".to_string() + &"x".repeat(600);
             let long_c = c(&long);
             // SAFETY: `long_c` is a live NUL-terminated C string; NULL `st`

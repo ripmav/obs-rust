@@ -292,7 +292,15 @@ pub fn os_wcs_to_utf8(input: &[u32], len: Option<usize>, dst: Option<&mut [u8]>)
         None | Some(0) => None,
         Some(n) => Some(n),
     };
-    let lim = in_len.unwrap_or(input.len()).min(input.len());
+    let mut lim = in_len.unwrap_or(input.len()).min(input.len());
+    // R15c window: None mode stops at the first terminator — exactly the
+    // encoder's own window (and C's `wcslen`); units past the NUL are
+    // never scanned, even a negative one.
+    if in_len.is_none()
+        && let Some(p) = input[..lim].iter().position(|&v| v == 0)
+    {
+        lim = p;
+    }
     if input[..lim].iter().any(|&v| v >> 31 != 0) {
         match dst {
             Some(d) if !d.is_empty() => d[0] = 0,
@@ -346,7 +354,14 @@ pub fn os_wcs_to_utf8_ptr(input: &[u32], len: Option<usize>) -> Vec<u8> {
     };
     // R15c (see `os_wcs_to_utf8`): a negative `wchar_t` is an error ->
     // the 1-unit empty string (the C x86_64 result the vectors pin).
-    let lim = in_len.unwrap_or(input.len()).min(input.len());
+    let mut lim = in_len.unwrap_or(input.len()).min(input.len());
+    // R15c window: None mode stops at the first terminator (see
+    // `os_wcs_to_utf8`).
+    if in_len.is_none()
+        && let Some(p) = input[..lim].iter().position(|&v| v == 0)
+    {
+        lim = p;
+    }
     if input[..lim].iter().any(|&v| v >> 31 != 0) {
         return vec![0];
     }
@@ -1029,6 +1044,17 @@ mod tests {
         // R19: terminator mode.
         assert_eq!(os_wcs_to_utf8(&[0x41, 0, 0x42], None, Some(&mut dst)), 1);
         assert_eq!(&dst[..2], b"A\0");
+        // R15c window: None mode stops at the terminator — a negative unit
+        // past the NUL is never scanned (the encoder's own window; C's
+        // `wcslen` agrees).
+        assert_eq!(
+            os_wcs_to_utf8(&[0x61, 0, 0xFFFF_FFFF], None, Some(&mut dst)),
+            1
+        );
+        assert_eq!(&dst[..2], b"a\0");
+        assert_eq!(os_wcs_to_utf8(&[0x61, 0, 0x8000_0000], None, None), 1);
+        assert_eq!(os_wcs_to_utf8(&[0, 0xFFFF_FFFF], None, Some(&mut dst)), 0);
+        assert_eq!(dst[0], 0);
         // R19: sizing form.
         assert_eq!(os_wcs_to_utf8(&[0x41, 0x10000], None, None), 5);
         assert_eq!(os_wcs_to_utf8(&[0xD800], None, None), 0);
