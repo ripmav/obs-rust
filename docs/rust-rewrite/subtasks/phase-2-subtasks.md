@@ -32,25 +32,9 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-02 Colour matrices
 
-- [ ] **P2-02.1 Tables**
-  - Files: `libobs/media-io/video-matrices.c` (256).
-  - Steps: port the 16-float matrices for 601/709/2100 × bit depths 8..16 (`bpp_info`[9]) × full/limited = 54 tables into `crates/obs-media` module `matrices`; build them with the R53 `f32` operation order.
-  - Spec: S-013 R53, D-4.
-  - Vectors: mediaconv `vparams` (scripts 30, 33).
-  - Pitfalls: R53 — `f64` evaluation then rounding changes bits; keep `f32`. D-4 — the C tables are lazily, unsynchronised-initialised; compute once with a thread-safe primitive.
-  - Done when: all 54 tables equal C bit for bit (keep the C f32 operation order, S-013-R53).
-- [ ] **P2-02.2 Parameters API**
-  - Files: `libobs/media-io/video-matrices.c` (256).
-  - Steps: port `video_format_get_parameters` / `_for_format`: colour-space remap (R50), range selection (R51), per-format bit depth (R52), `min_range`/`max_range` outputs (R54), NULL `min_range`/`max_range` (R55).
-  - Spec: S-013 R50–R55.
-  - Vectors: mediaconv `vparams`.
-  - Pitfalls: R50 — `DEFAULT`/`SRGB` remap to 709 and `2100_HLG` remaps to the 2100_PQ matrix; a `cs` outside the six enumerators returns `false` and writes nothing. Q-5b — `RANGE_DEFAULT` selects the partial matrix for every format, also RGB.
-  - Done when: golden covers every `(colorspace, range, format)` combination.
-- [ ] **P2-02.3 Golden**
-  - Files: `test/golden/` (P0-14 `obs-ref-dump` output).
-  - Steps: dump the 54 tables plus the parameters API through the C `obs-ref-dump` (P0-14), commit as `*.golden`, diff the Rust output.
-  - Vectors: mediaconv `vparams`.
-  - Done when: `obs-ref-dump` output matches (P0-14 goldens).
+- [x] **P2-02.1 Tables** — Files: `libobs/media-io/video-matrices.c` (256). — **delivered 2026-12-09 (P2-02, branch feat/p2-02-colour-matrices, stacked on P2-01):** `crates/obs-media-io` module `matrices` (the subtask's `crates/obs-media` is the crate `obs-media-io`): all 54 tables (601/709/2100_PQ × bpc 8..16 × {partial, full}) + the `bpp_info[9]` table ported verbatim, built in the C's `f32` operation order (R53) — including the `vec3_dot` lane summation `(p0+p2)+(p1+p3)` (the SSE/simde order of the reference build; simde is used on every platform via `util/sse-intrin.h`, so the C golden is platform-independent). **D-4 deviation (documented):** the C builds the tables lazily through unsynchronised statics; the port computes them once with `std::sync::OnceLock` (thread-safe, identical bits — S-013 §7). Public surface: `video_format_get_parameters`, `video_format_get_parameters_for_format` and `conversion_matrix` (one table, for the golden test and the later converter subtasks). Golden: `test/golden/ref-dump/media.golden` section `# media/matrices` — all 54 tables straight out of the C file-static tables (`video-matrices.c` is `#include`d by `ref-dump-media.c` and dropped from the `build.sh` link line — the public API only exposes bpc 8/10/12/16); the diff (`crates/obs-media-io/tests/golden_refdump.rs`) is bit for bit (Done-when met).
+- [x] **P2-02.2 Parameters API** — Files: `libobs/media-io/video-matrices.c` (256). — **delivered 2026-12-09 (P2-02):** both functions ported with the C signature semantics (bool return, out-params). The arguments are raw integers, not the crate enums — the C ABI must accept values outside the enumerators: an unknown colour space (6, 99, -1) returns `false` and writes **nothing** (R50, unit-tested with sentinel pre-fills); the remap DEFAULT/SRGB→709, 2100_HLG→2100_PQ and the format bit-depth classification (R52: I010/P010/I210/V210/R10L→10, I412/YA2L→12, P216/P416→16, else 8 — PQ with I420 uses the 8-bit table) use the P2-01 enums internally. R51/Q-5b: only `RANGE_FULL` selects the full set — DEFAULT/PARTIAL/7 all select partial, also for RGB formats. R54: the float `min_range`/`max_range` outputs; R55: `Option` out-params (NULL legal, simply not written). Golden: `media.golden` section `# media/params` — 220 cases: 9 colour spaces (0..5 + 6/99/-1) × 4 range classes (0/1/2/7) × 6 variants (no-format + I420/RGBA/I010/I412/P216 covering every bit-depth class) + the 4 NULL-pointer cases of script 30 — bit-for-bit diff (Done-when met).
+- [x] **P2-02.3 Golden** — Files: `test/golden/` (P0-14 `obs-ref-dump` output). — **delivered 2026-12-09 (P2-02):** `test/ref-dump/ref-dump-media.c` extended with `# media/matrices` (54 tables) + `# media/params` (the vparams grid, the mediaconv runner's line format, `%.9g` floats — round-trips f32 exactly); the new sections are appended after the existing ones — the `media/mix_audio`/`pixels`/`pixels_range` sections stay **byte-identical** (verified by diff before/after the regen). `test/ref-dump/build.sh` drops `video-matrices.c` from the link line (the dumper `#include`s it to reach the file-static tables; `initialize_matrices()` is called explicitly so the dump does not depend on section order). The CI ref-dump job consumes the `media` area unchanged (no workflow edits; the `# section: rand` strip does not touch media). New permanent Rust test `crates/obs-media-io/tests/golden_refdump.rs` re-runs all 54 tables + the 220 parameter cases through the port and diffs bit for bit. Local mediaconv cross-check (A3): `run.sh check mediaconv` — 24 of 27 scripts ok including **30-matrices-8bit, 31-matrices-bit-depth, 32-matrices-grid, 33-matrices-edges**; the area aborts on the first FAIL (known run.sh quirk): 41-audio-time is the known host-dependent aarch64 UB case (same record as P2-01; the area is not a CI area), so 42/43 did not run (out of scope).
 
 ### P2-03 `video-scaler` and `video-frame`
 
