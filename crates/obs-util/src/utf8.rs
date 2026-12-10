@@ -7,9 +7,13 @@
 //! MUST match that behaviour — it is deliberately not strict UTF-8.
 //!
 //! Negative wchar values are unreachable through the `u32` API; the C ABI
-//! shim (`i32` `wchar_t`) must check the sign before delegating
-//! (S-023-R15c). The locale `os_mbs_*` conversions (P1-07.4) use the C
-//! library's `mbstowcs`/`wcstombs` of the current locale (S-023-R22).
+//! shim checks the sign before delegating (S-023-R15c) — since the
+//! P1-07.4 bug-fix round that check lives in the crate's
+//! `os_wcs_to_utf8`/`os_wcs_to_utf8_ptr` (they ARE the C shim's wide
+//! input for the platform.c surface; a `u32 >= 0x8000_0000` unit is the
+//! signed-negative `wchar_t` of an x86_64 C caller). The locale
+//! `os_mbs_*` conversions (P1-07.4) use the C library's
+//! `mbstowcs`/`wcstombs` of the current locale (S-023-R22).
 
 /// S-023 §3.1: decode/encode flags.
 pub const UTF8_IGNORE_ERROR: u32 = 0x01;
@@ -278,12 +282,24 @@ pub fn os_utf8_to_wcs(input: &[u8], len: Option<usize>, dst: Option<&mut [u32]>)
 
 /// S-023-R19 (`os_wcs_to_utf8`): mirror of R18. The converter gets
 /// `dst_size - 1` bytes (no D-1 here); a result needing `dst_size` or more
-/// bytes yields the empty string and 0.
+/// bytes yields the empty string and 0. R15c: a unit `>= 0x8000_0000` is a
+/// negative `wchar_t` (the x86_64 C shape — the `u32` API cannot produce
+/// one itself); the C reference rejects it (`*w < 0` -> 0, utf8.c) before
+/// encoding, so the crate rejects it here too (the C shim's own check
+/// would be redundant — this function IS the shim's wide input).
 pub fn os_wcs_to_utf8(input: &[u32], len: Option<usize>, dst: Option<&mut [u8]>) -> usize {
     let in_len = match len {
         None | Some(0) => None,
         Some(n) => Some(n),
     };
+    let lim = in_len.unwrap_or(input.len()).min(input.len());
+    if input[..lim].iter().any(|&v| v >> 31 != 0) {
+        match dst {
+            Some(d) if !d.is_empty() => d[0] = 0,
+            _ => {}
+        }
+        return 0;
+    }
     match dst {
         None => wchar_to_utf8(input, in_len, 0, None),
         Some(dst) => {
@@ -328,6 +344,12 @@ pub fn os_wcs_to_utf8_ptr(input: &[u32], len: Option<usize>) -> Vec<u8> {
         None | Some(0) => None,
         Some(n) => Some(n),
     };
+    // R15c (see `os_wcs_to_utf8`): a negative `wchar_t` is an error ->
+    // the 1-unit empty string (the C x86_64 result the vectors pin).
+    let lim = in_len.unwrap_or(input.len()).min(input.len());
+    if input[..lim].iter().any(|&v| v >> 31 != 0) {
+        return vec![0];
+    }
     let size = wchar_to_utf8(input, in_len, 0, None);
     let mut buf = vec![0u8; size + 1];
     let n = if size > 0 {

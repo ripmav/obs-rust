@@ -137,8 +137,11 @@ pub fn os_wfopen(wide: &[u32], mode: &CStr) -> *mut c_void {
 /// WinAPI, as in C. The C Windows reference's own handling of 5/6-byte
 /// input (`MultiByteToWideChar`, S-023-R23 "informative") is unverified
 /// here (no MSVC host, no vector pins it — WP-30 bug audit S1(b)).
+/// `pub(crate)`: the obs-ffi `abi_platform_c` `os_stat` reuses it (the
+/// P1-07.4 bug-fix round — the bridge must not re-implement the narrowing
+/// with a wrong rule).
 #[cfg(windows)]
-fn to_wide(cps: &[u32]) -> Vec<u16> {
+pub(crate) fn to_wide(cps: &[u32]) -> Vec<u16> {
     let mut out = Vec::with_capacity(cps.len() * 2);
     for &cp in cps {
         match char::from_u32(cp) {

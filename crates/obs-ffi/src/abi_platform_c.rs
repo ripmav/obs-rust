@@ -565,7 +565,10 @@ pub unsafe extern "C" fn os_wcs_to_mbs(
 }
 
 /// C `size_t os_wcs_to_utf8(const wchar_t *str, size_t len, char *dst,
-/// size_t dst_size)` — the utf8 mirror (S-023 R19).
+/// size_t dst_size)` — the utf8 mirror (S-023 R19). R15c: the bridge is
+/// the C shim for this surface, so the crate's `os_wcs_to_utf8` carries
+/// the sign check (a negative `wchar_t` unit -> 0 + empty string, the C
+/// x86_64 result the vectors pin).
 ///
 /// # Safety
 /// `str` is NULL or a valid NUL-terminated wide string; `dst` NULL or
@@ -653,7 +656,9 @@ pub unsafe extern "C" fn os_wcs_to_mbs_ptr(
 }
 
 /// C `size_t os_wcs_to_utf8_ptr(const wchar_t *str, size_t len, char
-/// **pstr)`.
+/// **pstr)`. R15c: see `os_wcs_to_utf8` — the crate's
+/// `os_wcs_to_utf8_ptr` carries the sign check (a negative `wchar_t`
+/// unit -> 0 + the 1-unit empty string, the C x86_64 result).
 ///
 /// # Safety
 /// `str` is NULL or a valid NUL-terminated wide string; `pstr` valid out.
@@ -1147,9 +1152,12 @@ struct Stat64 {
 }
 
 /// C `int os_stat(const char *file, struct stat *st)` (Windows-only: the
-/// UTF-8 path converts to wide (512 units), `_wstat`, then the 11-field
-/// copy — the C reference verbatim; on Win64 the C `_wstat` resolves to
-/// the `_wstat64` symbol).
+/// UTF-8 path converts to wide, `_wstat`, then the 11-field copy. The
+/// conversion is the C reference's `MultiByteToWideChar(CP_UTF8)` result
+/// — proper UTF-16 surrogate pairs for astral code points, not the C
+/// reference's latent `dst_size` overflow — capped at 512 UTF-16 *units*
+/// with -1 on overflow; on Win64 the C `_wstat` resolves to the
+/// `_wstat64` symbol).
 ///
 /// # Safety
 /// `file` is NULL or a valid NUL-terminated C string; `st` NULL or valid
@@ -1166,13 +1174,18 @@ pub unsafe extern "C" fn os_stat(file: *const c_char, st: *mut Stat64) -> c_int 
     if size == 0 {
         return -1;
     }
-    // The C `wchar_t` is 16-bit on Windows: the u32 converter's output
-    // narrows per unit (the `to_wide` precedent, os_fs.rs).
-    let wide: Vec<u16> = wbuf[..size]
-        .iter()
-        .map(|&cp| cp as u16)
-        .chain(std::iter::once(0))
-        .collect();
+    // The C `wchar_t` is 16-bit on Windows: the u32 code points encode to
+    // UTF-16 units with proper surrogate pairs (`to_wide`, os_fs.rs), and
+    // the result must stay within 512 UTF-16 units (the C reference's own
+    // `dst_size` handling overflows `w_file` for 512..1024 units — a
+    // latent stack defect this bridge does not replicate; >511-unit paths
+    // get -1 like any failed conversion).
+    let wide = os_fs::to_wide(&wbuf[..size]);
+    if wide.len() > 511 {
+        return -1;
+    }
+    let mut wide = wide;
+    wide.push(0);
     let mut st_w32 = Stat64::default();
     // SAFETY: `wide` is a NUL-terminated UTF-16 string; `st_w32` is valid
     // storage (the C contract).
@@ -1438,6 +1451,104 @@ mod tests {
         let v = unsafe { os_utf8_to_wcs_ptr(std::ptr::null(), 0, &mut p) };
         assert_eq!(v, 0);
         assert!(p.is_null());
+    }
+
+    /// P1-07.4 bug-fix round (Bug 2, R15c): a negative `wchar_t` unit
+    /// (`>= 0x8000_0000` — the x86_64 C shape, the CI host) is rejected
+    /// before the UCS-4 encoder: buffer form -> 0 + empty string, ptr form
+    /// -> 0 + the 1-unit empty string (the C x86_64 result the
+    /// `06-utf8-encode` vectors pin for `ffffffff`/`80000000`). The check
+    /// fires on the u32 bits — host-independent.
+    #[test]
+    fn wcs_to_utf8_rejects_negative_wchar() {
+        let mut dst = [0xABu8; 16];
+        // buffer form: 0 + dst[0] = 0.
+        // SAFETY: the wide inputs are live NUL-terminated arrays (the
+        // temporaries outlive the calls); `dst` is 16 bytes of storage.
+        let neg1 = 0x8000_0000u32;
+        let neg2 = 0xFFFF_FFFFu32;
+        // SAFETY: the wide inputs are live storage; `dst` is 16 bytes.
+        let rc = unsafe { os_wcs_to_utf8(&raw const neg1, 1, dst.as_mut_ptr(), 16) };
+        assert_eq!(rc, 0);
+        assert_eq!(dst[0], 0);
+        // SAFETY: the wide input is live storage; `dst` is 16 bytes.
+        let rc = unsafe { os_wcs_to_utf8(&raw const neg2, 1, dst.as_mut_ptr(), 16) };
+        assert_eq!(rc, 0);
+        assert_eq!(dst[0], 0);
+        // the negative unit mixed with valid ones: still 0 (C checks per
+        // element in order — the first negative is the error).
+        let mixed = [b'a' as u32, neg2];
+        // SAFETY: the wide input is live storage; `dst` is 16 bytes.
+        let rc = unsafe { os_wcs_to_utf8(mixed.as_ptr(), 2, dst.as_mut_ptr(), 16) };
+        assert_eq!(rc, 0);
+        assert_eq!(dst[0], 0);
+        // ptr form: 0 + the 1-unit empty string (a bmalloc'd NUL).
+        let mut p: *mut c_char = std::ptr::null_mut();
+        // SAFETY: the wide input is a live array; `p` valid out storage.
+        let rc = unsafe { os_wcs_to_utf8_ptr(&raw const neg2, 1, &mut p) };
+        assert_eq!(rc, 0);
+        assert!(!p.is_null());
+        // SAFETY: the bmalloc'd result is a 1-unit empty string.
+        assert_eq!(unsafe { CStr::from_ptr(p) }.to_bytes(), b"");
+        // SAFETY: the bridge allocation goes back to the C allocator.
+        unsafe { bfree(p) };
+        // the valid side of the boundary is untouched (0x7FFFFFFF stays
+        // the encoder's 6-byte extended form — R07/Q-6, vector 06: the
+        // 0xFC lead encodes all 32 bits, FD for 0x7FFFFFFF).
+        let mut dst = [0u8; 16];
+        let max = 0x7FFF_FFFFu32;
+        // SAFETY: the wide input is a live array; `dst` is 16 bytes.
+        let rc = unsafe { os_wcs_to_utf8(&raw const max, 1, dst.as_mut_ptr(), 16) };
+        assert_eq!(rc, 6);
+        assert_eq!(&dst[..7], &[0xFD, 0xBF, 0xBF, 0xBF, 0xBF, 0xBF, 0][..]);
+    }
+
+    // -- the os_stat Windows half (Bug 1, P1-07.4 bug-fix round): the
+    // astral code point must reach `_wstat64` as a UTF-16 surrogate pair
+    // (the C `MultiByteToWideChar(CP_UTF8)` shape), not a narrowed
+    // low-16-bit unit. Runs on the `windows-latest` CI job (house
+    // pattern — no MSVC host locally; the local proxy is
+    // `cargo clippy --target x86_64-pc-windows-msvc`).
+    #[cfg(windows)]
+    mod p1074_stat_windows {
+        use super::*;
+
+        #[test]
+        fn stat_astral_surrogate_pair() {
+            // The encoding chain `os_stat` runs (u32 converter ->
+            // `to_wide`): U+1F600 must come out as the surrogate pair
+            // D83D DE00. The pre-fix `cp as u16` narrowing produced the
+            // lone surrogate F600 (and U+20000 -> 0x0000, terminating the
+            // path — the prefix stat).
+            let path = "C:\\p1074\\\u{1F600}.txt";
+            let path_c = c(path);
+            let mut wbuf = [0u32; 512];
+            // SAFETY: the input is a live C string; `wbuf` is 512 units.
+            let size = unsafe { utf8::os_utf8_to_wcs(path_c.as_ptr(), 0, wbuf.as_mut_ptr(), 512) };
+            assert!(size > 0);
+            let wide = os_fs::to_wide(&wbuf[..size]);
+            assert!(
+                wide.ends_with(&[
+                    0xD83D, 0xDE00, '.' as u16, 't' as u16, 'x' as u16, 't' as u16
+                ]),
+                "astral code point encodes to a surrogate pair, not a narrowed unit"
+            );
+            // the bridge end to end: the file does not exist, so the
+            // result is -1 either way — but the call must not panic and
+            // the >511-unit path must fail clean (-1), never the C
+            // reference's latent stack overflow.
+            // SAFETY: `path_c` is a live NUL-terminated C string; `st` is
+            // valid `struct stat` storage (the bridge contract).
+            let mut st = Stat64::default();
+            let rc = unsafe { os_stat(path_c.as_ptr(), &mut st) };
+            assert_eq!(rc, -1);
+            let long = "C:\\".to_string() + &"x".repeat(600);
+            let long_c = c(&long);
+            // SAFETY: `long_c` is a live NUL-terminated C string; NULL `st`
+            // follows the total contract.
+            let rc = unsafe { os_stat(long_c.as_ptr(), std::ptr::null_mut()) };
+            assert_eq!(rc, -1);
+        }
     }
 
     #[test]
