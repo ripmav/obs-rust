@@ -1703,6 +1703,179 @@ mod tests {
         }
     }
 
+    // -- P1-07.4 CI fix round 6: bisect the Windows safe-write bridge
+    // failures (abi_platform_c::quick_write_safe_logs_and_replaces +
+    // abi_data::json_parse_and_file_roundtrip still failing on
+    // windows-latest after round 5's ReplaceFileW port). The round-5 os_fs
+    // diagnostics proved the C API write, `os_safe_replace` and
+    // `fs::rename` ALL work with C-API-written files in both failure
+    // shapes at the obs-util crate level — so the bug lives in the
+    // bridge-only layer these tests bypass: the `c_cstr`/`ext_path_bytes`
+    // byte-string path handling (`path_bytes_to_path` via
+    // `from_encoded_bytes_unchecked`) or the bridge export chain itself.
+    // Each stage reproduces the bridge's exact steps at increasing
+    // fidelity and asserts immediately after, so the FIRST failing assert
+    // names the stage; every panic carries the actual values (paths,
+    // exists-flags, file contents, blog lines). Runs on the
+    // `windows-latest` CI job (house pattern — no MSVC host locally).
+    #[cfg(windows)]
+    mod p1074_bridge_safe_write_windows {
+        use super::*;
+        use std::ffi::CString;
+
+        // -- stage (a): path fidelity. `path_bytes_to_path(cp.to_bytes())`
+        // must equal `Path::new(p.to_str().unwrap())`, and the temp path
+        // built the bridge's way (`CString::new(ext_path_bytes(cp, b"tmp"))`
+        // -> `path_bytes_to_path`) must equal `d.join("t.ini.tmp")`. If
+        // these differ, the bug is the bridge path handling.
+        #[test]
+        fn bisect_a_path_fidelity() {
+            let d = dir("bisect_a");
+            let p = d.join("t.ini");
+            let cp = c(p.to_str().unwrap());
+            let via_bridge = path_bytes_to_path(cp.to_bytes());
+            let via_path = std::path::Path::new(p.to_str().unwrap());
+            assert_eq!(
+                via_bridge.as_os_str(),
+                via_path.as_os_str(),
+                "stage a: path_bytes_to_path differs from Path::new — bridge={via_bridge:?} std={via_path:?}"
+            );
+            let temp = CString::new(ext_path_bytes(&cp, b"tmp")).unwrap();
+            let temp_via_bridge = path_bytes_to_path(temp.to_bytes());
+            let temp_via_path = d.join("t.ini.tmp");
+            assert_eq!(
+                temp_via_bridge.as_os_str(),
+                temp_via_path.as_os_str(),
+                "stage a: the bridge temp path differs — bridge={temp_via_bridge:?} std={temp_via_path:?} bytes={:?}",
+                temp.to_bytes()
+            );
+            std::fs::remove_dir_all(&d).ok();
+        }
+
+        // -- stage (b): the temp write through the bridge's bytes — the
+        // exact `CString::new(ext_path_bytes(path, temp_ext))` +
+        // `os_fs::os_quick_write_utf8_file(&temp, ...)` chain of the
+        // bridge export, asserted on the result AND the file on disk.
+        #[test]
+        fn bisect_b_temp_write_via_bridge_bytes() {
+            let d = dir("bisect_b");
+            let p = d.join("t.ini");
+            let cp = c(p.to_str().unwrap());
+            let temp = CString::new(ext_path_bytes(&cp, b"tmp")).unwrap();
+            assert!(
+                os_fs::os_quick_write_utf8_file(&temp, b"hello", false),
+                "stage b: the C API temp write failed — temp={:?} ({} bytes)",
+                temp.to_string_lossy(),
+                temp.to_bytes().len()
+            );
+            assert!(
+                d.join("t.ini.tmp").exists(),
+                "stage b: the write returned true but the file is missing at {}",
+                d.join("t.ini.tmp").display()
+            );
+            std::fs::remove_dir_all(&d).ok();
+        }
+
+        // -- stage (c): the replace through the bridge's paths —
+        // `os_safe_replace` with both args from `path_bytes_to_path`, in
+        // BOTH failure shapes: (c1) failure-2's (target absent, C API
+        // temp source) and (c2) failure-1's (target present,
+        // C-API-written; std::fs-written source).
+        #[test]
+        fn bisect_c_replace_via_bridge_paths() {
+            let d = dir("bisect_c");
+            // (c1) failure-2's shape: target absent, C API temp source.
+            let p = d.join("t.ini");
+            let cp = c(p.to_str().unwrap());
+            let temp = CString::new(ext_path_bytes(&cp, b"tmp")).unwrap();
+            assert!(os_fs::os_quick_write_utf8_file(&temp, b"hello", false));
+            let target = path_bytes_to_path(cp.to_bytes());
+            let temp_path = path_bytes_to_path(temp.to_bytes());
+            let rc = os_fs::os_safe_replace(&target, &temp_path, None);
+            assert_eq!(
+                rc, 0,
+                "stage c1 (failure-2 shape): os_safe_replace failed — rc={rc} target={target:?} target.exists={} temp={temp_path:?} temp.exists={} temp_read={:?} target_read={:?}",
+                target.exists(),
+                temp_path.exists(),
+                std::fs::read(&temp_path),
+                std::fs::read(&target)
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), b"hello");
+            // (c2) failure-1's shape: target PRESENT (C-API-written),
+            // source std::fs-written, both paths via path_bytes_to_path.
+            let p2 = d.join("u.ini");
+            let cp2 = c(p2.to_str().unwrap());
+            assert!(os_fs::os_quick_write_utf8_file(&cp2, b"old", false));
+            let src = d.join("u.ini.tmp");
+            std::fs::write(&src, b"new").unwrap();
+            let target2 = path_bytes_to_path(cp2.to_bytes());
+            let src2 = path_bytes_to_path(c(src.to_str().unwrap()).to_bytes());
+            let rc = os_fs::os_safe_replace(&target2, &src2, None);
+            assert_eq!(
+                rc, 0,
+                "stage c2 (failure-1 shape): os_safe_replace failed — rc={rc} target={target2:?} target.exists={} source={src2:?} source.exists={} source_read={:?} target_read={:?}",
+                target2.exists(),
+                src2.exists(),
+                std::fs::read(&src2),
+                std::fs::read(&target2)
+            );
+            assert_eq!(std::fs::read(&target2).unwrap(), b"new");
+            std::fs::remove_dir_all(&d).ok();
+        }
+
+        // -- stage (d): the bridge export itself, called the way the
+        // failing test does — on false the panic dumps the blog LINES, so
+        // a temp-write death (a "failed to write to <temp>" line) is told
+        // apart from a replace death (no line).
+        #[test]
+        fn bisect_d_bridge_export() {
+            let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
+            static LINES: std::sync::Mutex<Vec<(i32, String)>> = std::sync::Mutex::new(Vec::new());
+
+            unsafe extern "C" fn handler(
+                level: i32,
+                format: *const c_char,
+                _args: crate::VaList,
+                _p: *mut c_void,
+            ) {
+                // SAFETY: `format` is a live NUL-terminated C string.
+                let s = unsafe { CStr::from_ptr(format) }
+                    .to_string_lossy()
+                    .into_owned();
+                LINES.lock().unwrap().push((level, s));
+            }
+
+            // SAFETY: the C shim stores the handler.
+            unsafe { crate::base_set_log_handler(Some(handler), std::ptr::null_mut()) };
+            let d = dir("bisect_d");
+            let p = d.join("t.ini");
+            let path = c(p.to_str().unwrap());
+            // SAFETY: the arguments are live C strings / a 5-byte buffer.
+            let ok = unsafe {
+                os_quick_write_utf8_file_safe(
+                    path.as_ptr(),
+                    c("hello").as_ptr(),
+                    5,
+                    false,
+                    c("tmp").as_ptr(),
+                    std::ptr::null(),
+                )
+            };
+            let lines = LINES.lock().unwrap().clone();
+            // SAFETY: restore the default handler before any panic.
+            unsafe { crate::base_set_log_handler(None, std::ptr::null_mut()) };
+            assert!(
+                ok,
+                "stage d: the bridge export returned false — path={} blog lines={lines:?} target.exists={} temp.exists={}",
+                p.display(),
+                p.exists(),
+                d.join("t.ini.tmp").exists()
+            );
+            assert_eq!(std::fs::read(p).unwrap(), b"hello");
+            std::fs::remove_dir_all(&d).ok();
+        }
+    }
+
     #[test]
     fn path_extension_via_abi() {
         let p = c("/a/b/c.txt");
