@@ -173,6 +173,23 @@ fn cstr_to_wide(c: &CStr) -> Vec<u16> {
     ))
 }
 
+/// C's `os_utf8_to_wcs_ptr` on a `&Path` (the Windows `os_safe_replace`
+/// takes paths where the C reference takes UTF-8 `const char *`):
+/// NUL-terminated UTF-16 out. On Windows the `OsStr` representation is
+/// WTF-8 (UTF-8-compatible), so `encode_wide` is the direct
+/// platform-representation conversion — the same UTF-16 the C reference's
+/// `os_utf8_to_wcs_ptr` produces for the same bytes (an unpaired surrogate
+/// fails in the WinAPI here, as the C converter's empty result fails
+/// there).
+#[cfg(windows)]
+fn path_to_wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
 /// S-023-R70 `os_mkdir(path)`: unix — `mkdir(path, 0755)` (before umask).
 /// Windows — `CreateDirectoryW` on the UTF-16 path (the C reference);
 /// `ERROR_ALREADY_EXISTS` maps to `MKDIR_EXISTS` (a directory **and** a
@@ -405,23 +422,79 @@ pub fn os_copyfile(in_path: &CStr, out_path: &CStr) -> i32 {
     }
 }
 
-/// S-023-R61 `os_safe_replace(target, from, backup)` (POSIX): if
-/// `backup` is given and `target` exists (`os_file_exists`), rename
-/// target -> backup (failure -> -1); then rename from -> target
+/// S-023-R61 `os_safe_replace(target, from, backup)`. **Unix** (the POSIX
+/// chain): if `backup` is given and `target` exists (`os_file_exists`),
+/// rename target -> backup (failure -> -1); then rename from -> target
 /// (0 or -1). **No rollback**: when the second rename fails, the target
 /// has already been moved to the backup (Q-9). An empty backup path is
 /// used as a path (the rename fails -> -1 if the target exists).
 /// `rename` replaces an existing file target atomically.
+/// **Windows** (the C reference, platform-windows.c:751 — S-023 §Windows:
+/// "rename replace semantics and `os_safe_replace` use
+/// `MoveFileEx`/`ReplaceFile`"): `ReplaceFileW` is the primary path (the
+/// backup is handled natively — NOT a separate target->backup rename);
+/// on `ERROR_FILE_NOT_FOUND` (the target does not exist) it falls back to
+/// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`. The post-failure backup/
+/// target state is `ReplaceFileW`-internal — the C reference does not pin
+/// it either (its fallback only special-cases `ERROR_FILE_NOT_FOUND`), so
+/// the Q-9 no-rollback quirk is a POSIX-only contract here.
 pub fn os_safe_replace(target: &Path, from: &Path, backup: Option<&Path>) -> i32 {
-    if let Some(backup) = backup
-        && os_file_exists(target)
-        && fs::rename(target, backup).is_err()
+    #[cfg(unix)]
     {
-        return -1;
+        if let Some(backup) = backup
+            && os_file_exists(target)
+            && fs::rename(target, backup).is_err()
+        {
+            return -1;
+        }
+        match fs::rename(from, target) {
+            Ok(()) => 0,
+            Err(_) => -1,
+        }
     }
-    match fs::rename(from, target) {
-        Ok(()) => 0,
-        Err(_) => -1,
+    #[cfg(windows)]
+    {
+        // C (platform-windows.c:751): ReplaceFileW(wtarget, wfrom,
+        // wbackup, 0, NULL, NULL) primary; MoveFileExW(wfrom, wtarget,
+        // MOVEFILE_REPLACE_EXISTING) on ERROR_FILE_NOT_FOUND.
+        use crate::winapi;
+        let wtarget = path_to_wide(target);
+        let wfrom = path_to_wide(from);
+        let wbackup = backup.map(path_to_wide);
+        // SAFETY: all three are NUL-terminated UTF-16 paths for the call;
+        // the two reserved arguments are NULL (the C reference passes
+        // NULL, NULL).
+        if unsafe {
+            winapi::ReplaceFileW(
+                wtarget.as_ptr(),
+                wfrom.as_ptr(),
+                wbackup.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } != 0
+        {
+            return 0;
+        }
+        // SAFETY: `ReplaceFileW` failed on this thread immediately before.
+        if unsafe { winapi::GetLastError() } == winapi::ERROR_FILE_NOT_FOUND {
+            // SAFETY: both are NUL-terminated UTF-16 paths for the call.
+            if unsafe {
+                winapi::MoveFileExW(
+                    wfrom.as_ptr(),
+                    wtarget.as_ptr(),
+                    winapi::MOVEFILE_REPLACE_EXISTING,
+                )
+            } != 0
+            {
+                0
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
     }
 }
 
@@ -706,6 +779,11 @@ mod tests {
         std::ffi::CString::new(s).unwrap()
     }
 
+    #[cfg(windows)]
+    fn wc(p: &Path) -> std::ffi::CString {
+        std::ffi::CString::new(p.to_str().unwrap()).unwrap()
+    }
+
     #[test]
     #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
     fn file_exists() {
@@ -773,13 +851,98 @@ mod tests {
         let backup = d.join("b");
         fs::write(&target, "old").unwrap();
         assert_eq!(os_safe_replace(&target, &from, Some(&backup)), -1);
-        assert_eq!(
-            fs::read_to_string(&backup).unwrap(),
-            "old",
-            "target was already moved to backup"
-        );
-        assert!(!os_file_exists(&target));
+        // The backup/target state after the failure is platform-specific:
+        // on unix (the POSIX chain) the target was already moved to the
+        // backup (Q-9, no rollback); on Windows the C reference routes
+        // through ReplaceFileW (platform-windows.c:751) and the
+        // post-failure state is ReplaceFileW-internal — the C reference
+        // does not pin it either (its fallback only special-cases
+        // ERROR_FILE_NOT_FOUND). Only the -1 return is portable.
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::read_to_string(&backup).unwrap(),
+                "old",
+                "target was already moved to backup"
+            );
+            assert!(!os_file_exists(&target));
+        }
         assert!(!os_file_exists(&from));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // -- the Windows safe-write chain (P1-07.4 CI fix round 5): a file
+    // written through the C API family (os_fopen/_wfopen + fwrite +
+    // fclose) blocked fs::rename/MoveFileExW as both rename source AND
+    // target, while std::fs-written files did not — the two windows-latest
+    // CI failures (abi_data::json_parse_and_file_roundtrip,
+    // abi_platform_c::quick_write_safe_logs_and_replaces). The C Windows
+    // reference routes os_safe_replace through ReplaceFileW
+    // (platform-windows.c:751), not the nix rename chain — this pins that
+    // chain end to end. The windows-latest CI job is the verifier (the
+    // test is inert on Linux).
+    #[cfg(windows)]
+    #[test]
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn safe_replace_c_api_written_files_windows() {
+        let d = dir("capi_replace");
+        // (1) the C-API-written file is the rename SOURCE onto a fresh
+        // target (failure-2's shape: os_quick_write_utf8_file_safe's
+        // temp write + replace).
+        let from = d.join("a.tmp");
+        let target = d.join("a");
+        assert!(os_quick_write_utf8_file(&wc(&from), b"new", false));
+        assert_eq!(os_safe_replace(&target, &from, None), 0);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        // (2) the C-API-written file is the rename TARGET (failure-1's
+        // shape: obs_data_save_json wrote x.json through the C API, then
+        // obs_data_save_json_safe replaces it).
+        let target2 = d.join("b");
+        let from2 = d.join("b.tmp");
+        assert!(os_quick_write_utf8_file(&wc(&target2), b"old", false));
+        fs::write(&from2, b"new2").unwrap();
+        assert_eq!(os_safe_replace(&target2, &from2, None), 0);
+        assert_eq!(fs::read_to_string(&target2).unwrap(), "new2");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // Diagnostic (P1-07.4 CI fix round 5): bypass os_safe_replace and
+    // exercise the raw operation that failed in CI — fs::rename of a
+    // C-API-written file. On failure the panic names the mechanism via
+    // the raw OS error: 32 (ERROR_SHARING_VIOLATION) / 5
+    // (ERROR_ACCESS_DENIED) would mean the C API close path leaks a
+    // handle (dig into _wfopen/fclose/fflush and the C reference's exact
+    // close sequence); any other code is a new lead. Kept in alongside
+    // the regression test above (cheap — it pins the raw behavior and
+    // reveals the mechanism if the os_safe_replace fix is wrong).
+    #[cfg(windows)]
+    #[test]
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn rename_c_api_written_file_reveals_mechanism_windows() {
+        let d = dir("capi_rename_diag");
+        // the source shape: a C-API-written source renamed onto a fresh
+        // target.
+        let from = d.join("src.tmp");
+        let target = d.join("dst");
+        assert!(os_quick_write_utf8_file(&wc(&from), b"x", false));
+        if let Err(e) = fs::rename(&from, &target) {
+            panic!(
+                "fs::rename of a C-API-written source failed: raw_os_error={:?} ({e})",
+                e.raw_os_error()
+            );
+        }
+        // the target shape: a C-API-written target renamed over by a
+        // std::fs-written source.
+        let target2 = d.join("dst2");
+        let from2 = d.join("src2.tmp");
+        assert!(os_quick_write_utf8_file(&wc(&target2), b"old", false));
+        fs::write(&from2, b"new").unwrap();
+        if let Err(e) = fs::rename(&from2, &target2) {
+            panic!(
+                "fs::rename over a C-API-written target failed: raw_os_error={:?} ({e})",
+                e.raw_os_error()
+            );
+        }
         fs::remove_dir_all(&d).unwrap();
     }
 

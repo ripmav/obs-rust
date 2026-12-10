@@ -50,6 +50,11 @@ pub const LANG_ENGLISH_US: u32 = 0x0409;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
 /// `MOVEFILE_REPLACE_EXISTING` (winbase.h) — `os_rename` (the C reference).
 pub const MOVEFILE_REPLACE_EXISTING: u32 = 0x0001;
+/// `ERROR_FILE_NOT_FOUND` (winerror.h) — the C `os_safe_replace`'s
+/// fallback trigger: `ReplaceFileW` fails with it when the target does
+/// not exist, and the C reference then falls back to
+/// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` (platform-windows.c:751).
+pub const ERROR_FILE_NOT_FOUND: u32 = 2;
 
 /// C `struct SECURITY_ATTRIBUTES` (winbase.h) — inheritable pipe ends.
 #[repr(C)]
@@ -214,6 +219,17 @@ unsafe extern "system" {
         lp_existing_file_name: *const u16,
         lp_new_file_name: *const u16,
         dw_flags: u32,
+    ) -> i32;
+    // platform-windows.c:751 (os_safe_replace, the C Windows reference):
+    // ReplaceFileW is the primary path — it handles the backup natively
+    // (the C reference does NOT do a separate target->backup rename).
+    pub fn ReplaceFileW(
+        lp_replaced_file_name: *const u16,
+        lp_replacement_file_name: *const u16,
+        lp_backup_file_name: *const u16,
+        dw_replace_flags: u32,
+        lp_reserved: *mut c_void,
+        lp_reserved_exclusive: *mut c_void,
     ) -> i32;
     pub fn CopyFileW(
         lp_existing_file_name: *const u16,
