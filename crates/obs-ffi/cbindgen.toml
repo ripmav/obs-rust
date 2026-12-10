@@ -56,7 +56,6 @@ exclude = [
     "obs_get_total_frames",
     "obs_output_get_frames_dropped",
     "obs_output_get_total_frames",
-    "os_nstime_to_timespec",
     "video_output_get_skipped_frames",
     "video_output_get_total_frames",
     # abi_happy_eyeballs.rs — build_addr_list: file-local (static) in the C
@@ -127,8 +126,6 @@ exclude = [
     "obs_data_set_string_c",
     "os_copyfile",
     "os_mkdir",
-    "os_quick_read_utf8_file",
-    "os_quick_write_utf8_file",
     "os_rename",
     "os_rmdir",
     "os_unlink",
@@ -144,12 +141,27 @@ exclude = [
     # runner declares them locally in swap mode; no C reference declaration.
     "os_ffi_task_queue_size",
     "os_ffi_task_queue_waiting",
-    # abi_cf_lexer.rs test stand-ins (cargo test links these instead of
-    # the platform file stubs; `bmalloc`/`bfree` are real bridges since
-    # P1-01.3 — `abi_bmem` — and are diffed against `util/bmem.h`).
-    "os_fopen",
-    "os_fread_utf8",
+    # abi_cf_lexer.rs: the fclose stand-in (cargo test links it). The
+    # os_fopen / os_fread_utf8 calls go through the
+    # `obs_util::cplatform::obs_ffi_platc_*` forwarders since P1-07.4
+    # (rustc binds an extern reference to a same-crate no_mangle
+    # definition at codegen time — the forwarders keep the calls
+    # link-time-resolvable); the production exports of the same names are
+    # `abi_platform_c`'s, diffed against `util/platform.h`.
     "fclose",
+    # abi_platform_c.rs — os_stat: the C reference declares it only under
+    # `#ifdef _WIN32` (on unix the header `#define`s it to `stat`); the
+    # bridge's Windows half lands with the Windows platform phase (the
+    # header-diff scope leaves it out too — PLATFORM_C_NAMES).
+    "os_stat",
+    # abi_platform_c.rs — the C services the bridge calls (time/localtime/
+    # strftime — the libc surface the runner's interposition reaches; the
+    # video-info service; declared in system / libobs headers, not in the
+    # diffed C reference headers).
+    "time",
+    "localtime",
+    "strftime",
+    "obs_get_video_info",
 ]
 
 # The math bridges (WP-43, P1-15.4) type their pointers as the repr(C)

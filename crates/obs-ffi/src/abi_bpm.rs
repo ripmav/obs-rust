@@ -134,10 +134,15 @@ unsafe extern "C" {
     fn obs_encoder_get_name(encoder: *mut c_void) -> *const c_char;
     fn obs_encoder_get_codec(encoder: *mut c_void) -> *const c_char;
     fn obs_encoder_packet_release(packet: *mut encoder_packet);
-
-    // The injected wall-clock base (the conformance runner links the
-    // identity model; production links libobs).
-    fn os_nstime_to_timespec(timestamp: u64, storage: *mut Timespec) -> *mut Timespec;
+    // The os_nstime_to_timespec import goes through the
+    // `obs_util::cplatform::obs_ffi_platc_nstime_to_timespec` forwarder
+    // (P1-07.4): the staticlib exports the symbol itself since platform.c
+    // joined the swap set, and rustc binds an extern reference to a
+    // same-crate no_mangle definition at codegen time — which would
+    // bypass the conformance runner's wall-clock model (helpers/bpm-av1).
+    // The forwarder's symbol is not in this crate's no_mangle set, so the
+    // call stays unresolved here and the final link resolves it (the
+    // runner's model / libobs / the staticlib's own export, per build).
 }
 
 /// The live C string at `p` as a lossy Rust `String` ("" for NULL).
@@ -165,8 +170,14 @@ fn blog_msg(level: c_int, msg: &str) {
 /// valid once rendered.
 fn render_metrics_time(mt: &mut MTime, ns: u64) {
     let mut tspec = Timespec::default();
-    // SAFETY: tspec is live storage for the conversion.
-    unsafe { os_nstime_to_timespec(ns, &mut tspec) };
+    // SAFETY: tspec is live storage for the conversion (the cplatform
+    // import takes it as void*; the layout is the bridge's repr(C) mirror).
+    unsafe {
+        obs_util::cplatform::obs_ffi_platc_nstime_to_timespec(
+            ns,
+            (&mut tspec as *mut Timespec).cast(),
+        )
+    };
     let string = bpm::rfc3339_utc(tspec.tv_sec, tspec.tv_nsec as u64);
     let bytes = string.as_bytes();
     let n = bytes.len().min(63);
@@ -586,20 +597,12 @@ mod test_standin {
     #[unsafe(no_mangle)]
     pub extern "C" fn obs_encoder_packet_release(_packet: *mut encoder_packet) {}
 
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_nstime_to_timespec(
-        timestamp: u64,
-        storage: *mut Timespec,
-    ) -> *mut Timespec {
-        // The identity model (the conformance runner's model): ns →
-        // (sec, nsec). Test-only; never reached on the ELF test builds.
-        // SAFETY: storage is a valid out pointer (the caller's local).
-        unsafe {
-            (*storage).tv_sec = timestamp as i64 / 1_000_000_000;
-            (*storage).tv_nsec = (timestamp % 1_000_000_000) as c_long;
-        }
-        storage
-    }
+    // The os_nstime_to_timespec identity-model stand-in is gone since
+    // P1-07.4: the production bridge (abi_platform_c — platform.c in the
+    // swap set) provides the symbol for the test build (never reached by
+    // these tests — the comment above the import documented the identity
+    // model as the conformance runner's, and the runner still links its
+    // own strong definition in the swap build).
 }
 
 #[cfg(test)]

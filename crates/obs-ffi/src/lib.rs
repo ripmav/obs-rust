@@ -91,6 +91,10 @@ pub mod abi_hotkey_name_map;
 #[cfg(unix)]
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_platform;
+// P1-07.4 (WP-43): the platform.c exports (the swap set's last full-bridge
+// wall item; os_stat is the Windows-only half, cfg-gated in the module).
+#[cfg(any(test, feature = "c-swap"))]
+pub mod abi_platform_c;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_serializer;
 #[cfg(any(test, feature = "c-swap"))]

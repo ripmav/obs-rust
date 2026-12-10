@@ -79,6 +79,37 @@ fn g17(v: f64) -> String {
 #[must_use]
 pub fn os_dtostr(value: f64) -> String {
     let mut text = g17(value);
+    shorten_exponent(&mut text);
+    text
+}
+
+/// The C `os_dtostr` fit rule with the D-2-fixed text (S-023 R40):
+/// `None` where the C reference returns `-1` — the `%.17g` text does not
+/// fit the buffer, or a text without `.`/`e` cannot take the `.0` suffix
+/// (the C checks `length + 3 >= size` on the UNshortened text — an
+/// exponent value is refused on a buffer the shortened text would fit,
+/// Q-8 class). `Some(text)` is the final text (`.0` appended where
+/// needed, exponent shortened, correctly terminated — D-2 fixed); the
+/// bridge writes it NUL-terminated into the caller's buffer.
+#[must_use]
+pub fn os_dtostr_c(value: f64, size: usize) -> Option<String> {
+    let raw = g17(value);
+    // C: `snprintf` returns the would-be length; `length >= size` -> -1.
+    if raw.len() >= size {
+        return None;
+    }
+    let mut text = raw;
+    if !text.contains(['.', 'e']) && text.len() + 3 >= size {
+        return None; // C: "no space to append .0"
+    }
+    shorten_exponent(&mut text);
+    Some(text)
+}
+
+/// The `.0` rule (Q-7) + the exponent shortening, shared by [`os_dtostr`]
+/// and [`os_dtostr_c`] (the C's two-step transform; the port terminates
+/// the text after its final character — D-2 fixed).
+fn shorten_exponent(text: &mut String) {
     if !text.contains(['.', 'e']) {
         text.push_str(".0");
     }
@@ -97,7 +128,6 @@ pub fn os_dtostr(value: f64) -> String {
         text.truncate(pos + 1);
         text.push_str(&suffix);
     }
-    text
 }
 
 /// C `strtod` of a hex float body (after the `0x`/`0X` prefix):

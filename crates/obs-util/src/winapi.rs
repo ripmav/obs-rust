@@ -10,7 +10,7 @@
 //! C ABI, so the Win64 structs are repr(C) mirrors with the MSVC field
 //! order.
 
-use std::os::raw::c_void;
+use std::os::raw::{c_char, c_void};
 
 /// `MAX_PATH` (windows.h).
 pub const MAX_PATH: u32 = 260;
@@ -199,9 +199,14 @@ unsafe extern "system" {
     // platform-windows.c / platform.c (os_fs, the P1-07.1 Windows half)
     // MSVC CRT (ucrtbase): C `FILE *` is opaque — the pointer stays `c_void`
     pub fn _wfopen(filename: *const u16, mode: *const u16) -> *mut c_void;
-    // closing a `FILE *` from `os_fopen` in the tests
-    #[cfg(test)]
+    // closing a `FILE *` from `os_fopen` (the P1-07.4 quick-read/write family)
     pub fn fclose(stream: *mut c_void) -> i32;
+    // platform.c (P1-07.4): the 64-bit FILE seeks (the C reference's
+    // `_MSC_VER` branch: `_fseeki64`/`_ftelli64`) and the multibyte->wide
+    // conversion (the libc crate declares `wcstombs` but not `mbstowcs`).
+    pub fn _fseeki64(stream: *mut c_void, offset: i64, origin: i32) -> i32;
+    pub fn _ftelli64(stream: *mut c_void) -> i64;
+    pub fn mbstowcs(dest: *mut u16, source: *const c_char, n: usize) -> usize;
     pub fn CreateDirectoryW(lp_path_name: *const u16, lp_security_attributes: *const c_void)
     -> i32;
     pub fn DeleteFileW(lp_file_name: *const u16) -> i32;

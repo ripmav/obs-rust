@@ -1,7 +1,9 @@
 //! obs-util: the `libobs/util` leaf ports (Phase 1) — bmem, dstr, darray,
 //! deque, lexer/cf-lexer/cf-parser/cf-preprocessor, config, hash (blake2/
 //! crc32), dl, os_fs, os_proc/process_args, os_str, os_time, pipe,
-//! text_lookup, threading, utf8. One module per C source group, spec-driven
+//! text_lookup, threading, utf8, plus `cplatform` (the C ABI forwarders of
+//! the platform.c surface the bridges import — kept out of the obs-ffi
+//! crate so the final link — not rustc codegen — resolves them, P1-07.4). One module per C source group, spec-driven
 //! (S-001..S-011, S-023, S-024, S-055); the committed conformance vectors
 //! are the oracle. `dl`, `pipe`, `os_proc`, `os_fs`, `threading` are
 //! cross-platform (P1-05.3 + finding 5 Windows parity delivered, WP-38;
@@ -16,6 +18,7 @@ pub mod cf_lexer;
 pub mod cf_parser;
 pub mod cf_preprocessor;
 pub mod config;
+pub mod cplatform;
 pub mod darray;
 pub mod deque;
 // Cross-platform dynamic libs (S-023 R107): `dlopen` family on unix,

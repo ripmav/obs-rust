@@ -244,11 +244,15 @@ impl cf_preprocessor {
 static SPACE_FILLER: [c_char; 2] = [b' ' as c_char, 0];
 
 /* ------------------------------------------------------------------------- */
-/* C file API (`gen/stubs.c` in the conformance build, platform code in OBS) */
+/* C file API (`gen/stubs.c` in the conformance build, platform code in OBS).
+Since P1-07.4 the staticlib also provides os_fopen / os_fread_utf8 itself
+(abi_platform_c — platform.c in the swap set); the calls go through the
+`obs_util::cplatform::obs_ffi_platc_*` forwarders (P1-07.4 — rustc binds an
+extern reference to a same-crate no_mangle definition at codegen time, so a
+direct import would bypass the stubs / the runner providers at the final
+link). fclose stays libc. */
 
 unsafe extern "C" {
-    fn os_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-    fn os_fread_utf8(file: *mut c_void, pstr: *mut *mut c_char) -> usize;
     fn fclose(file: *mut c_void) -> c_int;
 }
 
@@ -831,7 +835,9 @@ fn cf_include_file(pp: *mut cf_preprocessor, file_token: *const cf_token) {
     }
 
     // SAFETY: C-ABI — both args are valid NUL-terminated C strings for the call.
-    let file = unsafe { os_fopen(path_nul.as_ptr().cast(), c"rb".as_ptr()) };
+    let file = unsafe {
+        obs_util::cplatform::obs_ffi_platc_fopen(path_nul.as_ptr().cast(), c"rb".as_ptr())
+    };
     if file.is_null() {
         cf_addew(
             pp,
@@ -846,7 +852,7 @@ fn cf_include_file(pp: *mut cf_preprocessor, file_token: *const cf_token) {
     }
     let mut file_data: *mut c_char = ptr::null_mut();
     // SAFETY: C-ABI — `file` is a live FILE* (checked above); `file_data` is valid out storage.
-    unsafe { os_fread_utf8(file, &mut file_data) };
+    unsafe { obs_util::cplatform::obs_ffi_platc_fread_utf8(file, &mut file_data) };
     // SAFETY: C-ABI — `file` is the live FILE* opened above.
     unsafe { fclose(file) };
 
@@ -1771,23 +1777,16 @@ mod tests {
     use super::*;
     use std::ffi::CString;
 
-    // Test stand-ins for the platform file API: `cargo test` links these
-    // instead of the platform stubs (the swap build conformance run links
-    // those for real). The allocator stand-ins are gone — the real bmem
-    // bridge (`abi_bmem`, P1-01.3) provides `bmalloc`/`bfree` under the
-    // same `cfg(test)` gate.
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_fopen(_path: *const c_char, _mode: *const c_char) -> *mut c_void {
-        ptr::null_mut()
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_fread_utf8(_file: *mut c_void, pstr: *mut *mut c_char) -> usize {
-        // SAFETY: `pstr` is valid out storage (the caller's C pointer slot, documented above).
-        unsafe { pstr.write(ptr::null_mut()) };
-        0
-    }
+    // The platform file API calls (os_fopen / os_fread_utf8) go through
+    // the `obs_util::cplatform::obs_ffi_platc_*` forwarders since P1-07.4
+    // (the staticlib exports them itself; a direct import would bind at
+    // codegen time and bypass the stubs). The test build resolves the
+    // forwarders' symbols to the abi_platform_c exports (the module
+    // compiles under cfg(test) too) — the include error path behaves the
+    // same (a missing file still yields NULL); fclose stays (libc, and the
+    // cbindgen exclusion keeps it out of the generated header). The
+    // allocator stand-ins are gone too — the real bmem bridge (`abi_bmem`,
+    // P1-01.3) provides `bmalloc`/`bfree` under the same `cfg(test)` gate.
 
     #[unsafe(no_mangle)]
     pub extern "C" fn fclose(_file: *mut c_void) -> c_int {

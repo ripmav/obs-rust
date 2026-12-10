@@ -421,6 +421,265 @@ pub fn os_safe_replace(target: &Path, from: &Path, backup: Option<&Path>) -> i32
     }
 }
 
+// ---------------------------------------------------------------------------
+// P1-07.4 (platform.c FILE* tier): S-023 R52–R60 — the whole-file read/write
+// family. The C reference routes everything through the C platform file API
+// (`os_fopen` + the stdio calls); the port keeps that contract (the P1-25.6
+// f3dcaa6 lesson: the bridge must route file I/O the way the C does). The
+// C allocator tier (`bmalloc` results the callers `bfree`) is the bridge's
+// job — the crate side returns owned `Vec`s.
+// ---------------------------------------------------------------------------
+
+/// C `os_ftelli64(FILE *)` (platform.c): unix `ftello`, Windows `_ftelli64`
+/// (the C reference's `_MSC_VER` branch). The `FILE *` stays opaque
+/// (`c_void`) — the C shape for the caller.
+pub fn os_ftelli64(file: *mut c_void) -> i64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: `file` is a live C `FILE *` (the platform API's contract);
+        // `ftello` reads its position.
+        unsafe { libc::ftello(file.cast::<libc::FILE>()) as i64 }
+    }
+    #[cfg(windows)]
+    {
+        use crate::winapi;
+        // SAFETY: `file` is a live C `FILE *`; `_ftelli64` reads its position.
+        unsafe { winapi::_ftelli64(file) }
+    }
+}
+
+/// C `os_fseeki64(FILE *, int64_t, int)` (platform.c): unix `fseeko`,
+/// Windows `_fseeki64`. `0`/`-1` as in C.
+pub fn os_fseeki64(file: *mut c_void, offset: i64, origin: i32) -> i32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: `file` is a live C `FILE *`; `fseeko` moves its position.
+        unsafe { libc::fseeko(file.cast::<libc::FILE>(), offset as libc::off_t, origin) }
+    }
+    #[cfg(windows)]
+    {
+        use crate::winapi;
+        // SAFETY: `file` is a live C `FILE *`; `_fseeki64` moves its position.
+        unsafe { winapi::_fseeki64(file, offset, origin) }
+    }
+}
+
+/// C `os_fgetsize(FILE *)` (S-023 R53): the size of the open file (the
+/// position of the handle is restored). `fseek(END) == -1` -> -1; the
+/// `ftelli64` error is returned as -1. The C's errno-preservation side
+/// effect on the restore path is not reproduced (no contract consumer
+/// reads it — the conformance runner does not; documented).
+pub fn os_fgetsize(file: *mut c_void) -> i64 {
+    let cur = os_ftelli64(file);
+    // SAFETY-forwarded contract: `file` is a live C `FILE *`.
+    if os_fseeki64(file, 0, libc::SEEK_END) == -1 {
+        return -1;
+    }
+    let size = os_ftelli64(file);
+    // C: the restore's own failure only overwrites errno when the size
+    // read failed; neither outcome changes the return value.
+    let _ = os_fseeki64(file, cur, libc::SEEK_SET);
+    size
+}
+
+/// One `fread` of `buf.len()` bytes (size 1) from the open `FILE *` — the
+/// raw read the C reference's unchecked `fread`s make (the return values
+/// of the seek/BOM reads are ignored there; the port keeps the same shape
+/// and the callers below discard the results like C).
+fn fread_raw(file: *mut c_void, buf: &mut [u8]) -> usize {
+    // SAFETY: `file` is a live C `FILE *`; `buf` is valid storage; `fread`
+    // writes at most `buf.len()` bytes.
+    unsafe {
+        libc::fread(
+            buf.as_mut_ptr().cast::<c_void>(),
+            1,
+            buf.len(),
+            file.cast::<libc::FILE>(),
+        )
+    }
+}
+
+/// One `fwrite` of `buf` as a single item (the C `fwrite(str, len, 1, f)`
+/// shape): `1` on success, `0` on failure.
+fn fwrite_raw(file: *mut c_void, buf: &[u8]) -> usize {
+    // SAFETY: `file` is a live C `FILE *`; `buf` is alive for the call.
+    unsafe {
+        libc::fwrite(
+            buf.as_ptr().cast::<c_void>(),
+            buf.len(),
+            1,
+            file.cast::<libc::FILE>(),
+        )
+    }
+}
+
+/// C `fclose(FILE *)` (the P1-07.4 family closes every handle it opens).
+pub fn os_fclose(file: *mut c_void) {
+    #[cfg(unix)]
+    {
+        // SAFETY: `file` is a live C `FILE *` from `os_fopen`.
+        unsafe { libc::fclose(file.cast::<libc::FILE>()) };
+    }
+    #[cfg(windows)]
+    {
+        use crate::winapi;
+        // SAFETY: `file` is a live C `FILE *` from `os_fopen`.
+        unsafe { winapi::fclose(file) };
+    }
+}
+
+/// C `os_fread_utf8(FILE *, char **pstr)` (S-023 R55, D-3): the whole
+/// file as raw bytes with one leading UTF-8 BOM removed; `None` when the
+/// file is empty or the read is short (C: `*pstr` stays NULL).
+/// **D-3 (documented defect, kept):** the C reference always returns 0
+/// (the length is never assigned — S-023 D-3); the bridge reproduces the
+/// 0, this port reports the bytes only.
+pub fn os_fread_utf8(file: *mut c_void) -> Option<Vec<u8>> {
+    // C: the two fseeks and the BOM fread are unchecked (quirk — kept).
+    let _ = os_fseeki64(file, 0, libc::SEEK_END);
+    let size = os_ftelli64(file) as usize;
+    if size == 0 {
+        return None;
+    }
+    let mut bom = [0u8; 3];
+    let _ = os_fseeki64(file, 0, libc::SEEK_SET);
+    let _ = fread_raw(file, &mut bom);
+    let offset = if bom == [0xEF, 0xBB, 0xBF] { 3 } else { 0 };
+    // C: `size -= offset` in size_t (wrapping).
+    let size = size.wrapping_sub(offset);
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    let _ = os_fseeki64(file, offset as i64, libc::SEEK_SET);
+    let n = fread_raw(file, &mut buf);
+    if n == 0 {
+        return None;
+    }
+    buf.truncate(n);
+    Some(buf)
+}
+
+/// C `os_fread_mbs(FILE *, char **pstr)` (S-023 R56): the whole file read
+/// as raw bytes, NUL-terminated, converted through the multibyte → wide →
+/// UTF-8 chain (`os_mbs_to_utf8_ptr` — `len` ignored, Q-14: a `00` inside
+/// the file ends the converted text); `None` when the file is empty or
+/// the read is short (C: `*pstr` stays NULL, 0).
+pub fn os_fread_mbs(file: *mut c_void) -> Option<Vec<u8>> {
+    // C: the fseeks are unchecked (quirk — kept).
+    let _ = os_fseeki64(file, 0, libc::SEEK_END);
+    let size = os_ftelli64(file) as usize;
+    if size == 0 {
+        return None;
+    }
+    let mut raw = vec![0u8; size];
+    let _ = os_fseeki64(file, 0, libc::SEEK_SET);
+    let n = fread_raw(file, &mut raw);
+    if n == 0 {
+        return None;
+    }
+    raw.truncate(n);
+    // C: `mbstr[size] = 0` — the C string the conversion runs over.
+    raw.push(0);
+    Some(crate::utf8::os_mbs_to_utf8_ptr(&raw, Some(n)))
+}
+
+/// C `os_get_file_size(const char *path)` (S-023 R59): the size of the
+/// file (opened `rb`); -1 when it cannot be opened.
+pub fn os_get_file_size(path: &CStr) -> i64 {
+    let f = os_fopen(path, c"rb");
+    if f.is_null() {
+        return -1;
+    }
+    let sz = os_fgetsize(f);
+    os_fclose(f);
+    sz
+}
+
+/// C `os_quick_read_utf8_file(const char *path)` (S-023 R57): the whole
+/// file as raw UTF-8 bytes (one leading BOM stripped); `None` when the
+/// file cannot be opened, is empty or BOM-only (the C `*pstr` NULL case —
+/// the bridge returns NULL to the caller).
+pub fn os_quick_read_utf8_file(path: &CStr) -> Option<Vec<u8>> {
+    let f = os_fopen(path, c"rb");
+    if f.is_null() {
+        return None;
+    }
+    let r = os_fread_utf8(f);
+    os_fclose(f);
+    r
+}
+
+/// C `os_quick_read_mbs_file(const char *path)` (S-023 R57): the multibyte
+/// mirror of [`os_quick_read_utf8_file`] (the conversion per R56/Q-14).
+pub fn os_quick_read_mbs_file(path: &CStr) -> Option<Vec<u8>> {
+    let f = os_fopen(path, c"rb");
+    if f.is_null() {
+        return None;
+    }
+    let r = os_fread_mbs(f);
+    os_fclose(f);
+    r
+}
+
+/// C `os_quick_write_utf8_file(path, str, len, marker)` (S-023 R58):
+/// create/truncate; `marker` prepends the UTF-8 BOM; the payload is
+/// written as one item. The final flush/close results are not checked
+/// (S-023 Q-13 — the C reference ignores them). `true` when the open and
+/// every write succeeded.
+pub fn os_quick_write_utf8_file(path: &CStr, data: &[u8], marker: bool) -> bool {
+    let f = os_fopen(path, c"wb");
+    if f.is_null() {
+        return false;
+    }
+    if marker && fwrite_raw(f, &[0xEF, 0xBB, 0xBF]) != 1 {
+        os_fclose(f);
+        return false;
+    }
+    if !data.is_empty() && fwrite_raw(f, data) != 1 {
+        os_fclose(f);
+        return false;
+    }
+    // SAFETY: `f` is a live C `FILE *`; the flush/close results are ignored (Q-13).
+    unsafe { libc::fflush(f.cast::<libc::FILE>()) };
+    os_fclose(f);
+    true
+}
+
+/// C `os_quick_write_mbs_file(path, str, len)` (S-023 R58): the UTF-8
+/// input is converted multibyte-first (`os_utf8_to_mbs_ptr`) and written
+/// as `mbs_len` items of one byte (the C `fwrite(mbs, 1, mbs_len, f)`
+/// shape — different from the UTF-8 variant's single item). `true` when
+/// the open succeeded (the C reference returns `true` even for an empty
+/// conversion — Q-13 class).
+pub fn os_quick_write_mbs_file(path: &CStr, data: &[u8]) -> bool {
+    let f = os_fopen(path, c"wb");
+    if f.is_null() {
+        return false;
+    }
+    let mbs = crate::utf8::os_utf8_to_mbs_ptr(data, None);
+    // The Vec carries the NUL terminator; the C `mbs_len` (the written
+    // length) does not — the empty conversion writes nothing (P1-07.4
+    // swap gate, vector 15).
+    let mbs_len = mbs.len().saturating_sub(1);
+    if mbs_len > 0 {
+        // SAFETY: `f` is a live C `FILE *`; `mbs` is alive for the call; the
+        // write result is ignored (the C reference ignores it too).
+        unsafe {
+            libc::fwrite(
+                mbs.as_ptr().cast::<c_void>(),
+                1,
+                mbs_len,
+                f.cast::<libc::FILE>(),
+            )
+        };
+    }
+    // SAFETY: `f` is a live C `FILE *`; the flush/close results are ignored (Q-13).
+    unsafe { libc::fflush(f.cast::<libc::FILE>()) };
+    os_fclose(f);
+    true
+}
+
 /// The platform log sink is process-global: every test that installs
 /// or asserts on it serialises on this lock (house pattern W9, like
 /// `DL_TEST_LOCK` in dl.rs).

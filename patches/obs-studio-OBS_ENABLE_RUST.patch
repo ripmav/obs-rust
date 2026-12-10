@@ -79,10 +79,20 @@ build with the file). This is the last WP-43 full-bridge wall item: with
 obs-properties.c, util/config-file.c and this, every libobs module the
 rewrite has ported is swapped.
 
+WP-43 (P1-07.4) extends the swap set with util/platform.c (S-023 — the
+29 Linux-scope EXPORT symbols of the platform file-API/conversion surface
+come from the Rust staticlib via the bridge
+crates/obs-ffi/src/abi_platform_c.rs over the crates/obs-util ports;
+platform.h stays the C header. os_stat is the Windows-only export — the
+Linux-scope header diff leaves it out; os_get_free_space stays with
+platform-nix.c / platform-windows.c until P1-06). With this the WP-43
+full-bridge wall is closed for every libobs module the rewrite has ported
+(Finding C): only platform-nix.c's sleep family (P1-06.2/.3) remains C.
+
 Assisted-by: Qwen4.0-35B (low) via pi
 ---
 diff --git a/libobs/CMakeLists.txt b/libobs/CMakeLists.txt
-index 71459cb..72470d0 100644
+index 71459cb..7758642 100644
 --- a/libobs/CMakeLists.txt
 +++ b/libobs/CMakeLists.txt
 @@ -9,6 +9,14 @@ endif()
@@ -126,7 +136,7 @@ index 71459cb..72470d0 100644
      obs-properties.h
      obs-scene.c
      obs-scene.h
-@@ -86,33 +94,34 @@ target_sources(
+@@ -86,48 +94,50 @@ target_sources(
  target_sources(
    libobs
    PRIVATE
@@ -173,7 +183,10 @@ index 71459cb..72470d0 100644
      util/lexer.h
      util/pipe.c
      util/pipe.h
-@@ -122,12 +131,13 @@ target_sources(
+-    util/platform.c
++    $<$<NOT:$<BOOL:${OBS_ENABLE_RUST}>>:util/platform.c>
+     util/platform.h
+     util/profiler.c
      util/profiler.h
      util/profiler.hpp
      util/serializer.h
