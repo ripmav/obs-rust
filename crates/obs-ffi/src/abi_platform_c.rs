@@ -10,8 +10,10 @@
 //!
 //! The ports live in `crates/obs-util` (`os_fs` — the FILE* tier + the
 //! quick read/write family, `utf8` — the wide/multibyte conversions,
-//! `os_str` — dtostr/strtod, `os_time` — nstime, `os_paths` — the path
-//! extension); the bridge adapts to the C ABI (the `bmalloc` tier for the
+//! `os_str` — dtostr/strtod + the path-extension scan, `os_time` — nstime
+//! (unix; the Windows capture of `os_nstime_to_timespec` lives in this
+//! file until the P1-06.3 Windows time port)); the bridge adapts to the C
+//! ABI (the `bmalloc` tier for the
 //! returned strings, the NULL contracts, the documented defects):
 //!
 //! - **D-3 (kept):** `os_fread_utf8` always returns 0 (the C reference
@@ -70,10 +72,12 @@ use obs_util::dstr::{
     dstr_init_copy, dstr_left, dstr_mid_inplace, dstr_replace, dstr_right,
 };
 use obs_util::os_fs;
-use obs_util::os_paths;
 use obs_util::os_str;
-use obs_util::os_time;
 use obs_util::utf8;
+// `os_time` is `cfg(unix)` — the Windows half of `os_nstime_to_timespec`
+// is the bridge-local `win_nstime` below (P1-07.4 CI fix round 4).
+#[cfg(unix)]
+use obs_util::os_time;
 
 use crate::abi_common::bstrdup_bytes;
 use crate::{LOG_ERROR, blog};
@@ -796,7 +800,7 @@ pub unsafe extern "C" fn os_get_path_extension(path: *const c_char) -> *const c_
     let Some(bytes) = c_cstr(path).map(CStr::to_bytes) else {
         return std::ptr::null();
     };
-    match os_paths::os_get_path_extension(bytes) {
+    match os_str::os_get_path_extension(bytes) {
         Some(off) => {
             // SAFETY: `off` is within the input string (the scan proved it);
             // the result points into the caller's buffer (the C contract).
@@ -1102,12 +1106,105 @@ pub unsafe extern "C" fn os_generate_formatted_filename(
 // the timespec helper (platform.c lines 800-846)
 // ---------------------------------------------------------------------------
 
+/// The Windows half of `os_nstime_to_timespec` (P1-07.4 CI fix round 4):
+/// the crate's `os_time` port is `cfg(unix)` — the Windows clock/sleep
+/// family is P1-06.3 (deferred to the Windows phase, ODD L106). This is
+/// the minimal Windows capture for THIS export only: the same
+/// once-captured base pair as `os_time.rs` — the wall clock via
+/// `GetSystemTimePreciseAsFileTime` (what MSVC's `timespec_get(TIME_UTC)`,
+/// the C reference's capture, uses on Windows) paired with the monotonic
+/// base in the C's Windows `os_gettime_ns` domain (`QueryPerformanceCounter`
+/// * 1e9 / frequency, platform-windows.c) — and the same offset arithmetic
+/// as `os_time::os_nstime_to_timespec` (kept verbatim, including the
+/// strict `> 1e9` normalisation — D-7). When P1-06.3 lands, this
+/// collapses back into `os_time`.
+#[cfg(windows)]
+mod win_nstime {
+    /// FILETIME — 100 ns units since 1601-01-01 UTC (the WinAPI shape).
+    #[repr(C)]
+    #[derive(Default)]
+    struct FILETIME {
+        dw_low_date_time: u32,
+        dw_high_date_time: u32,
+    }
+
+    /// 1601-01-01 -> 1970-01-01 in 100 ns units (134774 days).
+    const FILETIME_1601_TO_UNIX_100NS: u64 = 116_444_736_000_000_000;
+
+    // kernel32 (in the default MSVC link set — the house direct-declaration
+    // class, like the bridge's `_wstat64` block).
+    unsafe extern "system" {
+        /// The wall clock of the C reference's `timespec_get(TIME_UTC)`.
+        fn GetSystemTimePreciseAsFileTime(lp_file_time: *mut FILETIME);
+        fn QueryPerformanceFrequency(lp_performance_frequency: *mut i64) -> i32;
+        fn QueryPerformanceCounter(lp_performance_counter: *mut i64) -> i32;
+    }
+
+    /// The once-captured `(wall_sec, wall_nsec, mono_base_ns)` — the C's
+    /// `pthread_once` state is the `OnceLock` (the os_time.rs pattern).
+    static CAPTURED: std::sync::OnceLock<Option<(i64, i64, u64)>> = std::sync::OnceLock::new();
+
+    fn capture() -> Option<(i64, i64, u64)> {
+        let mut ft = FILETIME::default();
+        // SAFETY: `ft` is plain C storage; the call overwrites it.
+        unsafe { GetSystemTimePreciseAsFileTime(&mut ft) };
+        let filetime_100ns =
+            (u64::from(ft.dw_high_date_time) << 32) | u64::from(ft.dw_low_date_time);
+        let unix_100ns = filetime_100ns.checked_sub(FILETIME_1601_TO_UNIX_100NS)?;
+        let sec = (unix_100ns / 10_000_000) as i64;
+        let nsec = ((unix_100ns % 10_000_000) * 100) as i64;
+        let mut freq: i64 = 0;
+        let mut counter: i64 = 0;
+        // SAFETY: `freq` is live out storage.
+        if unsafe { QueryPerformanceFrequency(&mut freq) } == 0 || freq <= 0 {
+            return None;
+        }
+        // SAFETY: `counter` is live out storage.
+        if unsafe { QueryPerformanceCounter(&mut counter) } == 0 {
+            return None;
+        }
+        // u128 intermediate — the C `util_mul_div64` 128-bit-safe form.
+        let base_ns = ((counter as u64) as u128 * 1_000_000_000 / (freq as u64) as u128) as u64;
+        Some((sec, nsec, base_ns))
+    }
+
+    /// The `os_time.rs` conversion — the same arithmetic, verbatim (keep
+    /// in sync until P1-06.3 moves this into `os_time`).
+    pub fn os_nstime_to_timespec(timestamp: u64) -> Option<(i64, i64)> {
+        let captured = *CAPTURED.get_or_init(capture);
+        let (mut sec, mut nsec, base_ns) = captured?;
+        const NANOS_PER_SEC: i64 = 1_000_000_000;
+        if timestamp >= base_ns {
+            let offset = timestamp - base_ns;
+            nsec += (offset % NANOS_PER_SEC as u64) as i64;
+            sec += (offset / NANOS_PER_SEC as u64) as i64;
+        } else {
+            let offset = base_ns - timestamp;
+            let nsec_offset = (offset % NANOS_PER_SEC as u64) as i64;
+            let sec_offset = (offset / NANOS_PER_SEC as u64) as i64;
+            if nsec_offset > nsec {
+                sec -= 1;
+                nsec += NANOS_PER_SEC;
+            }
+            nsec -= nsec_offset;
+            sec -= sec_offset;
+        }
+        if nsec > NANOS_PER_SEC {
+            nsec -= NANOS_PER_SEC;
+            sec += 1;
+        }
+        Some((sec, nsec))
+    }
+}
+
 /// C `struct timespec *os_nstime_to_timespec(uint64_t timestamp, struct
 /// timespec *storage)` — the monotonic->wall-clock conversion (S-023
 /// R102; the once-captured base + the C's normalisation, kept verbatim
 /// including the strict `> 1e9` check). NULL storage -> NULL (the C
 /// captures the base first — no observable side effect, the bridge
-/// short-circuits; documented).
+/// short-circuits; documented). The capture is `os_time` on unix, the
+/// bridge-local `win_nstime` on Windows (P1-06.3 deferral — see the
+/// module).
 ///
 /// # Safety
 /// `storage` is NULL or valid `struct timespec` out storage.
@@ -1119,7 +1216,11 @@ pub unsafe extern "C" fn os_nstime_to_timespec(
     if storage.is_null() {
         return std::ptr::null_mut();
     }
-    let Some((sec, nsec)) = os_time::os_nstime_to_timespec(timestamp) else {
+    #[cfg(unix)]
+    let converted = os_time::os_nstime_to_timespec(timestamp);
+    #[cfg(windows)]
+    let converted = win_nstime::os_nstime_to_timespec(timestamp);
+    let Some((sec, nsec)) = converted else {
         return std::ptr::null_mut(); // C: `!ts_valid` -> NULL
     };
     // SAFETY: `storage` is valid out storage (checked above).
@@ -1573,6 +1674,32 @@ mod tests {
             // follows the total contract.
             let rc = unsafe { os_stat(long_c.as_ptr(), std::ptr::null_mut()) };
             assert_eq!(rc, -1);
+        }
+    }
+
+    // -- the Windows nstime capture (CI fix round 4): `os_time` is
+    // `cfg(unix)`, so the Windows half is the bridge-local `win_nstime`
+    // (the P1-06.3 deferral). Runs on the `windows-latest` CI job (house
+    // pattern — no MSVC host locally).
+    #[cfg(windows)]
+    mod p1074_nstime_windows {
+        use super::*;
+
+        #[test]
+        fn nstime_windows_wall_clock() {
+            // ts=0 converts to (now - boot) — a plausible wall-clock time
+            // on any machine with a sane uptime (the backward branch keeps
+            // `tv_nsec` in [0, 1e9); the D-7 `>` check cannot fire there).
+            let mut ts = Ctimespec::default();
+            // SAFETY: `ts` is live out storage.
+            let ret = unsafe { os_nstime_to_timespec(0, &mut ts) };
+            assert!(std::ptr::eq(ret, &ts));
+            assert!(
+                ts.tv_sec > 1_000_000_000,
+                "tv_sec {} is not a wall-clock time",
+                ts.tv_sec
+            );
+            assert!((0..1_000_000_000).contains(&ts.tv_nsec));
         }
     }
 

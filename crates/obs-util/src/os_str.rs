@@ -1,4 +1,7 @@
-//! Platform number helpers (S-023 R40/R41, used by S-007 config).
+//! Platform number helpers (S-023 R40/R41, used by S-007 config) and the
+//! path-extension byte scan (S-023 R78 — cross-platform home since the
+//! P1-07.4 Windows compile fix; it moved here from the `cfg(unix)`
+//! `os_paths`).
 //!
 //! Per S-007 §8 these belong in the platform crate once it lands
 //! (P1-13/P1-14); until then they live here and `config` reuses them.
@@ -293,6 +296,26 @@ pub fn os_strtod(text: &str) -> f64 {
         return 0.0;
     }
     sign * rest[..end].parse::<f64>().unwrap_or(0.0)
+}
+
+/// S-023 (`os_get_path_extension`, platform.c P1-07.4): the offset of the
+/// extension dot, or `None` — the scan stops at the first `.` (the
+/// extension) or at a `/` or `\` separator (both count on every
+/// platform — the C reference). `None` also for a path ending in a
+/// separator or without a dot. The bridge turns the offset into the C
+/// pointer-into-the-input result. Cross-platform (moved from the
+/// `cfg(unix)` `os_paths` for the Windows build — the scan is pure C,
+/// platform-neutral).
+#[must_use]
+pub fn os_get_path_extension(path: &[u8]) -> Option<usize> {
+    for pos in (1..=path.len()).rev() {
+        match path[pos - 1] {
+            b'.' => return Some(pos - 1),
+            b'/' | b'\\' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]

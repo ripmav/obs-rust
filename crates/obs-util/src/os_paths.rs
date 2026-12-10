@@ -218,23 +218,8 @@ pub fn os_get_free_disk_space(dir: Option<&CStr>) -> u64 {
     info.f_frsize as u64 * info.f_bavail as u64
 }
 
-/// S-023 (`os_get_path_extension`, platform.c P1-07.4): the offset of the
-/// extension dot, or `None` — the scan stops at the first `.` (the
-/// extension) or at a `/` or `\` separator (both count on every
-/// platform — the C reference). `None` also for a path ending in a
-/// separator or without a dot. The bridge turns the offset into the C
-/// pointer-into-the-input result.
-#[must_use]
-pub fn os_get_path_extension(path: &[u8]) -> Option<usize> {
-    for pos in (1..=path.len()).rev() {
-        match path[pos - 1] {
-            b'.' => return Some(pos - 1),
-            b'/' | b'\\' => return None,
-            _ => {}
-        }
-    }
-    None
-}
+// `os_get_path_extension` moved to the cross-platform `os_str` module
+// (P1-07.4 CI fix round 4 — the scan is pure C; this module is `cfg(unix)`).
 
 #[cfg(test)]
 mod tests {
