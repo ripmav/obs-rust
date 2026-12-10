@@ -250,7 +250,9 @@ Since P1-07.4 the staticlib also provides os_fopen / os_fread_utf8 itself
 `obs_cplatform::obs_ffi_platc_*` forwarders (P1-07.4 — rustc binds an
 extern reference to a same-crate no_mangle definition at codegen time, so a
 direct import would bypass the stubs / the runner providers at the final
-link). fclose stays libc. */
+link). fclose binds to the real libc/CRT fclose — the test stand-in that
+used to shadow it was a no-op that leaked every C-API file handle in the
+test binary (see the tests-module note below). */
 
 unsafe extern "C" {
     fn fclose(file: *mut c_void) -> c_int;
@@ -1782,15 +1784,16 @@ mod tests {
     // codegen time and bypass the stubs). The test build resolves the
     // forwarders' symbols to the abi_platform_c exports (the module
     // compiles under cfg(test) too) — the include error path behaves the
-    // same (a missing file still yields NULL); fclose stays (libc, and the
-    // cbindgen exclusion keeps it out of the generated header). The
-    // allocator stand-ins are gone too — the real bmem bridge (`abi_bmem`,
-    // P1-01.3) provides `bmalloc`/`bfree` under the same `cfg(test)` gate.
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn fclose(_file: *mut c_void) -> c_int {
-        0
-    }
+    // same (a missing file still yields NULL). fclose binds to the real
+    // libc/CRT fclose: the `#[no_mangle]` no-op stand-in that used to
+    // live here shadowed the CRT symbol in the obs-ffi test binary, so
+    // obs-util's `winapi::fclose` (called by `os_fclose`) never closed
+    // the C-API-written files — every handle leaked, and the Windows
+    // `os_safe_replace` (ReplaceFileW/MoveFileExW) then failed with
+    // ERROR_SHARING_VIOLATION on the still-open file (P1-07.4 round 7).
+    // The allocator stand-ins are gone too — the real bmem bridge
+    // (`abi_bmem`, P1-01.3) provides `bmalloc`/`bfree` under the same
+    // `cfg(test)` gate.
 
     fn cstr(s: &str) -> CString {
         CString::new(s).unwrap()

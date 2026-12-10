@@ -1793,7 +1793,8 @@ mod tests {
             let temp_path = path_bytes_to_path(temp.to_bytes());
             let rc = os_fs::os_safe_replace(&target, &temp_path, None);
             assert_eq!(
-                rc, 0,
+                rc,
+                0,
                 "stage c1 (failure-2 shape): os_safe_replace failed — rc={rc} target={target:?} target.exists={} temp={temp_path:?} temp.exists={} temp_read={:?} target_read={:?}",
                 target.exists(),
                 temp_path.exists(),
@@ -1812,7 +1813,8 @@ mod tests {
             let src2 = path_bytes_to_path(c(src.to_str().unwrap()).to_bytes());
             let rc = os_fs::os_safe_replace(&target2, &src2, None);
             assert_eq!(
-                rc, 0,
+                rc,
+                0,
                 "stage c2 (failure-1 shape): os_safe_replace failed — rc={rc} target={target2:?} target.exists={} source={src2:?} source.exists={} source_read={:?} target_read={:?}",
                 target2.exists(),
                 src2.exists(),
