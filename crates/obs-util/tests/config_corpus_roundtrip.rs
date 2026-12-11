@@ -117,33 +117,37 @@ fn corpus_round_trip_byte_identical() {
         let saved = std::fs::read(&copy).expect("read saved copy");
         total += 1;
 
-        let residual = if name == BOM_FILE {
-            // Windows re-adds the BOM in save_to -> byte-identical there
-            let expected: &[u8] = if cfg!(windows) {
-                &bytes
-            } else {
-                BOM_FREE.as_bytes()
-            };
-            assert_eq!(saved, expected, "{name}: BOM residual changed");
-            true
-        } else if let Some((_, expected)) = RESIDUALS.iter().find(|(n, _)| *n == name) {
-            assert_eq!(
-                saved,
-                expected.as_bytes(),
-                "{name}: pinned residual changed"
-            );
-            true
+        // The logical saved content, modulo the platform BOM: the BOM
+        // file's content is BOM_FREE, a residual's is its pinned bytes, a
+        // canonical file's is its committed (BOM-free) bytes.
+        let logical: &[u8] = if name == BOM_FILE {
+            BOM_FREE.as_bytes()
+        } else if let Some((_, r)) = RESIDUALS.iter().find(|(n, _)| *n == name) {
+            r.as_bytes()
         } else {
-            assert_eq!(
-                saved,
-                bytes.as_slice(),
-                "{name}: save(load(f)) != f (canonical file must be byte-identical)"
-            );
-            false
+            &bytes
         };
+        // Windows' config_save prepends the UTF-8 BOM before the content
+        // (spec §4.2; the C reference writes "\xEF\xBB\xBF" under _WIN32,
+        // config-file.c:378), POSIX does not — so the saved bytes are the
+        // platform BOM + the logical content on Windows, and the logical
+        // content alone on POSIX.
+        let expected: Vec<u8> = if cfg!(windows) {
+            let mut v = Vec::with_capacity(3 + logical.len());
+            v.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+            v.extend_from_slice(logical);
+            v
+        } else {
+            logical.to_vec()
+        };
+        assert_eq!(
+            saved, expected,
+            "{name}: save(load(f)) != the platform-expected round trip"
+        );
+        let residual = expected != bytes;
         if residual {
             println!(
-                "RESIDUAL {name} {} bytes -> {} bytes (normalised on save, pinned)",
+                "RESIDUAL {name} {} bytes -> {} bytes (normalised / BOM-adjusted on save)",
                 bytes.len(),
                 saved.len()
             );
@@ -154,13 +158,21 @@ fn corpus_round_trip_byte_identical() {
     }
     std::fs::remove_dir_all(&tmp).unwrap();
 
+    // POSIX: the BOM-free canonical files are byte-identical (the BOM file
+    // loses its BOM on load, the residuals normalise). Windows: every save
+    // gains the BOM, so only the BOM file — already BOM-prefixed — is
+    // byte-identical there.
+    let expected_identical = if cfg!(windows) {
+        1
+    } else {
+        total - RESIDUALS.len() - 1
+    };
     assert_eq!(
-        identical,
-        total - RESIDUALS.len() - 1,
-        "exactly the pinned residuals may differ from the committed bytes"
+        identical, expected_identical,
+        "exactly the expected files may differ from the committed bytes"
     );
     println!(
-        "corpus round trip: {total} files, {identical} byte-identical, {} pinned residuals",
-        RESIDUALS.len() + 1
+        "corpus round trip: {total} files, {identical} byte-identical on this platform, {} normalised / BOM-adjusted",
+        total - identical
     );
 }
