@@ -3,3 +3,5 @@
 test/conformance/scripts/**/*.script -text
 test/conformance/vectors/**/*.expected -text
 test/fixtures/**/*.json -text
+# P1-09.4: the config corpus carries intentional CRLF/BOM/backslash bytes
+test/fixtures/config/*.ini -text
