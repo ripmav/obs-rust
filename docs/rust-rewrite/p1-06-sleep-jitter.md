@@ -9,7 +9,9 @@ side is the verbatim `platform-nix.c` sleep functions (pinned checkout
 
 ## Method
 
-Scratch harness (`/tmp/p106-jitter/jitter.c`, not committed): for each
+Scratch harness (`/tmp/p106-jitter/jitter.c` — **not committed and since
+removed per /tmp hygiene**; reproducing means rewriting the two-binary
+interleave — see Notes): for each
 workload, N = 200 samples of `overshoot = elapsed − requested` (µs),
 qsort'd, p50/p90/p99 = the N/2, 90% and N−2 order statistics. The two
 binaries were run **interleaved** (C, Rust, C, Rust, … — 5 rounds each) so
@@ -79,6 +81,12 @@ regime.
   is pinned by `os_time.rs::v41_sleep_ms_q16` and the swap-mode run.sh
   filter skips that conformance line.
 - Reproduction: the harness is a two-binary interleave; any idle host run
-  reproduces the \<100 µs single-bucket histograms. The committed vectors
+  reproduces the \<100 µs single-bucket histograms. **The harness file is
+  not in the repo** (`/tmp/p106-jitter/jitter.c` was scratch, deleted per
+  /tmp hygiene after the run — completeness M5): re-running the
+  measurement means rewriting the ~100-line interleave (the Method section
+  above pins its shape: N = 200 samples, p50/p90/p99 order statistics,
+  interleaved C/Rust rounds, the release staticlib + shim on the Rust
+  side). The committed vectors
   (`platform/41..43`) stay the behavioural oracle; this document is the
   jitter evidence the Done-whens ask for.

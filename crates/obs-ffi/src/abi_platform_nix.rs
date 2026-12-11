@@ -20,10 +20,11 @@
 //! carries the real `clock_gettime(CLOCK_MONOTONIC)` read (the C
 //! `platform-nix.c` body) for the areas without a fake.
 //!
-//! Link-time contract (P1-06.2/.3): eight exports carry an
+//! Link-time contract (P1-06.2/.3): eleven exports carry an
 //! `obs_ffi_platnix_*` symbol name instead of the C name — `os_mkdir`,
 //! `os_rmdir`, `os_unlink`, `os_rename`, `os_copyfile`,
-//! `os_sleepto_ns_fast`, `os_breakpoint`, `os_oom`. Reason: this module
+//! `os_sleepto_ns_fast`, `os_breakpoint`, `os_oom`, `os_dlopen`,
+//! `os_dlsym`, `os_dlclose`. Reason: this module
 //! shares a codegen unit with `abi_bmem` (`bmalloc`), so the staticlib
 //! member is pulled into EVERY swapped build — a C-named export there
 //! would collide with the strong definitions the conformance areas link
@@ -487,7 +488,7 @@ pub unsafe extern "C" fn os_getcwd(path: *mut c_char, size: usize) -> *mut c_cha
     unsafe { port_getcwd(path, size) }.unwrap_or(std::ptr::null_mut())
 }
 
-/// C `os_chdir` (NULL path -> -1, the C's EFAULT result).
+/// C `os_chdir` (NULL path -> -1 + errno EFAULT, the C's result).
 ///
 /// # Safety
 /// `path` is NULL or a valid NUL-terminated C string.
@@ -495,7 +496,13 @@ pub unsafe extern "C" fn os_getcwd(path: *mut c_char, size: usize) -> *mut c_cha
 pub unsafe extern "C" fn os_chdir(path: *const c_char) -> c_int {
     match arg_cstr(path) {
         Some(c) => port_chdir(c),
-        None => -1,
+        None => {
+            // C's chdir(NULL) fails with EFAULT (the kernel's
+            // copy_from_user(NULL)); mirror the errno contract.
+            // SAFETY: thread-local errno; writing it is the ABI contract.
+            unsafe { *libc::__errno_location() = libc::EFAULT };
+            -1
+        }
     }
 }
 
@@ -570,6 +577,10 @@ pub unsafe extern "C" fn os_get_program_data_path_ptr(name: *const c_char) -> *m
 /// `name` is NULL or a valid NUL-terminated C string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_get_executable_path_ptr(name: *const c_char) -> *mut c_char {
+    // The port takes `&str` — a non-UTF-8 exe path or `name` is lossy
+    // (U+FFFD), the same documented deviation as the `os_dlopen` bridge
+    // above (kernel exe paths are overwhelmingly UTF-8; the conformance
+    // names are ASCII).
     let name = arg_cstr(name).map(|c| c.to_string_lossy().into_owned());
     match port_executable_path(name.as_deref()) {
         Some(p) => {

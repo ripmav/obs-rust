@@ -51,7 +51,7 @@ exclude = [
     # C header). No reference declaration to diff against (the
     # matrix4_mul_4x3_only precedent).
     "get_plugin_info",
-    # abi_platform_nix.rs — the eight platform-nix.c exports the staticlib
+    # abi_platform_nix.rs — the eleven platform-nix.c exports the staticlib
     # carries under `obs_ffi_platnix_*` symbol names (the codegen-unit
     # collision contract — the module docs); the platform/ swap build's
     # C names come from c/platform-nix-swap-shim.c, not the header.

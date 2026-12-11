@@ -10,12 +10,17 @@
 #include <wchar.h>
 #include "util/bmem.h"
 
-/* Weak (P1-06.2/.3): the obs-ffi staticlib exports real `os_breakpoint`/
- * `os_oom`/`os_file_exists`/`os_safe_replace` (abi_platform_nix —
+/* Weak (P1-06.2/.3): the obs-ffi staticlib exports `os_file_exists`/
+ * `os_safe_replace` under their C names (abi_platform_nix —
  * platform-nix.c in the swap set); when a swapped build pulls that
  * staticlib member in, the strong exports win and these must not
- * collide (the rustlib_stubs.c weak-stub pattern). Check mode links no
- * staticlib, so these remain the only definitions there. */
+ * collide (the rustlib_stubs.c weak-stub pattern). `os_breakpoint`/
+ * `os_oom` are renamed in the staticlib (`obs_ffi_platnix_breakpoint`/
+ * `_oom` — the collision contract), so no strong C-named competitor
+ * exists for them; the weak form keeps them harmless either way. In the
+ * platform/ swap build the C names come from
+ * c/platform-nix-swap-shim.c. Check mode links no staticlib, so these
+ * remain the only definitions there. */
 void __attribute__((weak)) os_breakpoint(void) {}
 void __attribute__((weak)) os_oom(void) {}
 

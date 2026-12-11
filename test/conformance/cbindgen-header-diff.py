@@ -43,7 +43,7 @@ Reference declarations in scope (the exact set the bridge must provide,
                                   surface; os_gettime_ns — the staticlib
                                   does not export it (the areas' fake
                                   clocks) — os_inhibit_sleep_* (the
-                                  utilrest area stubs them) and the eight
+                                  utilrest area stubs them) and the eleven
                                   codegen-unit-collision exports (the
                                   staticlib carries them as
                                   `obs_ffi_platnix_*`; the platform/ swap
@@ -415,7 +415,7 @@ HOTKEY_INTERNAL_NAMES = {"obs_hotkey_name_map_free"}
 # utilrest area links strong stubs; bridging it belongs to the
 # OBS-build exclusion), `os_nstime_to_timespec`/`os_mkdirs`/
 # `os_get_path_extension` (the platform.c set above), the Windows-only
-# symbols, and the eight codegen-unit-collision exports (os_mkdir/
+# symbols, and the eleven codegen-unit-collision exports (os_mkdir/
 # os_rmdir/os_unlink/os_rename/os_copyfile/os_sleepto_ns_fast/
 # os_breakpoint/os_oom/os_dlopen/os_dlsym/os_dlclose — the staticlib carries
 # them as `obs_ffi_platnix_*`;

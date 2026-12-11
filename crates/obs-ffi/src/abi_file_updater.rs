@@ -1222,12 +1222,41 @@ mod test_standin {
     pub extern "C" fn curl_slist_free_all(_list: *mut c_void) {}
 
     // The platform file API's mkdir/rmdir/copyfile/unlink/rename
-    // stand-ins are gone since P1-06.2/.3: the production bridge
-    // (abi_platform_nix — platform-nix.c in the conformance swap set)
-    // provides them for the test build as well (the real ports), and the
-    // bridge's calls go through the `obs_ffi_platn_*` forwarders, which
-    // resolve to them in the test binary (the P1-07.4 quick read/write
-    // precedent above).
+    // stand-ins STAY (P1-06.2/.3 bug-fix round): the obs-cplatform
+    // `obs_ffi_platn_*` forwarders reference the C names via extern, and
+    // MSVC keeps the no_mangle chain (it does not dead-strip it the way
+    // the ELF backends do), so nothing else defines them in the test
+    // binary — `abi_platform_nix` is cfg(unix) and exports only the
+    // `obs_ffi_platnix_*` names, never the C names. On ELF the
+    // unreferenced chain is stripped; on Windows the forwarder's extern
+    // resolves to these. Safe: the `_c` imports carry
+    // `#[link_name = "obs_ffi_platn_*"]`, so there is no same-crate
+    // codegen binding conflict (the P1-07.4 lesson). cfg(test)-only —
+    // the conformance/c-swap builds are untouched.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn os_mkdir(_path: *const c_char) -> c_int {
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn os_rmdir(_path: *const c_char) -> c_int {
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn os_copyfile(_input: *const c_char, _output: *const c_char) -> c_int {
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn os_unlink(_path: *const c_char) -> c_int {
+        -1
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn os_rename(_from: *const c_char, _to: *const c_char) -> c_int {
+        -1
+    }
 
     // The platform file API's quick read/write stand-ins are gone since
     // P1-07.4: the production bridge (abi_platform_c — platform.c in the

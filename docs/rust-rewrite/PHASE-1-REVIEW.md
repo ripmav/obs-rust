@@ -423,7 +423,7 @@ WP-43 full-bridge wall item after P1-25.6); and `util/platform-nix.c`
 (P1-06.2/.3, **ODD L107**, 2026-12-11) — the `abi_platform_nix` bridge
 landed (the sleep family over the `os_time` ports + the exercised
 machine-query/file/dir/path surface over the new `os_sys` ports; the
-`platform/` area runs Rust-backed in swap since; eight exports carry
+`platform/` area runs Rust-backed in swap since; eleven exports carry
 `obs_ffi_platnix_*` names behind the platform swap shim — the
 codegen-unit collision contract, the module doc). The 41-file swap set
 (all 9 graphics math files, all 4 callback files, 21 libobs/util files
@@ -436,12 +436,15 @@ the
 Phase-1 hot paths (math, signal, containers, properties, config-file I/O,
 data/JSON I/O, the platform file API, the sleep family) are Rust-backed
 end-to-end; **Finding C is closed** — the remaining `platform-nix.c` item
-is the OBS-build exclusion (the `OBS_ENABLE_RUST` recipe: the ~11 missing
-crate-port families — free_space/cpu_usage/proc_memory/sysinfo/cores/
-high_performance/uuid/breakpoint/chdir-getcwd/is_obs_plugin/
-emulation_status — need ports before the file can leave the CMake
-build; the conformance recipe — the bounded, owned one — landed with
-P1-06.2/.3).
+is the OBS-build exclusion (the `OBS_ENABLE_RUST` recipe): the ~11
+crate-port families the file needs — free_space/cpu_usage/proc_memory/
+sysinfo/cores/high_performance/uuid/breakpoint/chdir-getcwd/
+is_obs_plugin/emulation_status — all have ports now (they landed with the
+conformance recipe, P1-06.2/.3, the `os_sys` module et al.); what remains
+is the CMake exclusion itself (the `libobs/CMakeLists.txt` genex + the two
+patches via `regen-rust-patch.sh`), the `os_inhibit_sleep_*` bridge, the
+production C names for the eleven collision exports, and a real OBS build
+verification (the bounded, owned Stage-2 follow-up).
 
 **D. Verification-scope findings (P1-09.4, P1-20.3, P1-24.3).** P1-09.4:
 the P0-18 corpus holds no config files, so the byte-identical round trip

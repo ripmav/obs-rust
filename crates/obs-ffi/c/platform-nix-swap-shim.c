@@ -1,12 +1,13 @@
 /*
  * P1-06.2/.3 conformance shim (platform area, swap mode only): the C
- * names of the eight platform-nix.c exports the obs-ffi staticlib carries
- * under `obs_ffi_platnix_*` symbol names (the codegen-unit collision
- * contract — see the abi_platform_nix.rs module docs). This shim is the
- * platform/ swap build's provider for the C names the platform scripts
- * exercise (mkdir/rmdir/unlink/rename/copyfile/sleepto-fast); it is NOT
- * linked anywhere else (the other areas keep their own models — the
- * helpers VFS fakes, the avio sleep model, the stub stand-ins).
+ * names of the eleven platform-nix.c exports the obs-ffi staticlib
+ * carries under `obs_ffi_platnix_*` symbol names (the codegen-unit
+ * collision contract — see the abi_platform_nix.rs module docs). This
+ * shim is the platform/ swap build's provider for all of them
+ * (mkdir/rmdir/unlink/rename/copyfile/sleepto-fast/breakpoint/oom/
+ * dlopen/dlsym/dlclose); it is NOT linked anywhere else (the other
+ * areas keep their own models — the helpers VFS fakes, the avio sleep
+ * model, the stub stand-ins).
  *
  * Built only via test/conformance/run.sh (the per-area shim precedent:
  * dstr-variadic-bridge.c, srcprof-bridge.c).
@@ -24,6 +25,8 @@ extern bool obs_ffi_platnix_sleepto_ns_fast(uint64_t time_target);
 extern void *obs_ffi_platnix_dlopen(const char *path);
 extern void *obs_ffi_platnix_dlsym(void *module, const char *func);
 extern void obs_ffi_platnix_dlclose(void *module);
+extern void obs_ffi_platnix_breakpoint(void);
+extern void obs_ffi_platnix_oom(void);
 
 int os_mkdir(const char *path)
 {
@@ -67,4 +70,18 @@ void *os_dlsym(void *module, const char *func)
 void os_dlclose(void *module)
 {
 	obs_ffi_platnix_dlclose(module);
+}
+
+/* P1-06.2/.3 bug-fix round (LOW-1): no platform vector calls these
+ * today, but without these wrappers a future one would fail to link in
+ * swap mode while check mode passes (check links platform-nix.c,
+ * which defines the C names). */
+void os_breakpoint(void)
+{
+	obs_ffi_platnix_breakpoint();
+}
+
+void os_oom(void)
+{
+	obs_ffi_platnix_oom();
 }

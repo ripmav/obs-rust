@@ -52,6 +52,9 @@ pub fn os_get_executable_path_ptr(name: Option<&str>) -> Option<String> {
         if n <= 0 {
             return None;
         }
+        // The readlink result is lossy-mangled for invalid UTF-8
+        // (U+FFFD) — the documented deviation of the exe-path bridge
+        // (kernel exe paths are overwhelmingly UTF-8).
         let path = PathBuf::from(String::from_utf8_lossy(&buf[..n as usize]).into_owned());
         let dir = path.parent()?.to_path_buf();
         match name {
