@@ -92,27 +92,70 @@ pub fn matrix4_transpose(d: &mut Matrix4, m: &Matrix4) {
 /// (rows of `m1` times columns of `m2`; result = apply `m1` first, then
 /// `m2` to a row vector). Safe when `d` aliases an input.
 pub fn matrix4_mul(d: &mut Matrix4, m1: &Matrix4, m2: &Matrix4) {
-    let rows1 = [m1.x, m1.y, m1.z, m1.t];
-    let rows2 = [m2.x, m2.y, m2.z, m2.t];
-    let out = |r: usize| Vec4 {
-        x: rows1[r].x * rows2[0].x
-            + rows1[r].y * rows2[1].x
-            + rows1[r].z * rows2[2].x
-            + rows1[r].w * rows2[3].x,
-        y: rows1[r].x * rows2[0].y
-            + rows1[r].y * rows2[1].y
-            + rows1[r].z * rows2[2].y
-            + rows1[r].w * rows2[3].y,
-        z: rows1[r].x * rows2[0].z
-            + rows1[r].y * rows2[1].z
-            + rows1[r].z * rows2[2].z
-            + rows1[r].w * rows2[3].z,
-        w: rows1[r].x * rows2[0].w
-            + rows1[r].y * rows2[1].w
-            + rows1[r].z * rows2[2].w
-            + rows1[r].w * rows2[3].w,
-    };
-    let (ox, oy, oz, ot) = (out(0), out(1), out(2), out(3));
+    // Direct field access — no `rows` arrays, no indexed closure — so the
+    // dot products are clean expressions LLVM auto-vectorizes on x86_64
+    // (P1-16.4 option A). The term order below is EXACTLY the C/libobs
+    // order: m1 row · m2 column, left-to-right sum (FP is not
+    // associative — do not reassociate).
+    #[inline]
+    fn dot(a: Vec4, b: Vec4) -> f32 {
+        a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    }
+    // Columns of `m2` (row-major layout → columns via field access).
+    let (cx, cy, cz, cw) = (
+        Vec4 {
+            x: m2.x.x,
+            y: m2.y.x,
+            z: m2.z.x,
+            w: m2.t.x,
+        },
+        Vec4 {
+            x: m2.x.y,
+            y: m2.y.y,
+            z: m2.z.y,
+            w: m2.t.y,
+        },
+        Vec4 {
+            x: m2.x.z,
+            y: m2.y.z,
+            z: m2.z.z,
+            w: m2.t.z,
+        },
+        Vec4 {
+            x: m2.x.w,
+            y: m2.y.w,
+            z: m2.z.w,
+            w: m2.t.w,
+        },
+    );
+    // Compute all four rows before writing `d` (aliasing-safe: `d` may
+    // alias `m1` or `m2`).
+    let (ox, oy, oz, ot) = (
+        Vec4 {
+            x: dot(m1.x, cx),
+            y: dot(m1.x, cy),
+            z: dot(m1.x, cz),
+            w: dot(m1.x, cw),
+        },
+        Vec4 {
+            x: dot(m1.y, cx),
+            y: dot(m1.y, cy),
+            z: dot(m1.y, cz),
+            w: dot(m1.y, cw),
+        },
+        Vec4 {
+            x: dot(m1.z, cx),
+            y: dot(m1.z, cy),
+            z: dot(m1.z, cz),
+            w: dot(m1.z, cw),
+        },
+        Vec4 {
+            x: dot(m1.t, cx),
+            y: dot(m1.t, cy),
+            z: dot(m1.t, cz),
+            w: dot(m1.t, cw),
+        },
+    );
     d.x = ox;
     d.y = oy;
     d.z = oz;
