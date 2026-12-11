@@ -33,7 +33,9 @@
 #   CC             C compiler (default: cc)
 #
 # rust mode builds the staticlib itself when missing:
-#   cargo build -p obs-ffi --release --features c-swap
+#   cargo build -p obs-ffi --release --features c-swap,obs-rust-swap
+# (obs-rust-swap keeps the abi_platform_nix bridge out — this build keeps
+# platform-nix.c compiled; Stage 2 deferred. See the crate's Cargo.toml.)
 set -eu
 
 mode="${1:-}"
@@ -110,8 +112,8 @@ src="$OBS"
 patch="$root/test/conformance/obs-enable-rust.patch"
 if [ "$mode" = rust ]; then
 	[ -f "$root/target/release/libobs_ffi.a" ] || {
-		echo "building the Rust staticlib (cargo build -p obs-ffi --release --features c-swap) ..."
-		(cd "$root" && cargo build -p obs-ffi --release --features c-swap)
+		echo "building the Rust staticlib (cargo build -p obs-ffi --release --features c-swap,obs-rust-swap) ..."
+		(cd "$root" && cargo build -p obs-ffi --release --features c-swap,obs-rust-swap)
 	}
 	src="$OUT/obs-src"
 	rm -rf "$src"

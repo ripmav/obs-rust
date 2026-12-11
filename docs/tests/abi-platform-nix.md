@@ -1,7 +1,10 @@
 # abi_platform_nix (P1-06.2/.3 — platform-nix.c bridge + sleep recipe) — test matrix
 
 `crates/obs-ffi/src/abi_platform_nix.rs` (the `platform-nix.c` C ABI
-bridge, `#[cfg(unix)]` + `c-swap`/`test`) over the `crates/obs-util`
+bridge, `#[cfg(target_os = "linux")]` + `c-swap`/`test`, and excluded
+from the OBS rust-swap smoke build via `obs-rust-swap` — the P1-06 CI
+fix: that build keeps `platform-nix.c` compiled and the bridge's C-named
+exports would collide with it) over the `crates/obs-util`
 ports (`os_time` sleep family, `os_sys` machine queries — new module —,
 `os_fs`/`os_dir`/`os_paths`/`os_proc`/`dl`). `platform-nix.c` joined the
 conformance swap set (`run.sh apply_swap`, 40 → 41 files); the
@@ -15,6 +18,13 @@ swap bridges: vectors + the area sweep), plus the `os_sys` port unit
 tests below and the `abi-host` trace identity (c = rust = golden).
 
 Test files: `crates/obs-util/src/os_sys.rs` (unit tests), `crates/obs-util/src/os_proc.rs` (the R82 trailing-separator fix), `test/conformance/scripts/platform/` (the vectors), `test/abi-host/` (the trace identity)
+
+The `os_sys` module + its tests are Linux-only (the P1-06 CI fix: the
+libc `sysinfo`/`getrandom` + `/proc` surface has no macOS equivalents);
+the five syscall tests carry `#[cfg_attr(miri, ignore)]` (unsupported
+under Miri isolation — the `open` of `/proc/cpuinfo` aborts the run;
+they run in the regular test jobs — the `config-file.md` Miri-note
+precedent).
 
 | Area                                                                                                                                                                                                                                                                                                             | Pinned by test                                                                        | Conformance vector                                                                                                                |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |

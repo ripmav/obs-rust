@@ -101,10 +101,21 @@ pub mod abi_platform_c;
 // the sleep family over the os_time ports + the machine-query/file/dir/
 // path surface over the os_sys/os_fs/os_dir/os_paths/os_proc/dl ports
 // (the conformance swap set; the OBS-build exclusion is the follow-up).
-// Unix-only (the C reference is platform-nix.c; the Windows half is the
-// P1-07.2 platform phase).
-#[cfg(unix)]
+// Linux-only (P1-06 CI fix): the ports use the Linux `platform-nix.c`
+// surface (the `os_sys` libc `sysinfo`/`getrandom` + `/proc` reads have
+// no macOS equivalents); the Windows half is the P1-07.2 platform phase.
+// `obs-rust-swap` (P1-06 CI fix): the OBS rust-swap smoke build keeps
+// `platform-nix.c` compiled (Stage 2 deferred) and this module shares
+// its codegen unit with `abi_bmem` — the staticlib member is pulled into
+// the OBS link for `bmalloc` & co, so the C-named `os_*` exports here
+// would collide with `platform-nix.c.o` (the confirmed
+// multiple-definition link failure). The build that passes this feature
+// (test/headless/build.sh rust) gets every other bridge; the
+// conformance builds (run.sh/abi-host/nightly) do not and keep the
+// bridge exactly as before.
+#[cfg(target_os = "linux")]
 #[cfg(any(test, feature = "c-swap"))]
+#[cfg(not(feature = "obs-rust-swap"))]
 pub mod abi_platform_nix;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_serializer;

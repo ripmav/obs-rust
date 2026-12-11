@@ -42,6 +42,26 @@
 //! forwarder family the `abi_file_updater` bridge calls through; the two
 //! families must not be confused.)
 //!
+//! OBS rust-swap build exclusion (P1-06 CI fix): the headless smoke
+//! build (test/headless/build.sh rust) links this staticlib next to the
+//! still-compiled `platform-nix.c` (Stage 2 deferred) — the codegen unit
+//! shared with `abi_bmem` is pulled into the libobs link for `bmalloc`
+//! & co, so the C-named exports here collide with `platform-nix.c.o`
+//! (confirmed multiple-definition link failure, run 48790911976). The
+//! build passes `--features c-swap,obs-rust-swap`; this module is gated
+//! `not(feature = "obs-rust-swap")`. The OBS build loses nothing: it
+//! never referenced this module's symbols (`platform-nix.c` provides
+//! every C name; nothing in libobs knows the `obs_ffi_platnix_*` names,
+//! and the shim is conformance-only). The conformance builds (run.sh /
+//! abi-host / nightly) keep plain `c-swap` and the bridge unchanged.
+//! The #128 `platform.c` bridge does not collide because its codegen
+//! unit holds only symbols the compiled `platform.c` already provides
+//! (never pulled in) — that CGU placement is not controllable here.
+//! Stage 2 (excluding `platform-nix.c` via `OBS_ENABLE_RUST`) remains
+//! the end state; it needs the `os_gettime_ns` (13 libobs callers, the
+//! conformance fake-clock collision) + `os_inhibit_sleep_*` bridging
+//! first.
+//!
 //! Opaque handles (`os_cpu_usage_info_t`, `os_dir_t`, `os_performance_
 //! token_t`) are Rust `Box`es typed as `void *` in the C ABI (the
 //! `abi_platform` precedent); `os_dirent`/`os_glob_info`/

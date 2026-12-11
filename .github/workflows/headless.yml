@@ -69,7 +69,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: build the Rust staticlib (the swap set)
-        run: cargo build -p obs-ffi --release --features c-swap
+        # obs-rust-swap: this build keeps platform-nix.c compiled (Stage 2
+        # deferred), so the abi_platform_nix bridge stays out (its C-named
+        # os_* exports collide with platform-nix.c.o — the P1-06 CI fix).
+        run: cargo build -p obs-ffi --release --features c-swap,obs-rust-swap
       - name: install system deps
         run: |
           sudo apt-get update
