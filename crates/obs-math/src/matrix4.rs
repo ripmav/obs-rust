@@ -91,32 +91,99 @@ pub fn matrix4_transpose(d: &mut Matrix4, m: &Matrix4) {
 /// S-008-R31: `matrix4_mul(d, m1, m2)` — `d[r].c = Σₖ m1[r].k · m2[k].c`
 /// (rows of `m1` times columns of `m2`; result = apply `m1` first, then
 /// `m2` to a row vector). Safe when `d` aliases an input.
+///
+/// P1-16.4 (option B): x86_64 runs an explicit SSE2 path — SSE2 is the
+/// x86_64 baseline (always available, no runtime detection) and matches
+/// the C reference's 128-bit width — while every other architecture keeps
+/// the scalar form unchanged. Both forms compute each output element as
+/// the same left-to-right sum over k (each `_mm_mul_ps`/`_mm_add_ps` is
+/// IEEE-754 round-to-nearest-even; no reassociation, no FMA contraction),
+/// so the results are bit-identical across architectures — pinned by
+/// `matrix4_mul_matches_scalar_order` (x86_64) and the conformance `math`
+/// vectors. AVX2 is deliberately not used: the C baseline is SSE2, a 4×4
+/// is naturally 4-wide, the `matmul4` benchmark chain is latency-bound
+/// (AVX2 adds width, not a shorter dependency chain), and AVX2 would need
+/// runtime gating plus a second code path.
 pub fn matrix4_mul(d: &mut Matrix4, m1: &Matrix4, m2: &Matrix4) {
-    let rows1 = [m1.x, m1.y, m1.z, m1.t];
-    let rows2 = [m2.x, m2.y, m2.z, m2.t];
-    let out = |r: usize| Vec4 {
-        x: rows1[r].x * rows2[0].x
-            + rows1[r].y * rows2[1].x
-            + rows1[r].z * rows2[2].x
-            + rows1[r].w * rows2[3].x,
-        y: rows1[r].x * rows2[0].y
-            + rows1[r].y * rows2[1].y
-            + rows1[r].z * rows2[2].y
-            + rows1[r].w * rows2[3].y,
-        z: rows1[r].x * rows2[0].z
-            + rows1[r].y * rows2[1].z
-            + rows1[r].z * rows2[2].z
-            + rows1[r].w * rows2[3].z,
-        w: rows1[r].x * rows2[0].w
-            + rows1[r].y * rows2[1].w
-            + rows1[r].z * rows2[2].w
-            + rows1[r].w * rows2[3].w,
-    };
-    let (ox, oy, oz, ot) = (out(0), out(1), out(2), out(3));
-    d.x = ox;
-    d.y = oy;
-    d.z = oz;
-    d.t = ot;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: SSE2 is part of the x86_64 baseline — always available,
+        // no runtime detection; Miri interprets these intrinsics (verified
+        // cross-target). `Vec4` is `#[repr(C, align(16))]` with four `f32`
+        // lanes and no padding, so each row is four contiguous lanes in
+        // x,y,z,w order, and the unaligned load/store keep the code correct
+        // even if a future layout change moves the rows. The row pointers
+        // come from `addr_of!`/`addr_of_mut!` (not from a single-field
+        // reference): `_mm_loadu_ps`/`_mm_storeu_ps` access all 16 bytes,
+        // which must stay inside the provenance of the whole row/object
+        // (a `&m2.x.x`-derived pointer only covers 4 bytes — Stacked
+        // Borrows rejects it under Miri). Every input row is read into a
+        // local (`b`, then the four `row` results) before the first store
+        // to `d`, so `d` may alias `m1`/`m2` — the scalar form snapshots
+        // the inputs into `rows1`/`rows2` for the same reason.
+        unsafe {
+            use std::arch::x86_64::*;
+            use std::ptr::{addr_of, addr_of_mut};
+            // m2's rows — the k index of Σₖ m1[r].k · m2[k].c.
+            let b = [
+                _mm_loadu_ps(addr_of!(m2.x).cast::<f32>()),
+                _mm_loadu_ps(addr_of!(m2.y).cast::<f32>()),
+                _mm_loadu_ps(addr_of!(m2.z).cast::<f32>()),
+                _mm_loadu_ps(addr_of!(m2.t).cast::<f32>()),
+            ];
+            // One output row per `__m128`, the k terms accumulated
+            // left-to-right: ((bcast(m1[r].x)·b0 + bcast(m1[r].y)·b1)
+            // + bcast(m1[r].z)·b2) + bcast(m1[r].w)·b3. The lanes are
+            // independent, so lane c of the result is exactly the
+            // scalar's per-element sum for column c (each mul/add rounds
+            // once, in this order).
+            let row = |a: Vec4| {
+                _mm_add_ps(
+                    _mm_add_ps(
+                        _mm_add_ps(
+                            _mm_mul_ps(_mm_set1_ps(a.x), b[0]),
+                            _mm_mul_ps(_mm_set1_ps(a.y), b[1]),
+                        ),
+                        _mm_mul_ps(_mm_set1_ps(a.z), b[2]),
+                    ),
+                    _mm_mul_ps(_mm_set1_ps(a.w), b[3]),
+                )
+            };
+            let (ox, oy, oz, ot) = (row(m1.x), row(m1.y), row(m1.z), row(m1.t));
+            _mm_storeu_ps(addr_of_mut!(d.x).cast::<f32>(), ox);
+            _mm_storeu_ps(addr_of_mut!(d.y).cast::<f32>(), oy);
+            _mm_storeu_ps(addr_of_mut!(d.z).cast::<f32>(), oz);
+            _mm_storeu_ps(addr_of_mut!(d.t).cast::<f32>(), ot);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let rows1 = [m1.x, m1.y, m1.z, m1.t];
+        let rows2 = [m2.x, m2.y, m2.z, m2.t];
+        let out = |r: usize| Vec4 {
+            x: rows1[r].x * rows2[0].x
+                + rows1[r].y * rows2[1].x
+                + rows1[r].z * rows2[2].x
+                + rows1[r].w * rows2[3].x,
+            y: rows1[r].x * rows2[0].y
+                + rows1[r].y * rows2[1].y
+                + rows1[r].z * rows2[2].y
+                + rows1[r].w * rows2[3].y,
+            z: rows1[r].x * rows2[0].z
+                + rows1[r].y * rows2[1].z
+                + rows1[r].z * rows2[2].z
+                + rows1[r].w * rows2[3].z,
+            w: rows1[r].x * rows2[0].w
+                + rows1[r].y * rows2[1].w
+                + rows1[r].z * rows2[2].w
+                + rows1[r].w * rows2[3].w,
+        };
+        let (ox, oy, oz, ot) = (out(0), out(1), out(2), out(3));
+        d.x = ox;
+        d.y = oy;
+        d.z = oz;
+        d.t = ot;
+    }
 }
 
 /// S-008-R31: `matrix4_mul_4x3_only(d, m1, m2)` — the first three rows
@@ -684,6 +751,173 @@ mod tests {
                 w: 1.0
             }
         );
+    }
+
+    /// P1-16.4 (option B): the x86_64 SSE2 path must produce the exact
+    /// bits of the scalar left-to-right sum — FP is not associative, so any
+    /// reassociation (pairwise/dot-style sums, FMA contraction) would break
+    /// the byte-identical goldens. x86_64-only: it compares the SIMD path
+    /// against an inlined copy of the scalar form (the aarch64 build
+    /// cfg-strips the SIMD path; there the same ordering is pinned against
+    /// the C reference by the conformance `math` vectors).
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn matrix4_mul_matches_scalar_order() {
+        // The scalar form, verbatim from the non-x86_64 `matrix4_mul`.
+        let scalar = |m1: Matrix4, m2: Matrix4| -> Matrix4 {
+            let rows1 = [m1.x, m1.y, m1.z, m1.t];
+            let rows2 = [m2.x, m2.y, m2.z, m2.t];
+            let out = |r: usize| Vec4 {
+                x: rows1[r].x * rows2[0].x
+                    + rows1[r].y * rows2[1].x
+                    + rows1[r].z * rows2[2].x
+                    + rows1[r].w * rows2[3].x,
+                y: rows1[r].x * rows2[0].y
+                    + rows1[r].y * rows2[1].y
+                    + rows1[r].z * rows2[2].y
+                    + rows1[r].w * rows2[3].y,
+                z: rows1[r].x * rows2[0].z
+                    + rows1[r].y * rows2[1].z
+                    + rows1[r].z * rows2[2].z
+                    + rows1[r].w * rows2[3].z,
+                w: rows1[r].x * rows2[0].w
+                    + rows1[r].y * rows2[1].w
+                    + rows1[r].z * rows2[2].w
+                    + rows1[r].w * rows2[3].w,
+            };
+            Matrix4 {
+                x: out(0),
+                y: out(1),
+                z: out(2),
+                t: out(3),
+            }
+        };
+        // Bit equality, with NaN-ness compared instead of bits (IEEE
+        // leaves produced-NaN payloads unspecified — the `simd.rs`
+        // precedent; random finite inputs can still reach inf-inf -> NaN).
+        let same = |a: &Matrix4, b: &Matrix4| {
+            (0..4).all(|r| {
+                (0..4).all(|c| {
+                    let (x, y) = (el(a, r, c), el(b, r, c));
+                    (x.is_nan() && y.is_nan()) || x.to_bits() == y.to_bits()
+                })
+            })
+        };
+        // Curated splat-style pairs: a systematic reassociation (e.g. a
+        // (p0+p2)+(p1+p3) dot sum) shows up here even before random data.
+        const EDGE: [f32; 8] = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            0.5,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+        ];
+        for &a in &EDGE {
+            for &b in &EDGE {
+                let splat = |v: f32| Vec4 {
+                    x: v,
+                    y: v,
+                    z: v,
+                    w: v,
+                };
+                let m1 = Matrix4 {
+                    x: splat(a),
+                    y: splat(-a),
+                    z: splat(a * 0.5),
+                    t: splat(b),
+                };
+                let m2 = Matrix4 {
+                    x: splat(b),
+                    y: splat(a),
+                    z: splat(-b),
+                    t: splat(1.0),
+                };
+                let expect = scalar(m1, m2);
+                let mut d = m1; // d == m1 (value aliasing)
+                matrix4_mul(&mut d, &m1, &m2);
+                assert!(same(&d, &expect), "splat pair ({a}, {b}), d==m1");
+                let mut d2 = m2; // d == m2
+                matrix4_mul(&mut d2, &m1, &m2);
+                assert!(same(&d2, &expect), "splat pair ({a}, {b}), d==m2");
+            }
+        }
+        // Random finite-bit matrices (xorshift32; the exponent field is
+        // forced below all-ones so no input is NaN).
+        let mut s = 0x2545_F491u32;
+        let mut next = || {
+            loop {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                if s & 0x7f80_0000 != 0x7f80_0000 {
+                    return f32::from_bits(s);
+                }
+            }
+        };
+        for i in 0..512 {
+            let m1 = Matrix4 {
+                x: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+                y: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+                z: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+                t: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+            };
+            let m2 = Matrix4 {
+                x: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+                y: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+                z: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+                t: Vec4 {
+                    x: next(),
+                    y: next(),
+                    z: next(),
+                    w: next(),
+                },
+            };
+            let expect = scalar(m1, m2);
+            let mut d = m1; // d == m1 (value aliasing)
+            matrix4_mul(&mut d, &m1, &m2);
+            assert!(same(&d, &expect), "random pair {i}, d==m1");
+            let mut d2 = m2; // d == m2
+            matrix4_mul(&mut d2, &m1, &m2);
+            assert!(same(&d2, &expect), "random pair {i}, d==m2");
+        }
     }
 
     #[test]

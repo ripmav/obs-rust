@@ -99,6 +99,7 @@ The ADR was also internally inconsistent: the `libc` admission below already con
    | `obs-util::os_inhibit` | dlopen/dlsym of libgio-2.0 (GLib/D-Bus + xdg-desktop-portal sleep inhibition, S-055 U4/U5) + `GError.message` read                                                                                                                      | 2026-11-29 |
    | `obs-util::winapi`     | the kernel32/kernelbase/ucrtbase `extern "system"` surface (the Windows side of threading/pipe/dl/os_proc, WP-38; the os_fs fs calls — `_wfopen`/`CreateDirectoryW`/`DeleteFileW`/`MoveFileExW`/`CopyFileW` — WP-30 completion round 2) | 2026-11-29 |
    | `obs-math::simd`       | `std::arch` SSE2/AVX2 (x86_64) + NEON (aarch64) intrinsics — the `sse-intrin.h` port (P1-19)                                                                                                                                            | 2026-11-29 |
+   | `obs-math::matrix4`    | `std::arch` SSE2 intrinsics — the x86_64 `matrix4_mul` row-combination path only (P1-16.4 option B; the scalar form stays on every other architecture)                                                                                  | 2026-12-11 |
 
 1. **Narrow allowances (no module list):** opaque C handle wrappers that never dereference their pointer (e.g. `obs-properties::model::from_ptr`); test-only `std::env` mutation (`obs-golden`).
 
