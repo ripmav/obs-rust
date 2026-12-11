@@ -49,7 +49,7 @@
 //! link-time contracts (the `docs/tests/abi-platform-c.md` linkage
 //! contract; the conformance runs pin them end-to-end).
 
-use std::os::raw::{c_char, c_void};
+use std::os::raw::{c_char, c_int, c_void};
 
 // SAFETY-level note: declarations only — the `unsafe` contract of each
 // symbol is the C reference's (`platform.h` / `platform.c`). The `_c`
@@ -73,6 +73,20 @@ unsafe extern "C" {
         len: usize,
         marker: bool,
     ) -> bool;
+    // P1-06.2/.3: the platform-nix.c file-API names the `abi_file_updater`
+    // bridge imports (the helpers area links strong VFS fakes for them —
+    // the same forwarder contract as the platform.c names above; ODD
+    // L106/L107).
+    /// `platform-nix.c` — mkdir (MKDIR_* codes).
+    fn os_mkdir(path: *const c_char) -> c_int;
+    /// `platform-nix.c` — rmdir.
+    fn os_rmdir(path: *const c_char) -> c_int;
+    /// `platform-nix.c` — copy file.
+    fn os_copyfile(input: *const c_char, output: *const c_char) -> c_int;
+    /// `platform-nix.c` — unlink.
+    fn os_unlink(path: *const c_char) -> c_int;
+    /// `platform-nix.c` — rename.
+    fn os_rename(from: *const c_char, to: *const c_char) -> c_int;
 }
 
 /// Forwarder: `os_nstime_to_timespec` (the bridges pass their `repr(C)`
@@ -148,4 +162,64 @@ pub unsafe extern "C" fn obs_ffi_platc_quick_write_utf8_file(
     // SAFETY: the C symbol's contract — live NUL-terminated path/data,
     // `len` bytes of data.
     unsafe { os_quick_write_utf8_file(path, data, len, marker) }
+}
+
+/// Forwarder: `os_mkdir` (platform-nix.c; P1-06.2/.3 — the helpers
+/// area's file-updater bridge imports it through here so its strong VFS
+/// fake wins in the helpers swap build; ODD L106).
+///
+/// # Safety
+///
+/// The C symbol's contract: `path` is a live NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_ffi_platn_mkdir(path: *const c_char) -> c_int {
+    // SAFETY: the C symbol's contract — live NUL-terminated path.
+    unsafe { os_mkdir(path) }
+}
+
+/// Forwarder: `os_rmdir` (platform-nix.c; P1-06.2/.3).
+///
+/// # Safety
+///
+/// The C symbol's contract: `path` is a live NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_ffi_platn_rmdir(path: *const c_char) -> c_int {
+    // SAFETY: the C symbol's contract — live NUL-terminated path.
+    unsafe { os_rmdir(path) }
+}
+
+/// Forwarder: `os_copyfile` (platform-nix.c; P1-06.2/.3).
+///
+/// # Safety
+///
+/// The C symbol's contract: both paths are live NUL-terminated C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_ffi_platn_copyfile(
+    input: *const c_char,
+    output: *const c_char,
+) -> c_int {
+    // SAFETY: the C symbol's contract — live NUL-terminated paths.
+    unsafe { os_copyfile(input, output) }
+}
+
+/// Forwarder: `os_unlink` (platform-nix.c; P1-06.2/.3).
+///
+/// # Safety
+///
+/// The C symbol's contract: `path` is a live NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_ffi_platn_unlink(path: *const c_char) -> c_int {
+    // SAFETY: the C symbol's contract — live NUL-terminated path.
+    unsafe { os_unlink(path) }
+}
+
+/// Forwarder: `os_rename` (platform-nix.c; P1-06.2/.3).
+///
+/// # Safety
+///
+/// The C symbol's contract: both paths are live NUL-terminated C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_ffi_platn_rename(from: *const c_char, to: *const c_char) -> c_int {
+    // SAFETY: the C symbol's contract — live NUL-terminated paths.
+    unsafe { os_rename(from, to) }
 }

@@ -97,6 +97,15 @@ pub mod abi_platform;
 // win_nstime on Windows until P1-06.3).
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_platform_c;
+// P1-06.2/.3 (the last Phase-1 wall item): the platform-nix.c exports —
+// the sleep family over the os_time ports + the machine-query/file/dir/
+// path surface over the os_sys/os_fs/os_dir/os_paths/os_proc/dl ports
+// (the conformance swap set; the OBS-build exclusion is the follow-up).
+// Unix-only (the C reference is platform-nix.c; the Windows half is the
+// P1-07.2 platform phase).
+#[cfg(unix)]
+#[cfg(any(test, feature = "c-swap"))]
+pub mod abi_platform_nix;
 #[cfg(any(test, feature = "c-swap"))]
 pub mod abi_serializer;
 #[cfg(any(test, feature = "c-swap"))]

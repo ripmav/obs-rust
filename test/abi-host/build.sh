@@ -15,13 +15,13 @@
 #                                          # are dropped and
 #                                          # target/release/libobs_ffi.a is linked
 #
-# The 34 dropped files (kept in sync with the apply_swap pattern of
-# test/conformance/run.sh; the other 6 of the 40 — platform-nix-dbus/portal
+# The 35 dropped files (kept in sync with the apply_swap pattern of
+# test/conformance/run.sh; the other 6 of the 41 — platform-nix-dbus/portal
 # and shared/{opts-parser,bpm,happy-eyeballs,file-updater} — are not
 # compiled by the mini build): the 21 C-mode-only swap files (the swap[]
-# array below) plus the 13 recipe-bridge files that are listed in util/core
+# array below) plus the 14 recipe-bridge files that are listed in util/core
 # and dropped from the link in rust mode:
-#   util/{dstr,crc32,pipe-posix,task,config-file,platform}.c
+#   util/{dstr,crc32,pipe-posix,task,config-file,platform,platform-nix}.c
 #   callback/{calldata,decl,signal,proc}.c
 #   obs-hotkey-name-map.c, obs-properties.c (P1-27.6), obs-data.c (P1-25.6)
 # The 21 C-mode-only swap files:
@@ -154,10 +154,10 @@ if [ "$mode" = rust ]; then
 	# build compiles them); in rust mode the staticlib provides them, so
 	# drop them from the link (obs-properties.c since P1-27.6,
 	# config-file.c since P1-09.5, obs-data.c since P1-25.6, platform.c
-	# since P1-07.4).
+	# since P1-07.4, platform-nix.c since P1-06.2/.3).
 	util_rust=()
 	for f in "${util[@]}"; do
-		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c | config-file.c | platform.c) ;; *) util_rust+=("$f") ;; esac
+		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c | config-file.c | platform.c | platform-nix.c) ;; *) util_rust+=("$f") ;; esac
 	done
 	core_rust=()
 	for f in "${core[@]}"; do
@@ -166,7 +166,13 @@ if [ "$mode" = rust ]; then
 	# the variadic dstr shim (the CMake patch swaps dstr.c for it in
 	# OBS_ENABLE_RUST=ON builds; the four va_list functions cannot be
 	# defined in Rust — see crates/obs-ffi/c/dstr-variadic-bridge.c).
-	srcs=("${util_rust[@]}" "${core_rust[@]}" "${caption[@]}" "$root/crates/obs-ffi/c/dstr-variadic-bridge.c" "${ruststubs[@]}")
+	# the platform-nix.c C-name shim (P1-06.2/.3): the staticlib carries
+	# the mkdir/rmdir/unlink/rename/copyfile/sleepto-fast/dl family under
+	# `obs_ffi_platnix_*` (the codegen-unit collision contract — see
+	# crates/obs-ffi/src/abi_platform_nix.rs); this shim provides the C
+	# names for the mini build (the weak dl stubs in rustlib_stubs.c stay
+	# as the no-provider fallback).
+	srcs=("${util_rust[@]}" "${core_rust[@]}" "${caption[@]}" "$root/crates/obs-ffi/c/dstr-variadic-bridge.c" "$root/crates/obs-ffi/c/platform-nix-swap-shim.c" "${ruststubs[@]}")
 else
 	srcs=("${util[@]}" "${swap[@]}" "${core[@]}" "${caption[@]}")
 fi

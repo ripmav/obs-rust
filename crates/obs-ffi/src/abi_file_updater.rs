@@ -147,12 +147,22 @@ unsafe extern "C" {
     // set) — the call goes through the `obs_cplatform::obs_ffi_platc_*`
     // forwarder (rustc binds an extern reference to a same-crate no_mangle
     // definition at codegen time, which would bypass the runner's fake at
-    // the final link).
-    fn os_mkdir(path: *const c_char) -> c_int;
-    fn os_rmdir(path: *const c_char) -> c_int;
-    fn os_copyfile(input: *const c_char, output: *const c_char) -> c_int;
-    fn os_unlink(path: *const c_char) -> c_int;
-    fn os_rename(from: *const c_char, to: *const c_char) -> c_int;
+    // the final link). P1-06.2/.3: the same now holds for these five
+    // platform-nix.c names (abi_platform_nix exports them) — they go
+    // through the `obs_ffi_platn_*` forwarders.
+    // The `_c` import names keep them apart from the abi_platform_nix
+    // exports of the same C names (cbindgen would drop a same-named
+    // import + export pair — the abi_common `bfree_raw` precedent).
+    #[link_name = "obs_ffi_platn_mkdir"]
+    fn os_mkdir_c(path: *const c_char) -> c_int;
+    #[link_name = "obs_ffi_platn_rmdir"]
+    fn os_rmdir_c(path: *const c_char) -> c_int;
+    #[link_name = "obs_ffi_platn_copyfile"]
+    fn os_copyfile_c(input: *const c_char, output: *const c_char) -> c_int;
+    #[link_name = "obs_ffi_platn_unlink"]
+    fn os_unlink_c(path: *const c_char) -> c_int;
+    #[link_name = "obs_ffi_platn_rename"]
+    fn os_rename_c(from: *const c_char, to: *const c_char) -> c_int;
 
     // base-logging.c.
     fn blog(level: c_int, format: *const c_char, ...) -> c_int;
@@ -415,9 +425,9 @@ fn copy_local_to_cache(info: *mut update_info, file: *const c_char) {
     // traces and performs the copy (the result codes are ignored, as in
     // the reference).
     unsafe {
-        os_copyfile(local_path, temp_path);
-        os_unlink(cache_path);
-        os_rename(temp_path, cache_path);
+        os_copyfile_c(local_path, temp_path);
+        os_unlink_c(cache_path);
+        os_rename_c(temp_path, cache_path);
     }
     // SAFETY: all three paths came from the C bmem allocator.
     unsafe {
@@ -561,8 +571,8 @@ fn replace_file(src_base_path: *const c_char, dst_base_path: *const c_char, file
     // SAFETY: both paths are live C strings; the (fake) file API traces
     // the unlink/rename (the reference ignores the result codes).
     unsafe {
-        os_unlink(dst_path);
-        os_rename(src_path, dst_path);
+        os_unlink_c(dst_path);
+        os_rename_c(src_path, dst_path);
     }
     // SAFETY: both paths came from the C bmem allocator.
     unsafe {
@@ -856,7 +866,7 @@ pub unsafe extern "C" fn update_thread(data: *mut c_void) -> *mut c_void {
             let cur_version = update_local_version(info);
             update_remote_version(info, cur_version);
             // SAFETY: temp is a live bmem string.
-            os_rmdir((*info).temp);
+            os_rmdir_c((*info).temp);
             if !(*info).etag_local.is_null() {
                 bfree((*info).etag_local);
             }
@@ -991,7 +1001,7 @@ pub unsafe extern "C" fn update_info_create(
         log_prefix
     };
     // SAFETY: cache_dir is a live C string.
-    if unsafe { os_mkdir(cache_dir) } < 0 {
+    if unsafe { os_mkdir_c(cache_dir) } < 0 {
         // blog(LOG_WARNING, "%sCould not create cache directory %s", ...)
         blog_msg_c(
             LOG_WARNING,
@@ -1004,7 +1014,7 @@ pub unsafe extern "C" fn update_info_create(
     // dir = cache_dir + (separator unless it ends with / or \) + ".temp"
     let dir = bmem_str(&file_updater::get_path(&c_str(cache_dir), ".temp"));
     // SAFETY: dir is a live C string.
-    if unsafe { os_mkdir(dir) } < 0 {
+    if unsafe { os_mkdir_c(dir) } < 0 {
         // blog(LOG_WARNING, "%sCould not create temp directory %s", ..., cache_dir)
         blog_msg_c(
             LOG_WARNING,
@@ -1211,30 +1221,13 @@ mod test_standin {
     #[unsafe(no_mangle)]
     pub extern "C" fn curl_slist_free_all(_list: *mut c_void) {}
 
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_mkdir(_path: *const c_char) -> c_int {
-        -1
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_rmdir(_path: *const c_char) -> c_int {
-        -1
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_copyfile(_input: *const c_char, _output: *const c_char) -> c_int {
-        -1
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_unlink(_path: *const c_char) -> c_int {
-        -1
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn os_rename(_from: *const c_char, _to: *const c_char) -> c_int {
-        -1
-    }
+    // The platform file API's mkdir/rmdir/copyfile/unlink/rename
+    // stand-ins are gone since P1-06.2/.3: the production bridge
+    // (abi_platform_nix — platform-nix.c in the conformance swap set)
+    // provides them for the test build as well (the real ports), and the
+    // bridge's calls go through the `obs_ffi_platn_*` forwarders, which
+    // resolve to them in the test binary (the P1-07.4 quick read/write
+    // precedent above).
 
     // The platform file API's quick read/write stand-ins are gone since
     // P1-07.4: the production bridge (abi_platform_c — platform.c in the

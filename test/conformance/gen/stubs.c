@@ -10,8 +10,14 @@
 #include <wchar.h>
 #include "util/bmem.h"
 
-void os_breakpoint(void) {}
-void os_oom(void) {}
+/* Weak (P1-06.2/.3): the obs-ffi staticlib exports real `os_breakpoint`/
+ * `os_oom`/`os_file_exists`/`os_safe_replace` (abi_platform_nix —
+ * platform-nix.c in the swap set); when a swapped build pulls that
+ * staticlib member in, the strong exports win and these must not
+ * collide (the rustlib_stubs.c weak-stub pattern). Check mode links no
+ * staticlib, so these remain the only definitions there. */
+void __attribute__((weak)) os_breakpoint(void) {}
+void __attribute__((weak)) os_oom(void) {}
 
 FILE *os_fopen(const char *path, const char *mode)
 {
@@ -125,13 +131,13 @@ double os_strtod(const char *str)
 	return strtod(buf, NULL);
 }
 
-bool os_file_exists(const char *path)
+bool __attribute__((weak)) os_file_exists(const char *path)
 {
 	struct stat st;
 	return stat(path, &st) == 0;
 }
 
-int os_safe_replace(const char *target, const char *from, const char *backup)
+int __attribute__((weak)) os_safe_replace(const char *target, const char *from, const char *backup)
 {
 	if (backup && os_file_exists(target) && rename(target, backup) != 0)
 		return -1;

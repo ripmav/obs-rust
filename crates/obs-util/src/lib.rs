@@ -39,6 +39,12 @@ pub mod os_paths;
 // `GetModuleFileNameW` on Windows.
 pub mod os_proc;
 pub mod os_str;
+// S-023 (P1-06.2/.3): the machine-query half of platform-nix.c (free
+// space, system/process memory, cores, CPU usage, UUID, emulation/plugin
+// status, getcwd/chdir, breakpoint) — the ports the sleep-recipe bridge
+// needs when platform-nix.c joins the conformance swap set.
+#[cfg(unix)]
+pub mod os_sys;
 #[cfg(unix)]
 pub mod os_time;
 // Cross-platform child-process pipes (S-055 U2): fork/exec + `pipe`/`waitpid`

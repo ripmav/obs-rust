@@ -33,3 +33,19 @@ Not covered here (by design): R102 `os_nstime_to_timespec` (vector 34 pins
 it against C; the Rust port is platform-crate work), the Windows
 `Sleep`/QPC strategies and the macOS `CLOCK_UPTIME_RAW` clock (trailing
 work, P1-06.3 territory), and the P1-06.3 jitter p99 comparison vs C.
+
+## P1-06.2/.3 delivery (2026-12-11) — the swap recipe + the jitter Done-when
+
+`platform-nix.c` joined the conformance swap set, so the sleep vectors
+(`41-sleep_ms`, `42-sleepto`, `43-sleepto_fast`) run **Rust-backed in swap
+mode** now (the `abi_platform_nix` bridge over this module; check mode
+stays C — 41/43 in both modes, only the two documented aarch64
+`06/07-utf8-encode` fails). The Q-16 line of `41-sleep_ms` is check-mode
+only in swap (the port sleeps the full ~72 min there by design — the
+run.sh filter drops it on both sides, the comment there documents it; the
+arithmetic stays pinned by `v41_sleep_ms_q16`). The P1-06.2 Done-when
+(jitter histogram) and the P1-06.3 Done-when (jitter ≤ C's p99) are
+evidenced in [p1-06-sleep-jitter.md](../rust-rewrite/p1-06-sleep-jitter.md)
+— verdict: met within measurement noise (both sides 100% \<100 µs buckets,
+the shared ~52 µs kernel wake-up floor). The matrix half of the bridge:
+[abi-platform-nix.md](abi-platform-nix.md).

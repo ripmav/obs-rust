@@ -28,7 +28,7 @@ The diff compares FUNCTION DECLARATIONS ONLY. Intentionally out of scope:
   `struct dbus_sleep_info`, `struct portal_inhibit_info` (aliased below).
 
 Reference declarations in scope (the exact set the bridge must provide,
-568 in total):
+603 in total):
   util/bmem.h                   6  EXPORT (WP-43, P1-01.3)
   util/text-lookup.h             4  EXPORT
   util/threading.h              14 EXPORT + the two pthread_mutex_init_* static inlines
@@ -38,6 +38,18 @@ Reference declarations in scope (the exact set the bridge must provide,
   util/platform-nix.c            6 extern dbus_/portal_inhibit* declarations
   util/platform.h               29 EXPORT (WP-43, P1-07.4 — the name-filtered
                                   platform.c set; os_stat is Windows-only)
+  util/platform.h (2nd entry)   35 EXPORT (P1-06.2/.3 — the platform-nix.c
+                                  sleep + machine-query/file/dir/path
+                                  surface; os_gettime_ns — the staticlib
+                                  does not export it (the areas' fake
+                                  clocks) — os_inhibit_sleep_* (the
+                                  utilrest area stubs them) and the eight
+                                  codegen-unit-collision exports (the
+                                  staticlib carries them as
+                                  `obs_ffi_platnix_*`; the platform/ swap
+                                  build's C names come from
+                                  c/platform-nix-swap-shim.c) stay out of
+                                  the scope)
   util/bitstream.h               4  EXPORT (bitstream_reader_read_bit has no
                                   declaration in any C header — excluded)
   util/array-serializer.h        3  EXPORT
@@ -171,6 +183,19 @@ ALIASES = {
     # the `struct timespec` of os_nstime_to_timespec (the bridge mirror is
     # repr(C) `Ctimespec`).
     "FILE": "void",
+    # P1-06.2/.3: the platform-nix.c handles — the opaque ones the bridge
+    # types as `void *` (C never dereferences them); `os_dirent`/
+    # `os_glob_info`/`os_proc_memory_usage` are the obs-util repr(C)
+    # mirrors (the os_dirent/os_glob_t pointers are typed `void *` in the
+    # bridge — the layouts are pinned by the conformance runners, which
+    # read the fields directly; the memory-usage mirror renders as the
+    # bare Rust name, the dependency-crate pattern).
+    "os_cpu_usage_info_t": "void",
+    "os_performance_token_t": "void",
+    "os_dir_t": "void",
+    "os_dirent": "void",
+    "os_glob_t": "void",
+    "os_proc_memory_usage_t": "OsProcMemoryUsage",
     "timespec": "structCtimespec",
     # WP-43 (P1-11.4): the process-pipe handles. The args struct is the
     # bridge's repr(C) mirror of C's `struct os_process_args`.
@@ -256,6 +281,10 @@ REFS = [
     # WP-43 (P1-07.4): the platform.c file-API/conversion surface (the
     # name-filtered EXPORT set above — 29 symbols).
     ("libobs/util/platform.h", ("platform-export",)),
+    # WP-43 (P1-06.2/.3): the platform-nix.c surface the bridge provides
+    # (the sleep family + the machine-query/file/dir/path exports; the
+    # name-filtered second entry of platform.h — the same shared header).
+    ("libobs/util/platform.h", ("platform-nix-export",)),
     ("libobs/util/bitstream.h", ("export",)),
     ("libobs/util/array-serializer.h", ("export",)),
     ("libobs/util/file-serializer.h", ("export",)),
@@ -378,6 +407,37 @@ HOTKEY_INTERNAL_NAMES = {"obs_hotkey_name_map_free"}
 # platform.h EXPORTs belong to the platform family's other C modules
 # (platform-nix.c / platform-windows.c / platform-darwin.c — the sleep
 # family, P1-06, and `os_get_free_space`), not to platform.c.
+# The platform-nix.c exports the bridge provides (P1-06.2/.3): the sleep
+# family + the machine-query/file/dir/path surface of the conformance swap
+# set. Out of scope: `os_gettime_ns` (the staticlib does not export it —
+# eleven areas define strong fake clocks; the gen/rustlib_stubs.c weak
+# stub carries the real read), the `os_inhibit_sleep_*` family (the
+# utilrest area links strong stubs; bridging it belongs to the
+# OBS-build exclusion), `os_nstime_to_timespec`/`os_mkdirs`/
+# `os_get_path_extension` (the platform.c set above), the Windows-only
+# symbols, and the eight codegen-unit-collision exports (os_mkdir/
+# os_rmdir/os_unlink/os_rename/os_copyfile/os_sleepto_ns_fast/
+# os_breakpoint/os_oom/os_dlopen/os_dlsym/os_dlclose — the staticlib carries
+# them as `obs_ffi_platnix_*`;
+# the platform/ swap build's C names come from c/platform-nix-swap-shim.c).
+# `get_plugin_info` is in no header (the cbindgen.toml exclusion).
+PLATFORM_NIX_NAMES = {
+    "os_is_obs_plugin",
+    "os_cpu_usage_info_start", "os_cpu_usage_info_query",
+    "os_cpu_usage_info_destroy", "os_request_high_performance",
+    "os_end_high_performance", "os_sleepto_ns",
+    "os_sleep_ms", "os_get_config_path", "os_get_config_path_ptr",
+    "os_get_program_data_path", "os_get_program_data_path_ptr",
+    "os_get_executable_path_ptr", "os_file_exists", "os_get_abs_path",
+    "os_get_abs_path_ptr", "os_get_emulation_status", "os_opendir",
+    "os_readdir", "os_closedir", "os_glob", "os_globfree", "os_getcwd",
+    "os_chdir", "os_get_free_disk_space", "os_safe_replace",
+    "os_get_free_space", "os_get_physical_cores", "os_get_logical_cores",
+    "os_get_sys_free_size", "os_get_sys_total_size",
+    "os_get_proc_memory_usage", "os_get_proc_resident_size",
+    "os_get_proc_virtual_size", "os_generate_uuid",
+}
+
 PLATFORM_C_NAMES = {
     "os_wfopen", "os_fopen", "os_fgetsize", "os_fseeki64", "os_ftelli64",
     "os_fread_mbs", "os_fread_utf8", "os_quick_read_mbs_file",
@@ -601,6 +661,8 @@ def extract_c(text, patterns, where):
                 continue
             if p == "platform-export" and name not in PLATFORM_C_NAMES:
                 continue
+            if p == "platform-nix-export" and name not in PLATFORM_NIX_NAMES:
+                continue
             if p == "hotkey-internal" and name not in HOTKEY_INTERNAL_NAMES:
                 continue
             if name in decls:
@@ -628,6 +690,9 @@ RX = {
     # platform.c symbols (platform.h is the platform family's shared
     # header — the other modules' exports stay out of this scope).
     "platform-export": re.compile(r"\bEXPORT\b(.*?)\)\s*(?:OBS_DEPRECATED\s*)?[;{]"),
+    # WP-43 (P1-06.2/.3): the same EXPORT shape, name-filtered to the
+    # platform-nix.c symbols (the second platform.h entry).
+    "platform-nix-export": re.compile(r"\bEXPORT\b(.*?)\)\s*(?:OBS_DEPRECATED\s*)?[;{]"),
     # The plain (non-EXPORT) declaration of obs-internal.h, name-filtered.
     "hotkey-internal": re.compile(
         r"(?:^|(?<=[;{}]))\s*[{};]*\s*"

@@ -12,8 +12,62 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
+#include "util/base.h"
+
+/* platform-nix.c dl family (P1-06.2/.3): weak REAL implementations for the
+ * swapped areas that link the staticlib but do not model the family
+ * themselves — the modservice area's obs-module.c dlopen()s the fake
+ * modules at run time. The graphics area models the family strongly
+ * (graphics_backend.c) and the platform/ swap build gets the Rust exports
+ * through crates/obs-ffi/c/platform-nix-swap-shim.c — strong definitions
+ * win over these. The Rust staticlib carries the family under
+ * `obs_ffi_platnix_dlopen/dlsym/dlclose` (the codegen-unit collision
+ * contract — abi_platform_nix.rs module docs). The `.so` append rule and
+ * the dlerror line mirror platform-nix.c; the dl* externs are weak
+ * undefined references so runners without -ldl still link (glibc >= 2.34
+ * resolves them from libc; older systems resolve them when -ldl is
+ * present — every area that actually calls os_dlopen links -ldl). */
+extern void *dlopen(const char *, int) __attribute__((weak));
+extern void *dlsym(void *, const char *) __attribute__((weak));
+extern int dlclose(void *) __attribute__((weak));
+extern char *dlerror(void) __attribute__((weak));
+#ifndef RTLD_NOW
+#define RTLD_NOW 2
+#endif
+
+void *__attribute__((weak)) os_dlopen(const char *path)
+{
+	if (!path || !dlopen)
+		return NULL;
+	/* shortcut: fixed 4096-byte name buffer (the C reference's dstr is
+	 * unbounded); conformance module paths are short — upgrade if a
+	 * longer path ever appears. */
+	char name[4096];
+	if (strstr(path, ".so"))
+		snprintf(name, sizeof(name), "%s", path);
+	else
+		snprintf(name, sizeof(name), "%s.so", path);
+	void *res = dlopen(name, RTLD_NOW);
+	if (!res)
+		blog(LOG_ERROR, "os_dlopen(%s->%s): %s\n", path, name,
+		     dlerror ? dlerror() : "");
+	return res;
+}
+
+void *__attribute__((weak)) os_dlsym(void *module, const char *func)
+{
+	return dlsym ? dlsym(module, func) : NULL;
+}
+
+void __attribute__((weak)) os_dlclose(void *module)
+{
+	if (module && dlclose)
+		dlclose(module);
+}
 
 /* obs-data.c */
 void * __attribute__((weak)) obs_data_create(void)
@@ -221,10 +275,18 @@ void __attribute__((weak)) obs_encoder_packet_release(struct encoder_packet *pac
 }
 
 /* threading-posix.c (excluded from the rustlib-area common sources —
- * the staticlib's shim does not provide it) */
+ * the staticlib's shim does not provide it). os_gettime_ns is NOT a
+ * staticlib export on purpose: eleven areas define their own strong fake
+ * clock (a strong export would collide with them at the link — the
+ * bmem.c duplicate-symbol precedent), so the weak stub carries the real
+ * clock_gettime(CLOCK_MONOTONIC) read — the platform-nix.c body — for the
+ * areas without a fake (P1-06.2/.3: platform-nix.c joined the swap set;
+ * the strong fakes still win where they exist). */
 uint64_t __attribute__((weak)) os_gettime_ns(void)
 {
-	abort();
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 struct timespec * __attribute__((weak)) os_nstime_to_timespec(uint64_t timestamp, struct timespec *storage)
 {
