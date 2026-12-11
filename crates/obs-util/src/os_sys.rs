@@ -322,7 +322,17 @@ pub fn os_breakpoint() {
 mod tests {
     use super::*;
 
+    // The five syscall/file tests below carry `#[cfg_attr(miri, ignore)]`
+    // (the P1-06 CI fix): they exercise the Linux surface the module ports
+    // (`getrandom`, `/proc` reads + `sysinfo`, `statvfs` + fs, `times` +
+    // `sysconf`, `chdir`/`getcwd`) — none of which Miri's isolation supports
+    // (the `open` of `/proc/cpuinfo` aborts the run: "files in `/proc` can
+    // bypass the Abstract Machine"). They run in the regular test jobs on
+    // Linux; the pure-status test below stays for Miri (the
+    // `abi_config.rs` file-system-test precedent).
+
     #[test]
+    #[cfg_attr(miri, ignore)] // getrandom(2) — unsupported under Miri isolation
     fn uuid_v4_format() {
         let u = os_generate_uuid();
         assert_eq!(u.len(), 36);
@@ -343,6 +353,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // /proc reads + sysinfo — unsupported under Miri isolation
     fn cores_and_memory_positive() {
         assert!(os_get_logical_cores() >= 1);
         assert!(os_get_physical_cores() >= 1);
@@ -358,6 +369,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // file system access + statvfs (Miri isolation)
     fn free_space_dir_ok_missing_err() {
         let d = std::env::temp_dir().join("obs_rust_os_sys_free");
         std::fs::create_dir_all(&d).unwrap();
@@ -375,6 +387,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // times()/sysconf — unsupported under Miri isolation
     fn cpu_usage_nonneg_and_null_shape() {
         let mut c = os_cpu_usage_info_start().expect("times() works");
         // Burn a little CPU so the second sample advances.
@@ -394,6 +407,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // chdir/getcwd — unsupported under Miri isolation
     fn getcwd_roundtrip() {
         let d = std::env::temp_dir();
         let mut buf = [0 as c_char; 4096];
