@@ -66,28 +66,28 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-04 SIMD pixel converters
 
-- [ ] **P2-04.1 Packed->planar**
+- [x] **P2-04.1 Packed->planar** — **delivered 2026-12-12 (P2-04):** `compress_uyvx_to_i420` (R30–R33), `compress_uyvx_to_nv12` (R34), `convert_uyvx_to_i444` (R35, Q-3: U/V use the luma stride) in `crates/obs-media-io/src/convert.rs`; 3 mediaconv compress vectors (scripts 11/13/14) replay byte-exact + 2 D-2 clip/tail tests. Done-when (byte-exact vs C) met. Minor: `out_linesize[2]` ignored for i420 V (documented); `ols1!=ols2` vector gap noted for a later vector set.
   - Files: `libobs/media-io/format-conversion.c` (288), `libobs/media-io/format-conversion.h` (50).
   - Steps: port `compress_uyvx_to_i420`, `compress_uyvx_to_nv12`, `convert_uyvx_to_i444` per R30–R36 (processed width, luma copy, 2×2 chroma average, row/chroma-row writes) to `crates/obs-media` module `convert`.
   - Spec: S-013 §5.4 R30–R36.
   - Vectors: mediaconv `compress` (scripts 11, 13, 14).
   - Pitfalls: Q-3 — `convert_uyvx_to_i444` ignores `out_linesize[1]`/`[2]` (uses `[0]`). R32 — chroma sums are truncating `>> 2`, never rounded.
   - Done when: byte-exact vs C.
-- [ ] **P2-04.2 Planar->packed**
+- [x] **P2-04.2 Planar->packed** — **delivered 2026-12-12 (P2-04):** `decompress_420` (R37, `V U Y 0`), `decompress_nv12` (R38, `Y U V 0` — Q-1 orders exact), `decompress_422` lead/trail (R39, Q-4 `min(ils,ols)/2`; trail `((dw>>16)&0xFF00)`) in `crates/obs-media-io/src/convert.rs`; 5 mediaconv decompress/decompress422 vectors (scripts 20/21/23/24/25) replay byte-exact. LE u32 stores, no alignment requirement. Done-when (byte-exact vs C) met.
   - Files: `libobs/media-io/format-conversion.c` (288), `format-conversion.h` (50).
   - Steps: port `decompress_420` (R37), `decompress_nv12` (R38), `decompress_422` lead/trail (R39); write native-endian `u32` words, no alignment requirement.
   - Spec: S-013 §5.5 R37–R40.
   - Vectors: mediaconv `decompress`, `decompress422` (scripts 20, 21, 23, 24, 25).
   - Pitfalls: Q-1 — output byte order is `V U Y 0` (420) vs `Y U V 0` (nv12); reproduce exactly. Q-4 — `decompress_422` word count is `min(ils, ols)/2` and the same `in_linesize` is the byte stride.
   - Done when: byte-exact vs C.
-- [ ] **P2-04.3 SIMD port**
+- [ ] **P2-04.3 SIMD port** — **deferred (2026-12-12):** the scalar logic ports (P2-04.1/.2) are done; the 4-pixel-group `std::simd` loops + the full D-2 contract (unaligned inputs, `ols0 % 4 != 0` group semantics, the 32-bit `width*4` wrap) land here. The scalar port deliberately diverges from C only out-of-contract (clipped trailing groups, skipped incomplete chroma pairs).
   - Files: `libobs/media-io/format-conversion.c` (288; C is SSE via `sse-intrin.h`, no scalar path).
   - Steps: implement the 4-pixel-group loops with `std::simd`; keep the 32-bit wrap of `width*4` (`wrapping_*`, overflow checks off per S-013 §9).
   - Spec: S-013 D-2, §9.
   - Vectors: S-013 `mediaconv` conformance (27 scripts) green.
   - Pitfalls: D-2 — C faults on unaligned inputs and overruns for `ols0` not a multiple of 4; Rust MUST accept any alignment, MUST NOT write outside `[0, rows*ols)`, SHOULD process only `ols0` pixels when `ols0 % 4 != 0`.
   - Done when: S-013 `mediaconv` conformance (27 scripts) green.
-- [ ] **P2-04.4 Benchmark**
+- [ ] **P2-04.4 Benchmark** — **deferred (2026-12-12):** benchmark-gated (≥ C speed on x86_64); lands after P2-04.3 (SIMD).
   - Files: `crates/obs-media` benches (criterion, P0-17 harness).
   - Steps: bench all six converters against the C baseline stored in `docs/rust-rewrite/benchmarks.md`.
   - Done when: ≥ C speed on x86_64 (bench report).
