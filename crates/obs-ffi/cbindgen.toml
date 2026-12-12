@@ -27,6 +27,15 @@ exclude = [
     "bmalloc_c",
     "bfree_raw",
     "brealloc_c",
+    # abi_file_updater.rs — the platform-nix.c file-API imports (P1-06.2/.3:
+    # the `obs_ffi_platn_*` forwarder imports; the `_c` names keep them
+    # apart from the abi_platform_nix exports — a same-named import +
+    # export pair would be dropped, the bfree_raw precedent).
+    "os_mkdir_c",
+    "os_rmdir_c",
+    "os_copyfile_c",
+    "os_unlink_c",
+    "os_rename_c",
     # abi_platform.rs — the C shim's bcrash (base-logging.c).
     "bcrash",
     # abi_darray.rs — the C shim's bcrash (R-A13 OOM path; same symbol as
@@ -37,6 +46,26 @@ exclude = [
     # locally. No reference declaration to diff against
     # (the bitstream_reader_read_bit precedent).
     "matrix4_mul_4x3_only",
+    # abi_platform_nix.rs — get_plugin_info: internal to the C build
+    # (platform-nix.c defines it, obs-module.c calls it; declared in NO
+    # C header). No reference declaration to diff against (the
+    # matrix4_mul_4x3_only precedent).
+    "get_plugin_info",
+    # abi_platform_nix.rs — the eleven platform-nix.c exports the staticlib
+    # carries under `obs_ffi_platnix_*` symbol names (the codegen-unit
+    # collision contract — the module docs); the platform/ swap build's
+    # C names come from c/platform-nix-swap-shim.c, not the header.
+    "obs_ffi_platnix_mkdir",
+    "obs_ffi_platnix_rmdir",
+    "obs_ffi_platnix_unlink",
+    "obs_ffi_platnix_rename",
+    "obs_ffi_platnix_copyfile",
+    "obs_ffi_platnix_sleepto_ns_fast",
+    "obs_ffi_platnix_breakpoint",
+    "obs_ffi_platnix_oom",
+    "obs_ffi_platnix_dlopen",
+    "obs_ffi_platnix_dlsym",
+    "obs_ffi_platnix_dlclose",
     # abi_bitstream.rs — bitstream_reader_read_bit: linkable in the C
     # reference (bitstream.c) but declared in NO C header; the conformance
     # runner declares it locally (serial_runner.c). No reference declaration
@@ -124,11 +153,9 @@ exclude = [
     "obs_data_addref_c",
     "obs_data_save_json_c",
     "obs_data_set_string_c",
-    "os_copyfile",
-    "os_mkdir",
-    "os_rename",
-    "os_rmdir",
-    "os_unlink",
+    # (P1-06.2/.3: the five platform-nix.c file-API names left this list —
+    # abi_platform_nix now EXPORTS them; the file-updater imports moved to
+    # the `_c` names above, so nothing collides any more.)
     "pthread_create",
     "pthread_join",
     "single_file_thread",

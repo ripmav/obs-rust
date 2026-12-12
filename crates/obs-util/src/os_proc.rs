@@ -52,11 +52,17 @@ pub fn os_get_executable_path_ptr(name: Option<&str>) -> Option<String> {
         if n <= 0 {
             return None;
         }
+        // The readlink result is lossy-mangled for invalid UTF-8
+        // (U+FFFD) — the documented deviation of the exe-path bridge
+        // (kernel exe paths are overwhelmingly UTF-8).
         let path = PathBuf::from(String::from_utf8_lossy(&buf[..n as usize]).into_owned());
         let dir = path.parent()?.to_path_buf();
         match name {
+            // C (platform-nix.c): `dstr_cat(&path, "/")` runs BEFORE the
+            // name check — the result ALWAYS ends with `/` when the name
+            // is NULL/empty (vector 33 pins suffix=1 for both).
             Some(n) if !n.is_empty() => Some(format!("{}/{}", dir.display(), n)),
-            _ => Some(dir.to_string_lossy().into_owned()),
+            _ => Some(format!("{}/", dir.display())),
         }
     }
 }
@@ -90,19 +96,21 @@ mod tests {
     fn executable_path() {
         // R82 Linux variant (/proc/self/exe): not present on macOS/Windows
         // — the per-OS variants arrive with the S-023 platform crate.
-        // The directory of the running executable
+        // The directory of the running executable (C always appends the
+        // separator — vector 33's suffix check).
         let dir = os_get_executable_path_ptr(None).expect("exe dir");
         let cur = std::env::current_exe().expect("current exe");
         assert_eq!(
             Some(dir.clone()),
-            cur.parent().map(|p| p.to_string_lossy().into_owned())
+            cur.parent().map(|p| format!("{}/", p.to_string_lossy()))
         );
 
         // + "/" + name when non-empty
         let with_name = os_get_executable_path_ptr(Some("obs")).expect("exe dir + name");
-        assert_eq!(with_name, format!("{dir}/obs"));
+        assert_eq!(with_name, format!("{dir}obs"));
 
-        // an empty name behaves like None
+        // an empty name behaves like None (the trailing `/` stays — C's
+        // dstr_cat("/") runs before the name check)
         let empty = os_get_executable_path_ptr(Some("")).expect("exe dir");
         assert_eq!(empty, dir);
     }

@@ -137,7 +137,10 @@ fi
 # if anything was removed (the full swap set of the OBS_ENABLE_RUST CMake
 # patch: lexer.c, cf-lexer.c, cf-parser.c, text-lookup.c, base.c,
 # threading-posix.c, platform.c (P1-07.4 — the platform.c file-API surface;
-# platform-nix-dbus.c, platform-nix-portal.c), and —
+# platform-nix-dbus.c, platform-nix-portal.c), platform-nix.c (P1-06.2/.3 —
+# the sleep family + the machine-query/file/dir/path surface the scripts
+# exercise; the unexercised functions fall to the gen/rustlib_stubs.c weak
+# abort stubs), and —
 # P1-14.2 (WP-32) — bitstream.c, array-serializer.c, file-serializer.c,
 # buffered-file-serializer.c; plus — P1-33 (WP-34) — the ported shared/ leaf
 # modules: opts-parser.c is a runner source here, bpm.c / happy-eyeballs.c /
@@ -161,7 +164,7 @@ apply_swap() {
 	local f n=${#_srcs[@]} out=()
 	for f in "${_srcs[@]}"; do
 		case "$f" in
-		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c" | *"libobs/obs-data.c") SWAPPED=1 ;;
+		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform.c" | *"libobs/util/platform-nix.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c" | *"libobs/obs-data.c") SWAPPED=1 ;;
 *) out+=("$f") ;;
 		esac
 	done
@@ -212,6 +215,11 @@ for area in "${!runner_sources[@]}"; do
 			# libobs headers). Every other runner that links the staticlib
 			# gets the weak enter/leave abort stubs from rustlib_stubs.c.
 			[ "$SWAPPED" = 1 ] && [ "$area" = utilrest ] && srcs+=("$root/crates/obs-ffi/c/srcprof-bridge.c")
+			# P1-06.2/.3: the platform/ swap build's C-name shim for the
+			# eight platform-nix.c exports the staticlib carries under
+			# `obs_ffi_platnix_*` (the codegen-unit collision contract —
+			# abi_platform_nix.rs module docs).
+			[ "$SWAPPED" = 1 ] && [ "$area" = platform ] && srcs+=("$root/crates/obs-ffi/c/platform-nix-swap-shim.c")
 			# !nostubs areas (no common sources) link the staticlib too and
 			# need its C-service stubs (the strong providers in their stub
 			# files win where present; see gen/rustlib_stubs.c).
@@ -277,8 +285,20 @@ for area in "${!runner_sources[@]}"; do
 				"$build/$area-runner" "$script" >/dev/null
 				echo "skip $area/$name ($skip)"
 			else
+				# Q-16 (S-023): the swap runner must not execute the
+				# 4294968 ms line of platform/41 — the Rust port computes
+				# the product in 64 bits and sleeps the full ~72 minutes
+				# (the documented deviation; the C wrap behaviour stays
+				# pinned by check mode + the os_time.rs unit tests). The
+				# script copy drops that line; the comparison drops the
+				# vector's C-output line below.
+				run_script="$script"
+				if [ "$mode" = swap ] && [ "$area" = platform ] && [ "$name" = 41-sleep_ms ]; then
+					sed '/^sleep_ms_range 4294968/d' "$script" >"$build/$name.script"
+					run_script="$build/$name.script"
+				fi
 				actual="$build/$name.actual"
-				"$build/$area-runner" "$script" >"$actual"
+				"$build/$area-runner" "$run_script" >"$actual"
 				# helpers/hotkeys-defect-null: the vector records the C
 				# reference crash (`hk_from @null crash`); the documented
 				# comparison rule (the script header) maps it to the
@@ -347,6 +367,18 @@ for area in "${!runner_sources[@]}"; do
 						"$actual" >"$build/$name.pfa"
 					out_cmp="$build/$name.pfe"
 					actual="$build/$name.pfa"
+				fi
+				# Q-16 (S-023): platform/41's second line pins the C
+				# reference's 32-bit wrap (ge=0 lt=1); the swap runner never
+				# produced it (the script copy above dropped the line — the
+				# port sleeps the full time by design). Drop the vector's
+				# line on both sides; the first (normal-range) line must
+				# still hold.
+				if [ "$mode" = swap ] && [ "$area" = platform ] && [ "$name" = 41-sleep_ms ]; then
+					sed '/^sleep_ms_range ge=0 lt=1$/d' "$out_cmp" >"$build/$name.q16e"
+					sed '/^sleep_ms_range ge=0 lt=1$/d' "$actual" >"$build/$name.q16a"
+					out_cmp="$build/$name.q16e"
+					actual="$build/$name.q16a"
 				fi
 				# math/math2: the values are printed with %.9g and compared
 				# with the S-008 section-2 tolerance (the C reference uses

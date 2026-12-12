@@ -33,7 +33,11 @@ default: built from source at the pinned `n8.1.4` into `$OUT/ffmpeg-pfx`),
 `tar`, excluding `.git`), applies `test/conformance/obs-enable-rust.patch`
 to it, and passes
 `-DOBS_ENABLE_RUST=ON -DOBS_RUST_FFI_LIB=<repo>/target/release/libobs_ffi.a`
-(built via `cargo build -p obs-ffi --release --features c-swap` when missing).
+(built via `cargo build -p obs-ffi --release --features c-swap,obs-rust-swap`
+when missing — `obs-rust-swap` keeps the `abi_platform_nix` bridge out of
+this build: it keeps `platform-nix.c` compiled and the bridge's C-named
+`os_*` exports would collide with it; the conformance builds use plain
+`c-swap` and keep the bridge).
 The pinned checkout is never modified.
 
 ## CI

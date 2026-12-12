@@ -22,6 +22,7 @@ log = "0.4"
 cbindgen = "0.29.4"
 
 [dependencies]
+libc = { workspace = true }
 log = "0.4"
 obs-cplatform = { path = "../obs-cplatform" }
 obs-hotkey-names = { path = "../obs-hotkey-names" }
@@ -40,6 +41,14 @@ obs-bpm = { path = "../obs-bpm" }
 # (the OBS_ENABLE_RUST=ON swap build). Off by default so plain `cargo test`
 # binaries link without the C tree.
 c-swap = []
+# The OBS rust-swap smoke build (test/headless/build.sh rust + the
+# headless.yml step): the staticlib links next to the still-compiled
+# platform-nix.c (Stage 2 deferred), so the abi_platform_nix bridge —
+# codegen-unit-shared with abi_bmem, pulled into the OBS link for
+# bmalloc & co — must stay out of it (its C-named os_* exports would
+# collide with platform-nix.c.o). The conformance builds (run.sh/abi-
+# host/nightly) do NOT pass this and keep the bridge.
+obs-rust-swap = []
 
 [lib]
 crate-type = ["staticlib", "rlib"]

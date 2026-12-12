@@ -4359,7 +4359,19 @@ mod tests {
     /// pins the crate side for 111 inputs).
     #[test]
     fn json_parse_error_logs_jansson_line_and_text() {
+        // The capture window is fenced against the whole module (P1-06 CI
+        // fix): the sibling tests serialize on the module-local TEST_LOCK
+        // (the registry walk) and several of them log — e.g. the
+        // `{invalid` parse in `json_parse_and_file_roundtrip` — so holding
+        // TEST_LOCK here keeps their blog lines out of this test's capture
+        // buffer. Unfenced, the sibling's "near 'invalid'" line raced this
+        // test's `last_log()` (the rustc-1.100.1 coverage-job failure;
+        // thread-timing dependent — the 1.99.1 runs missed it) and the
+        // panic poisoned both locks for the successors. Order: the
+        // crate-wide lock first (this is the only test taking both, so no
+        // lock cycle exists).
         let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
+        let _sibling = TEST_LOCK.lock().unwrap();
         // SAFETY: the C log-handler setter; `log_test_cap_store` is a valid C function pointer for the process lifetime (test).
         unsafe {
             base_set_log_handler(Some(log_test_cap_store as LogHandler), std::ptr::null_mut())

@@ -39,6 +39,16 @@ pub mod os_paths;
 // `GetModuleFileNameW` on Windows.
 pub mod os_proc;
 pub mod os_str;
+// S-023 (P1-06.2/.3): the machine-query half of platform-nix.c (free
+// space, system/process memory, cores, CPU usage, UUID, emulation/plugin
+// status, getcwd/chdir, breakpoint) — the ports the sleep-recipe bridge
+// needs when platform-nix.c joins the conformance swap set. Linux-only
+// (P1-06 CI fix): the ports use the Linux `platform-nix.c` surface —
+// libc `sysinfo`/`getrandom`, the `/proc` reads — which do not exist in
+// the macOS libc (the C reference compiles on FreeBSD/macOS too, but the
+// ports pin the Linux surface; the other unix halves are later phases).
+#[cfg(target_os = "linux")]
+pub mod os_sys;
 #[cfg(unix)]
 pub mod os_time;
 // Cross-platform child-process pipes (S-055 U2): fork/exec + `pipe`/`waitpid`

@@ -2754,6 +2754,16 @@ mod tests {
         }
     }
 
+    // The tests share the module-global logs below AND the bridge's
+    // pointer registries (CONT_MAP/PROP_MAP) — every test takes this lock
+    // (the P1-06 CI fix: unfenced, the callback tests cleared and read the
+    // shared MOD_LOG concurrently — the rustc-1.100.1 instrumented run
+    // caught `v2_runs_after_v1_cleared_with_null` seeing 4 entries instead
+    // of 2; the nextest job's process isolation hid it). The
+    // `LOG_HANDLER_LOCK` fence of the R09-warning emitter stays on top
+    // (that one also guards the crate-wide log-capture windows).
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     static MOD_LOG: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(vec![]);
     static CLICK_LOG: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(vec![]);
     static DESTROY_LOG: Mutex<Vec<usize>> = Mutex::new(vec![]);
@@ -2807,6 +2817,7 @@ mod tests {
 
     #[test]
     fn lifecycle_identity_and_strings() {
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             let c = obs_properties_create();
@@ -2853,6 +2864,12 @@ mod tests {
 
     #[test]
     fn duplicate_add_refused_with_log() {
+        // The refused add logs the R09 warning through the process-global
+        // handler — fence it against the log-capture tests' handler windows
+        // (the crate-wide fence pattern; P1-06 CI fix round: an unfenced
+        // emitter can land its line in a capture test's buffer).
+        let _lock = crate::LOG_HANDLER_LOCK.lock().unwrap();
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             let c = obs_properties_create();
@@ -2876,6 +2893,7 @@ mod tests {
 
     #[test]
     fn group_parent_and_content_pointers() {
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             let top = obs_properties_create();
@@ -2898,6 +2916,7 @@ mod tests {
     #[allow(clippy::manual_dangling_ptr)]
     #[test]
     fn destroy_order_param_callbacks() {
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             // The vector-02 scenario: the top param callback first, then the
@@ -2936,6 +2955,7 @@ mod tests {
 
     #[test]
     fn remove_group_destroys_content() {
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             DESTROY_LOG.lock().unwrap().clear();
@@ -2956,6 +2976,7 @@ mod tests {
 
     #[test]
     fn modified_callbacks_v1_v2_and_apply() {
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             MOD_LOG.lock().unwrap().clear();
@@ -3023,6 +3044,7 @@ mod tests {
 
     #[test]
     fn v2_runs_after_v1_cleared_with_null() {
+        let _l = TEST_LOCK.lock().unwrap();
         // SAFETY: test — every call below is guarded by its own `# Safety` contract; handles stay alive in locals until their `obs_properties_destroy`.
         unsafe {
             // Regression (P1-27.6, toolchain finding F-2): on rustc 1.99.1 a
@@ -3054,6 +3076,7 @@ mod tests {
 
     #[test]
     fn mutation_keeps_untouched_string_allocations() {
+        let _l = TEST_LOCK.lock().unwrap();
         // Regression (P1-27.6 bug review round 1): a list/option mutation
         // used to drain and re-store every stored C string, so the
         // `const char *` of an untouched item dangled after an unrelated

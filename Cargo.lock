@@ -589,6 +589,7 @@ version = "0.1.0"
 dependencies = [
  "cbindgen",
  "cc",
+ "libc",
  "log",
  "obs-bpm",
  "obs-cplatform",

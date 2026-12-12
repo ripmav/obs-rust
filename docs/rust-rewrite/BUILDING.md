@@ -301,7 +301,9 @@ OBS=../obs-studio OUT=/tmp/e19/out/rust bash test/headless/build.sh rust
   `LD_LIBRARY_PATH`.
 - `rust` mode builds a plain-file copy of the pinned checkout (no `.git`),
   applies `test/conformance/obs-enable-rust.patch` to it, and links
-  `target/release/libobs_ffi.a` (`cargo build -p obs-ffi --release --features c-swap`) with `-DOBS_ENABLE_RUST=ON`. The pinned checkout is
+  `target/release/libobs_ffi.a` (`cargo build -p obs-ffi --release --features c-swap,obs-rust-swap` — `obs-rust-swap` keeps the
+  `abi_platform_nix` bridge out: this build keeps `platform-nix.c` compiled and the bridge's C-named `os_*` exports would
+  collide with it; the conformance builds use plain `c-swap`) with `-DOBS_ENABLE_RUST=ON`. The pinned checkout is
   never modified. Note the rust link pulls the Rust port of
   `shared/file-updater` into `libobs`, which carries libcurl refs — the
   swap patch links `CURL::libcurl` into libobs when `OBS_ENABLE_RUST=ON`
