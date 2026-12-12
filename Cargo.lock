@@ -572,6 +572,10 @@ name = "obs-core"
 version = "0.1.0"
 
 [[package]]
+name = "obs-cplatform"
+version = "0.1.0"
+
+[[package]]
 name = "obs-data"
 version = "0.1.0"
 dependencies = [
@@ -587,6 +591,7 @@ dependencies = [
  "cc",
  "log",
  "obs-bpm",
+ "obs-cplatform",
  "obs-data",
  "obs-file-updater",
  "obs-hotkey-names",

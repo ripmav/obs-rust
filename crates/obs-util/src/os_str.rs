@@ -1,4 +1,7 @@
-//! Platform number helpers (S-023 R40/R41, used by S-007 config).
+//! Platform number helpers (S-023 R40/R41, used by S-007 config) and the
+//! path-extension byte scan (S-023 R78 — cross-platform home since the
+//! P1-07.4 Windows compile fix; it moved here from the `cfg(unix)`
+//! `os_paths`).
 //!
 //! Per S-007 §8 these belong in the platform crate once it lands
 //! (P1-13/P1-14); until then they live here and `config` reuses them.
@@ -79,6 +82,37 @@ fn g17(v: f64) -> String {
 #[must_use]
 pub fn os_dtostr(value: f64) -> String {
     let mut text = g17(value);
+    shorten_exponent(&mut text);
+    text
+}
+
+/// The C `os_dtostr` fit rule with the D-2-fixed text (S-023 R40):
+/// `None` where the C reference returns `-1` — the `%.17g` text does not
+/// fit the buffer, or a text without `.`/`e` cannot take the `.0` suffix
+/// (the C checks `length + 3 >= size` on the UNshortened text — an
+/// exponent value is refused on a buffer the shortened text would fit,
+/// Q-8 class). `Some(text)` is the final text (`.0` appended where
+/// needed, exponent shortened, correctly terminated — D-2 fixed); the
+/// bridge writes it NUL-terminated into the caller's buffer.
+#[must_use]
+pub fn os_dtostr_c(value: f64, size: usize) -> Option<String> {
+    let raw = g17(value);
+    // C: `snprintf` returns the would-be length; `length >= size` -> -1.
+    if raw.len() >= size {
+        return None;
+    }
+    let mut text = raw;
+    if !text.contains(['.', 'e']) && text.len() + 3 >= size {
+        return None; // C: "no space to append .0"
+    }
+    shorten_exponent(&mut text);
+    Some(text)
+}
+
+/// The `.0` rule (Q-7) + the exponent shortening, shared by [`os_dtostr`]
+/// and [`os_dtostr_c`] (the C's two-step transform; the port terminates
+/// the text after its final character — D-2 fixed).
+fn shorten_exponent(text: &mut String) {
     if !text.contains(['.', 'e']) {
         text.push_str(".0");
     }
@@ -97,7 +131,6 @@ pub fn os_dtostr(value: f64) -> String {
         text.truncate(pos + 1);
         text.push_str(&suffix);
     }
-    text
 }
 
 /// C `strtod` of a hex float body (after the `0x`/`0X` prefix):
@@ -263,6 +296,26 @@ pub fn os_strtod(text: &str) -> f64 {
         return 0.0;
     }
     sign * rest[..end].parse::<f64>().unwrap_or(0.0)
+}
+
+/// S-023 (`os_get_path_extension`, platform.c P1-07.4): the offset of the
+/// extension dot, or `None` — the scan stops at the first `.` (the
+/// extension) or at a `/` or `\` separator (both count on every
+/// platform — the C reference). `None` also for a path ending in a
+/// separator or without a dot. The bridge turns the offset into the C
+/// pointer-into-the-input result. Cross-platform (moved from the
+/// `cfg(unix)` `os_paths` for the Windows build — the scan is pure C,
+/// platform-neutral).
+#[must_use]
+pub fn os_get_path_extension(path: &[u8]) -> Option<usize> {
+    for pos in (1..=path.len()).rev() {
+        match path[pos - 1] {
+            b'.' => return Some(pos - 1),
+            b'/' | b'\\' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]

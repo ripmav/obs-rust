@@ -142,16 +142,12 @@ use crate::{LOG_ERROR, LOG_WARNING, blog};
 // the C API — not the crate's Rust `fs::read` — so the swap build behaves
 // like the C reference (the conformance runners link their own providers —
 // the helpers runner's tracing fake, the obsdata stubs' real reader,
-// modservice's platform-nix.c; production links libobs).
-unsafe extern "C" {
-    fn os_quick_read_utf8_file(path: *const c_char) -> *mut c_char;
-    fn os_quick_write_utf8_file(
-        path: *const c_char,
-        data: *const c_char,
-        len: usize,
-        marker: bool,
-    ) -> bool;
-}
+// modservice's platform-nix.c; production links libobs). Since P1-07.4 the
+// staticlib ALSO provides these symbols (abi_platform_c, platform.c in the
+// swap set) — the calls go through the `obs_cplatform::obs_ffi_platc_*`
+// forwarders (rustc binds an extern reference to a same-crate no_mangle
+// definition at codegen time, which would bypass the runner providers at
+// the final link).
 
 /// C `void (*)(obs_data_t *data, void *param)` — the `obs_data_array_enum`
 /// callback. `Option` (the house F-2 pattern, P1-27.6): a C NULL function
@@ -784,7 +780,7 @@ pub unsafe extern "C" fn obs_data_create_from_json_file(json_file: *const c_char
     // validation) -> create_from_json (the parse failure logs); a read
     // failure is silent.
     // SAFETY: json_file is a live NUL-terminated path (checked above).
-    let raw = unsafe { os_quick_read_utf8_file(json_file) };
+    let raw = unsafe { obs_cplatform::obs_ffi_platc_quick_read_utf8_file(json_file) };
     let ptr = if raw.is_null() {
         std::ptr::null_mut()
     } else {
@@ -962,7 +958,14 @@ pub unsafe extern "C" fn obs_data_save_json(data: *mut c_void, file: *const c_ch
     // providers trace/serve it).
     // SAFETY: file is a live NUL-terminated path (checked above) and text
     // outlives the call.
-    unsafe { os_quick_write_utf8_file(file, text.as_ptr().cast(), text.len(), false) }
+    unsafe {
+        obs_cplatform::obs_ffi_platc_quick_write_utf8_file(
+            file,
+            text.as_ptr().cast(),
+            text.len(),
+            false,
+        )
+    }
 }
 
 /// C `obs_data_save_json_safe(data, file, temp_ext, backup_ext)` (S-014

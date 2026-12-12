@@ -9,13 +9,13 @@ the resulting trace is compared **byte-for-byte** between the two builds:
 | build  | mode  | what links where                                                                                        | OBS_ENABLE_RUST |
 | ------ | ----- | ------------------------------------------------------------------------------------------------------- | --------------- |
 | `c`    | all-C | all pinned 33.0.1 libobs C sources                                                                      | `OFF`           |
-| `rust` | swap  | the 33 swapped files this mini build compiles dropped, `target/release/libobs_ffi.a` (+`-lcurl`) linked | `ON`            |
+| `rust` | swap  | the 34 swapped files this mini build compiles dropped, `target/release/libobs_ffi.a` (+`-lcurl`) linked | `ON`            |
 
-The swap set is the 39-file set of the `OBS_ENABLE_RUST` CMake patch
-(`test/conformance/run.sh` `apply_swap`); the mini build compiles 33 of
+The swap set is the 40-file set of the `OBS_ENABLE_RUST` CMake patch
+(`test/conformance/run.sh` `apply_swap`); the mini build compiles 34 of
 them (the other 6 — platform-nix-dbus/portal and
 shared/{opts-parser,bpm,happy-eyeballs,file-updater} — are not compiled
-here), and exactly those 33 are dropped in rust mode (see the list in
+here), and exactly those 34 are dropped in rust mode (see the list in
 `build.sh`). The remaining graphics files stay C in **both** builds (not
 in the swap set; `obs-data.c` joined the swap set in P1-25.6). The trace
 identity therefore

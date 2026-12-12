@@ -10,7 +10,7 @@
 //! C ABI, so the Win64 structs are repr(C) mirrors with the MSVC field
 //! order.
 
-use std::os::raw::c_void;
+use std::os::raw::{c_char, c_void};
 
 /// `MAX_PATH` (windows.h).
 pub const MAX_PATH: u32 = 260;
@@ -50,6 +50,11 @@ pub const LANG_ENGLISH_US: u32 = 0x0409;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
 /// `MOVEFILE_REPLACE_EXISTING` (winbase.h) — `os_rename` (the C reference).
 pub const MOVEFILE_REPLACE_EXISTING: u32 = 0x0001;
+/// `ERROR_FILE_NOT_FOUND` (winerror.h) — the C `os_safe_replace`'s
+/// fallback trigger: `ReplaceFileW` fails with it when the target does
+/// not exist, and the C reference then falls back to
+/// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` (platform-windows.c:751).
+pub const ERROR_FILE_NOT_FOUND: u32 = 2;
 
 /// C `struct SECURITY_ATTRIBUTES` (winbase.h) — inheritable pipe ends.
 #[repr(C)]
@@ -199,9 +204,14 @@ unsafe extern "system" {
     // platform-windows.c / platform.c (os_fs, the P1-07.1 Windows half)
     // MSVC CRT (ucrtbase): C `FILE *` is opaque — the pointer stays `c_void`
     pub fn _wfopen(filename: *const u16, mode: *const u16) -> *mut c_void;
-    // closing a `FILE *` from `os_fopen` in the tests
-    #[cfg(test)]
+    // closing a `FILE *` from `os_fopen` (the P1-07.4 quick-read/write family)
     pub fn fclose(stream: *mut c_void) -> i32;
+    // platform.c (P1-07.4): the 64-bit FILE seeks (the C reference's
+    // `_MSC_VER` branch: `_fseeki64`/`_ftelli64`) and the multibyte->wide
+    // conversion (the libc crate declares `wcstombs` but not `mbstowcs`).
+    pub fn _fseeki64(stream: *mut c_void, offset: i64, origin: i32) -> i32;
+    pub fn _ftelli64(stream: *mut c_void) -> i64;
+    pub fn mbstowcs(dest: *mut u16, source: *const c_char, n: usize) -> usize;
     pub fn CreateDirectoryW(lp_path_name: *const u16, lp_security_attributes: *const c_void)
     -> i32;
     pub fn DeleteFileW(lp_file_name: *const u16) -> i32;
@@ -209,6 +219,17 @@ unsafe extern "system" {
         lp_existing_file_name: *const u16,
         lp_new_file_name: *const u16,
         dw_flags: u32,
+    ) -> i32;
+    // platform-windows.c:751 (os_safe_replace, the C Windows reference):
+    // ReplaceFileW is the primary path — it handles the backup natively
+    // (the C reference does NOT do a separate target->backup rename).
+    pub fn ReplaceFileW(
+        lp_replaced_file_name: *const u16,
+        lp_replacement_file_name: *const u16,
+        lp_backup_file_name: *const u16,
+        dw_replace_flags: u32,
+        lp_reserved: *mut c_void,
+        lp_reserved_exclusive: *mut c_void,
     ) -> i32;
     pub fn CopyFileW(
         lp_existing_file_name: *const u16,

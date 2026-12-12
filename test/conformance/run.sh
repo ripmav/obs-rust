@@ -12,8 +12,10 @@
 #                              (cf-lexer.c) and parser (cf-parser.c); P1-05.4 adds the threading
 #                              primitives (threading-posix.c); P1-07.3 adds the Flatpak
 #                              sleep-inhibition files (platform-nix-dbus.c,
-#                              platform-nix-portal.c — utilrest area) — the full swap set of
-#                              the OBS_ENABLE_RUST CMake patch. Areas without any swapped
+#                              platform-nix-portal.c — utilrest area), P1-07.4
+#                              adds platform.c (the file-API/conversion
+#                              surface) — the full swap set of the
+#                              OBS_ENABLE_RUST CMake patch. Areas without any swapped
 #                              file build normally.
 #
 # AREA limits the run to one area (always use it when working on one area so that
@@ -134,7 +136,8 @@ fi
 # Removes the swapped C sources from the array named by $1; sets SWAPPED=1
 # if anything was removed (the full swap set of the OBS_ENABLE_RUST CMake
 # patch: lexer.c, cf-lexer.c, cf-parser.c, text-lookup.c, base.c,
-# threading-posix.c, platform-nix-dbus.c, platform-nix-portal.c, and —
+# threading-posix.c, platform.c (P1-07.4 — the platform.c file-API surface;
+# platform-nix-dbus.c, platform-nix-portal.c), and —
 # P1-14.2 (WP-32) — bitstream.c, array-serializer.c, file-serializer.c,
 # buffered-file-serializer.c; plus — P1-33 (WP-34) — the ported shared/ leaf
 # modules: opts-parser.c is a runner source here, bpm.c / happy-eyeballs.c /
@@ -158,7 +161,7 @@ apply_swap() {
 	local f n=${#_srcs[@]} out=()
 	for f in "${_srcs[@]}"; do
 		case "$f" in
-		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c" | *"libobs/obs-data.c") SWAPPED=1 ;;
+		*"libobs/util/lexer.c" | *"libobs/util/cf-lexer.c" | *"libobs/util/cf-parser.c" | *"libobs/util/text-lookup.c" | *"libobs/util/base.c" | *"libobs/util/threading-posix.c" | *"libobs/util/platform.c" | *"libobs/util/platform-nix-dbus.c" | *"libobs/util/platform-nix-portal.c" | *"libobs/util/bitstream.c" | *"libobs/util/array-serializer.c" | *"libobs/util/file-serializer.c" | *"libobs/util/buffered-file-serializer.c" | *"libobs/util/source-profiler.c" | *"libobs/util/bmem.c" | *"libobs/graphics/vec3.c" | *"libobs/graphics/vec4.c" | *"libobs/graphics/quat.c" | *"libobs/graphics/axisang.c" | *"libobs/graphics/matrix3.c" | *"libobs/graphics/matrix4.c" | *"libobs/graphics/plane.c" | *"libobs/graphics/bounds.c" | *"libobs/graphics/math-extra.c" | *"libobs/util/dstr.c" | *"libobs/callback/calldata.c" | *"libobs/callback/decl.c" | *"libobs/callback/proc.c" | *"libobs/callback/signal.c" | *"libobs/util/crc32.c" | *"libobs/util/pipe-posix.c" | *"libobs/util/task.c" | *"libobs/obs-hotkey-name-map.c" | *"shared/opts-parser/opts-parser.c" | *"shared/bpm/bpm.c" | *"shared/happy-eyeballs/happy-eyeballs.c" | *"shared/file-updater/file-updater/file-updater.c" | *"libobs/obs-properties.c" | *"libobs/util/config-file.c" | *"libobs/obs-data.c") SWAPPED=1 ;;
 *) out+=("$f") ;;
 		esac
 	done
@@ -325,6 +328,25 @@ for area in "${!runner_sources[@]}"; do
 						-e 's/^\(try .*\) crash$/\1 ok/' "$actual" >"$build/$name.obsa"
 					out_cmp="$build/$name.obse"
 					actual="$build/$name.obsa"
+				fi
+				# platform: the area's documented comparison rules (the script
+				# headers' own rules; the obsdata rules' platform siblings, wired
+				# with P1-07.4 when the area first ran Rust-backed):
+				# - `try_defect X crash` == `try_defect X ok` (vector 37: the
+				#   reference crashes on the D-n defect — os_mkdirs("") — a
+				#   conforming implementation must NOT crash and prints "ok");
+				# - `info_` lines are informational (vector 09: the reference's
+				#   stale exponent tail (D-2) shows on info_dtostr_raw; the
+				#   port writes the spec-fixed text — S-023 R40, the
+				#   config/04 precedent). Applied to both sides in both modes
+				#   (in check mode the rules are identity-like: C == vectors).
+				if [ "$area" = platform ]; then
+					sed -e 's/^\(try_defect .*\) crash$/\1 ok/' -e '/^info_/d' \
+						"$out_cmp" >"$build/$name.pfe"
+					sed -e 's/^\(try_defect .*\) crash$/\1 ok/' -e '/^info_/d' \
+						"$actual" >"$build/$name.pfa"
+					out_cmp="$build/$name.pfe"
+					actual="$build/$name.pfa"
 				fi
 				# math/math2: the values are printed with %.9g and compared
 				# with the S-008 section-2 tolerance (the C reference uses

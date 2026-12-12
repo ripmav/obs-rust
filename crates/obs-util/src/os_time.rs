@@ -19,9 +19,9 @@
 //!   same return contract.
 //! - `os_sleep_ms` (R100): `usleep` of the requested milliseconds.
 //!
-//! R102 (`os_nstime_to_timespec`) is not part of this module's scope;
-//! conformance vector `platform/34-nstime-to-timespec` pins it against the
-//! C reference.
+//! R102 (`os_nstime_to_timespec`, P1-07.4) is part of this module; the
+//! conformance vectors `platform/34-nstime-to-timespec` and
+//! `platform/40-nstime` pin it against the C reference.
 //!
 //! Documented deviation (S-023 Q-16): the C reference computes
 //! `ms * 1000` in 32 bits for `os_sleep_ms`, so for `ms >= 4_294_968` the
@@ -124,6 +124,55 @@ pub fn os_sleep_ms(ms: u32) {
         // SAFETY: `chunk` fits `useconds_t` by construction.
         unsafe { libc::usleep(chunk as libc::useconds_t) };
     }
+}
+
+/// S-023-R102 (`os_nstime_to_timespec`, P1-07.4): convert a monotonic
+/// timestamp (an `os_gettime_ns` value) to a wall-clock `(tv_sec,
+/// tv_nsec)` — the C reference (platform.c) captures, on the first call,
+/// the current UTC timespec (`timespec_get(&ts, TIME_UTC)` — glibc:
+/// `CLOCK_REALTIME`) together with the current monotonic base
+/// (`os_gettime_ns`), then converts relatively: `timestamp >= base` runs
+/// forward, the rest backward (borrowing a second when the nsec part
+/// underflows), and normalises nsec with the C's strict `> 1e9` check
+/// (kept verbatim — a `nsec` of exactly `1e9` stays, as in C; the
+/// vectors record what the reference produced). The C `pthread_once`
+/// state is the [`std::sync::OnceLock`].
+///
+/// The C reference returns NULL when `storage` is NULL or the capture
+/// failed; the NULL-storage check is the bridge's (the capture has no
+/// other observable side effect), `None` here = the capture failed
+/// (`clock_gettime(CLOCK_REALTIME)` — never on glibc/ucrt).
+pub fn os_nstime_to_timespec(timestamp: u64) -> Option<(i64, i64)> {
+    static CAPTURED: std::sync::OnceLock<Option<(i64, i64, u64)>> = std::sync::OnceLock::new();
+    let captured = *CAPTURED.get_or_init(|| {
+        // SAFETY: `ts` is zeroed POD storage overwritten by `clock_gettime`.
+        let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `ts` is valid storage; CLOCK_REALTIME does not fail on unix.
+        let ok = unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut ts) } == 0;
+        ok.then_some((ts.tv_sec as i64, ts.tv_nsec as i64, os_gettime_ns()))
+    });
+    let (mut sec, mut nsec, base_ns) = captured?;
+    const NANOS_PER_SEC: i64 = 1_000_000_000;
+    if timestamp >= base_ns {
+        let offset = timestamp - base_ns;
+        nsec += (offset % NANOS_PER_SEC as u64) as i64;
+        sec += (offset / NANOS_PER_SEC as u64) as i64;
+    } else {
+        let offset = base_ns - timestamp;
+        let nsec_offset = (offset % NANOS_PER_SEC as u64) as i64;
+        let sec_offset = (offset / NANOS_PER_SEC as u64) as i64;
+        if nsec_offset > nsec {
+            sec -= 1;
+            nsec += NANOS_PER_SEC;
+        }
+        nsec -= nsec_offset;
+        sec -= sec_offset;
+    }
+    if nsec > NANOS_PER_SEC {
+        nsec -= NANOS_PER_SEC;
+        sec += 1;
+    }
+    Some((sec, nsec))
 }
 
 #[cfg(test)]

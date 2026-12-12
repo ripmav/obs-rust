@@ -406,7 +406,7 @@ model so the gate also measures on 7763 — booked with P1-16.4.
 **C. Full-bridge recipe wall (P1-06.2/.3, P1-07.4).** These subtasks need a C file to join the swap set (`platform-nix.c` sleep, `platform.c` fs), and each of those files' exported surface includes
 unported or deliberately-C parts, so none can be excluded from the build
 as a whole: the ports exist, are tested, and are cbindgen-covered, but the
-conformance/ABI paths still run the C file in both builds. Three wall items
+conformance/ABI paths still run the C file in both builds. Four wall items
 closed: `obs-properties.c` (P1-27.2/.3/.6, **ODD L101**, 2026-12-07) — the
 full 109-export `abi_properties` bridge landed —; `config-file.c`
 (P1-09.5, **ODD L102**, 2026-12-07) — the full 32-export `abi_config`
@@ -416,18 +416,22 @@ after a header's `]` — fixed with the token-based rewrite); and `obs-data.c`
 (P1-25.6, **ODD L103**, 2026-12-08) — the full 156-export `abi_data` bridge
 landed (the `obsdata/` area runs Rust-backed since; the swap gate found one
 real port bug — the seven item getters read the user layer only instead of
-the effective value — fixed). The 39-file swap set
-(all 9 graphics math files, all 4 callback files, 19 libobs/util files
+the effective value — fixed); and `util/platform.c` (P1-07.4, **ODD L106**,
+2026-12-10) — the 29-export `abi_platform_c` bridge landed (the `platform/`
+area runs Rust-backed since; the file-API/conversion surface, the last
+WP-43 full-bridge wall item after P1-25.6). The 40-file swap set
+(all 9 graphics math files, all 4 callback files, 20 libobs/util files
 incl. the serializers/lexers/bmem/dstr/task, pipe-posix, threading-posix,
-platform-nix-dbus, platform-nix-portal and **config-file.c**, the hotkey
-name map, 4 shared helpers, **obs-properties.c**, **obs-data.c**) is what the swap
+**platform**, platform-nix-dbus, platform-nix-portal and
+**config-file.c**, the hotkey name map, 4 shared helpers,
+**obs-properties.c**, **obs-data.c**) is what the swap
 conformance and the byte-identical ABI trace certify. Acceptable: the
 Phase-1 hot paths (math, signal, containers, properties, config-file I/O,
-data/JSON I/O) are Rust-backed end-to-end; the WP-43 full-bridge wall is
-closed for every leaf library the rewrite has ported — what remains of
-Finding C is the platform pair (P1-06.2/.3 `platform-nix.c` sleep, P1-07.4
-`platform.c` fs), each a bounded, owned recipe (full obs-ffi bridge for
-that file), not a port gap.
+data/JSON I/O, the platform file API) are Rust-backed end-to-end; the
+WP-43 full-bridge wall is closed for every leaf library the rewrite has
+ported — what remains of Finding C is `platform-nix.c` sleep
+(P1-06.2/.3), a bounded, owned recipe (full obs-ffi bridge for that file),
+not a port gap.
 
 **D. Verification-scope findings (P1-09.4, P1-20.3, P1-24.3).** P1-09.4:
 the P0-18 corpus holds no config files, so the byte-identical round trip
@@ -476,7 +480,7 @@ one by one against run 46130478940 (2026-11-28):
    reference build does not run on macOS/Windows in CI (P1-32.2, named
    gap).
 1. **Rust-backed util/math/data/signal — MET for util/math/signal/data.**
-   The swap build replaces 39 C files (all math,
+   The swap build replaces 40 C files (all math,
    all signal, the util set, 4 shared helpers) with the Rust staticlib —
    swap conformance 534 ok and the ABI trace byte-identical (Linux).
    `config-file.c` and `obs-properties.c` joined the swap set 2026-12-07

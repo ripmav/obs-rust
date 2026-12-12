@@ -218,6 +218,9 @@ pub fn os_get_free_disk_space(dir: Option<&CStr>) -> u64 {
     info.f_frsize as u64 * info.f_bavail as u64
 }
 
+// `os_get_path_extension` moved to the cross-platform `os_str` module
+// (P1-07.4 CI fix round 4 — the scan is pure C; this module is `cfg(unix)`).
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -7,9 +7,13 @@
 //! MUST match that behaviour — it is deliberately not strict UTF-8.
 //!
 //! Negative wchar values are unreachable through the `u32` API; the C ABI
-//! shim (`i32` `wchar_t`) must check the sign before delegating
-//! (S-023-R15c). The locale `os_mbs_*` conversions stay in the C shim
-//! (S-023-R22, current locale).
+//! shim checks the sign before delegating (S-023-R15c) — since the
+//! P1-07.4 bug-fix round that check lives in the crate's
+//! `os_wcs_to_utf8`/`os_wcs_to_utf8_ptr` (they ARE the C shim's wide
+//! input for the platform.c surface; a `u32 >= 0x8000_0000` unit is the
+//! signed-negative `wchar_t` of an x86_64 C caller). The locale
+//! `os_mbs_*` conversions (P1-07.4) use the C library's
+//! `mbstowcs`/`wcstombs` of the current locale (S-023-R22).
 
 /// S-023 §3.1: decode/encode flags.
 pub const UTF8_IGNORE_ERROR: u32 = 0x01;
@@ -278,12 +282,32 @@ pub fn os_utf8_to_wcs(input: &[u8], len: Option<usize>, dst: Option<&mut [u32]>)
 
 /// S-023-R19 (`os_wcs_to_utf8`): mirror of R18. The converter gets
 /// `dst_size - 1` bytes (no D-1 here); a result needing `dst_size` or more
-/// bytes yields the empty string and 0.
+/// bytes yields the empty string and 0. R15c: a unit `>= 0x8000_0000` is a
+/// negative `wchar_t` (the x86_64 C shape — the `u32` API cannot produce
+/// one itself); the C reference rejects it (`*w < 0` -> 0, utf8.c) before
+/// encoding, so the crate rejects it here too (the C shim's own check
+/// would be redundant — this function IS the shim's wide input).
 pub fn os_wcs_to_utf8(input: &[u32], len: Option<usize>, dst: Option<&mut [u8]>) -> usize {
     let in_len = match len {
         None | Some(0) => None,
         Some(n) => Some(n),
     };
+    let mut lim = in_len.unwrap_or(input.len()).min(input.len());
+    // R15c window: None mode stops at the first terminator — exactly the
+    // encoder's own window (and C's `wcslen`); units past the NUL are
+    // never scanned, even a negative one.
+    if in_len.is_none()
+        && let Some(p) = input[..lim].iter().position(|&v| v == 0)
+    {
+        lim = p;
+    }
+    if input[..lim].iter().any(|&v| v >> 31 != 0) {
+        match dst {
+            Some(d) if !d.is_empty() => d[0] = 0,
+            _ => {}
+        }
+        return 0;
+    }
     match dst {
         None => wchar_to_utf8(input, in_len, 0, None),
         Some(dst) => {
@@ -328,6 +352,19 @@ pub fn os_wcs_to_utf8_ptr(input: &[u32], len: Option<usize>) -> Vec<u8> {
         None | Some(0) => None,
         Some(n) => Some(n),
     };
+    // R15c (see `os_wcs_to_utf8`): a negative `wchar_t` is an error ->
+    // the 1-unit empty string (the C x86_64 result the vectors pin).
+    let mut lim = in_len.unwrap_or(input.len()).min(input.len());
+    // R15c window: None mode stops at the first terminator (see
+    // `os_wcs_to_utf8`).
+    if in_len.is_none()
+        && let Some(p) = input[..lim].iter().position(|&v| v == 0)
+    {
+        lim = p;
+    }
+    if input[..lim].iter().any(|&v| v >> 31 != 0) {
+        return vec![0];
+    }
     let size = wchar_to_utf8(input, in_len, 0, None);
     let mut buf = vec![0u8; size + 1];
     let n = if size > 0 {
@@ -337,6 +374,243 @@ pub fn os_wcs_to_utf8_ptr(input: &[u32], len: Option<usize>) -> Vec<u8> {
     };
     buf.truncate(n + 1);
     buf
+}
+
+// The C library `mbstowcs` (the libc crate declares no target's
+// `mbstowcs` — a direct FFI declaration, the house platform-tier class;
+// unix `wchar_t` is the 32-bit `c_int`, matching the `u32` wide form).
+#[cfg(unix)]
+unsafe extern "C" {
+    fn mbstowcs(
+        dest: *mut libc::wchar_t,
+        source: *const libc::c_char,
+        n: libc::size_t,
+    ) -> libc::size_t;
+}
+
+/// S-023-R22 (`os_mbs_to_wcs`): the C library's `mbstowcs` of the current
+/// locale; the `len` argument of the C signature is **ignored** (Q-14 —
+/// the conversion always runs to the terminator). `dst`: `None` = sizing
+/// (the count `mbstowcs(NULL, str, 0)` reports); `Some` = writing with a
+/// NUL terminator. As in [`os_utf8_to_wcs`], D-1 is fixed: a buffer too
+/// small for the text is a failure (empty string, 0), never the
+/// reference's one-unit overflow; invalid/unrepresentable input (D-6)
+/// yields 0. In a UTF-8 locale this is the identity on valid UTF-8; the
+/// conformance suite runs in the "C" locale with ASCII data only.
+#[must_use]
+pub fn os_mbs_to_wcs(input: &[u8], dst: Option<&mut [u32]>) -> usize {
+    match dst {
+        None => mbs_to_wcs_buf(input, None),
+        Some(dst) => {
+            if dst.is_empty() {
+                return 0;
+            }
+            if dst.len() == 1 {
+                dst[0] = 0;
+                return 0;
+            }
+            let needed = mbs_to_wcs_buf(input, None);
+            if needed == 0 || needed >= dst.len() {
+                dst[0] = 0; // invalid input (D-6) / D-1 fix
+                return 0;
+            }
+            let n = mbs_to_wcs_buf(input, Some(dst));
+            dst[n] = 0;
+            n
+        }
+    }
+}
+
+/// S-023-R22 (`os_wcs_to_mbs`): the mirror — the C library's `wcstombs`
+/// of the current locale; the `len` argument is ignored (Q-14). Buffer
+/// rules as [`os_mbs_to_wcs`]. On Windows the C reference's `wchar_t` is
+/// 16-bit: the `u32` input narrows to the low 16 bits per unit (the
+/// `to_wide` precedent, os_fs.rs) before `wcstombs`.
+#[must_use]
+pub fn os_wcs_to_mbs(input: &[u32], dst: Option<&mut [u8]>) -> usize {
+    match dst {
+        None => wcs_to_mbs_buf(input, None),
+        Some(dst) => {
+            if dst.is_empty() {
+                return 0;
+            }
+            if dst.len() == 1 {
+                dst[0] = 0;
+                return 0;
+            }
+            let needed = wcs_to_mbs_buf(input, None);
+            if needed == 0 || needed >= dst.len() {
+                dst[0] = 0; // invalid input (D-6) / D-1 fix
+                return 0;
+            }
+            let n = wcs_to_mbs_buf(input, Some(dst));
+            dst[n] = 0;
+            n
+        }
+    }
+}
+
+/// The `mbstowcs` core (sizing: `dst = None`; writing: `Some(buf)` with
+/// `buf.len()` units of room including the terminator slot).
+#[cfg(unix)]
+fn mbs_to_wcs_buf(input: &[u8], dst: Option<&mut [u32]>) -> usize {
+    // SAFETY: `input` is a live NUL-terminated byte string for the call
+    // (the C contract — the bridge scans the C string); the sizing call
+    // passes a NULL dest with n=0 (the glibc sizing convention).
+    let sizing = unsafe { mbstowcs(std::ptr::null_mut(), input.as_ptr().cast(), 0) };
+    if sizing == usize::MAX {
+        return 0; // D-6: invalid/unrepresentable input
+    }
+    match dst {
+        None => sizing,
+        Some(dst) => {
+            // SAFETY: the caller sized the buffer for this conversion (the
+            // buffer form checks `needed < dst.len()` first) and `dst` has
+            // room for `sizing + 1` units.
+            let n = unsafe { mbstowcs(dst.as_mut_ptr().cast(), input.as_ptr().cast(), dst.len()) };
+            if n == usize::MAX { 0 } else { n }
+        }
+    }
+}
+
+/// The `mbstowcs` core, Windows (the CRT takes 16-bit `wchar_t`; the
+/// libc crate does not declare it — `winapi` does).
+#[cfg(windows)]
+fn mbs_to_wcs_buf(input: &[u8], dst: Option<&mut [u32]>) -> usize {
+    use crate::winapi;
+    // SAFETY: `input` is a live NUL-terminated byte string for the call
+    // (the C contract); the sizing call passes a NULL dest with n=0.
+    let sizing = unsafe { winapi::mbstowcs(std::ptr::null_mut(), input.as_ptr().cast(), 0) };
+    if sizing == usize::MAX {
+        return 0;
+    }
+    match dst {
+        None => sizing,
+        Some(dst) => {
+            // SAFETY: `buf` is `sizing + 1` units of 16-bit storage (the
+            // buffer form sizes for it); the CRT writes at most that.
+            let mut buf = vec![0u16; sizing + 1];
+            let n = unsafe { winapi::mbstowcs(buf.as_mut_ptr(), input.as_ptr().cast(), buf.len()) };
+            if n == usize::MAX {
+                return 0;
+            }
+            for (o, slot) in dst.iter_mut().enumerate().take(n) {
+                *slot = buf[o] as u32;
+            }
+            n
+        }
+    }
+}
+
+/// The `wcstombs` core (sizing: `dst = None`; writing: `Some(buf)`).
+#[cfg(unix)]
+fn wcs_to_mbs_buf(input: &[u32], dst: Option<&mut [u8]>) -> usize {
+    // SAFETY: `input` is a live NUL-terminated code-point string (the C
+    // contract — the bridge scans the C string); `libc::wchar_t` is 32-bit
+    // on unix, so the u32 storage is the C `wchar_t` storage.
+    let sizing = unsafe { libc::wcstombs(std::ptr::null_mut(), input.as_ptr().cast(), 0) };
+    if sizing == usize::MAX {
+        return 0; // D-6: unrepresentable input
+    }
+    match dst {
+        None => sizing,
+        Some(dst) => {
+            // SAFETY: the caller sized the buffer for this conversion (the
+            // buffer form checks `needed < dst.len()` first).
+            let n = unsafe {
+                libc::wcstombs(dst.as_mut_ptr().cast(), input.as_ptr().cast(), dst.len())
+            };
+            if n == usize::MAX { 0 } else { n }
+        }
+    }
+}
+
+/// The `wcstombs` core, Windows (the CRT takes 16-bit `wchar_t`; the u32
+/// input narrows to the low 16 bits per unit — the `to_wide` precedent).
+#[cfg(windows)]
+fn wcs_to_mbs_buf(input: &[u32], dst: Option<&mut [u8]>) -> usize {
+    // SAFETY: `buf` holds the input narrowed to 16-bit units plus a
+    // terminator; `libc::wchar_t` is 16-bit on Windows.
+    let buf: Vec<u16> = input
+        .iter()
+        .map(|&cp| match char::from_u32(cp) {
+            Some(ch) => {
+                let mut b = [0u16; 2];
+                ch.encode_utf16(&mut b)[0]
+            }
+            None => cp as u16,
+        })
+        .chain(std::iter::once(0))
+        .collect();
+    let sizing = unsafe { libc::wcstombs(std::ptr::null_mut(), buf.as_ptr(), 0) };
+    if sizing == usize::MAX {
+        return 0;
+    }
+    match dst {
+        None => sizing,
+        Some(dst) => {
+            // SAFETY: the caller sized the buffer for this conversion (the
+            // buffer form checks `needed < dst.len()` first).
+            let n = unsafe { libc::wcstombs(dst.as_mut_ptr().cast(), buf.as_ptr(), dst.len()) };
+            if n == usize::MAX { 0 } else { n }
+        }
+    }
+}
+
+/// S-023-R20/R21 ptr forms (P1-07.4): `os_mbs_to_wcs_ptr(str, &out)` —
+/// the NUL-terminated wide string the bridge returns through `bmalloc`
+/// (the crate side owns the Vec; `len` ignored, Q-14). NULL input is the
+/// bridge's job (C: `*out = NULL`, 0).
+#[must_use]
+pub fn os_mbs_to_wcs_ptr(input: &[u8]) -> Vec<u32> {
+    let size = os_mbs_to_wcs(input, None);
+    let mut buf = vec![0u32; size + 1];
+    // The write form needs the FULL buffer (the D-1 check rejects a
+    // buffer too small for the text; the terminator slot is part of it).
+    let n = if size > 0 {
+        os_mbs_to_wcs(input, Some(&mut buf))
+    } else {
+        0
+    };
+    buf.truncate(n + 1);
+    buf
+}
+
+/// S-023-R20/R21 ptr form: `os_wcs_to_mbs_ptr(str, &out)` — the
+/// NUL-terminated multibyte string (`len` ignored, Q-14).
+#[must_use]
+pub fn os_wcs_to_mbs_ptr(input: &[u32]) -> Vec<u8> {
+    let size = os_wcs_to_mbs(input, None);
+    let mut buf = vec![0u8; size + 1];
+    // The write form needs the FULL buffer (the D-1 check; see above).
+    let n = if size > 0 {
+        os_wcs_to_mbs(input, Some(&mut buf))
+    } else {
+        0
+    };
+    buf.truncate(n + 1);
+    buf
+}
+
+/// S-023-R21 (`os_utf8_to_mbs_ptr`): UTF-8 → wide (R20, `len` selects the
+/// input bytes of this first step; `len == 0`/`None` = whole string) →
+/// multibyte (`os_wcs_to_mbs_ptr`, `len` ignored — Q-14). An embedded `00`
+/// in the input is an ordinary character in the wide string (R02) but
+/// ends the second step there (a `0` code point is the C terminator).
+#[must_use]
+pub fn os_utf8_to_mbs_ptr(input: &[u8], len: Option<usize>) -> Vec<u8> {
+    let wide = os_utf8_to_wcs_ptr(input, len);
+    os_wcs_to_mbs_ptr(&wide)
+}
+
+/// S-023-R21 mirror (`os_mbs_to_utf8_ptr`): multibyte → wide → UTF-8.
+/// The C `len` is **ignored end to end** (the first step, `os_mbs_to_wcs`,
+/// ignores it — Q-14: `os_mbs_to_utf8_ptr("hello", 3)` converts `"hello"`);
+/// the parameter exists for C-signature parity at the bridge.
+#[must_use]
+pub fn os_mbs_to_utf8_ptr(input: &[u8], _len: Option<usize>) -> Vec<u8> {
+    let wide = os_mbs_to_wcs_ptr(input);
+    os_wcs_to_utf8_ptr(&wide, None)
 }
 
 /// Strip a leading UTF-8 BOM (`EF BB BF`) from `b` — the C Windows
@@ -770,6 +1044,17 @@ mod tests {
         // R19: terminator mode.
         assert_eq!(os_wcs_to_utf8(&[0x41, 0, 0x42], None, Some(&mut dst)), 1);
         assert_eq!(&dst[..2], b"A\0");
+        // R15c window: None mode stops at the terminator — a negative unit
+        // past the NUL is never scanned (the encoder's own window; C's
+        // `wcslen` agrees).
+        assert_eq!(
+            os_wcs_to_utf8(&[0x61, 0, 0xFFFF_FFFF], None, Some(&mut dst)),
+            1
+        );
+        assert_eq!(&dst[..2], b"a\0");
+        assert_eq!(os_wcs_to_utf8(&[0x61, 0, 0x8000_0000], None, None), 1);
+        assert_eq!(os_wcs_to_utf8(&[0, 0xFFFF_FFFF], None, Some(&mut dst)), 0);
+        assert_eq!(dst[0], 0);
         // R19: sizing form.
         assert_eq!(os_wcs_to_utf8(&[0x41, 0x10000], None, None), 5);
         assert_eq!(os_wcs_to_utf8(&[0xD800], None, None), 0);
@@ -789,6 +1074,12 @@ mod tests {
         // R20: invalid input -> the empty string, not NULL.
         assert_eq!(os_utf8_to_wcs_ptr(b"\xED\xA0\x80", None), vec![0]);
         assert_eq!(os_wcs_to_utf8_ptr(&[0xD800], None), vec![0]);
+        // R15c window (ODD L106 round 2): the ptr form stops at the first
+        // NUL like the buffer form — past-NUL units are not scanned.
+        assert_eq!(
+            os_wcs_to_utf8_ptr(&[0x61, 0, 0xFFFF_FFFF], None),
+            b"a\0".to_vec()
+        );
         // R20: empty input -> the empty string.
         assert_eq!(os_utf8_to_wcs_ptr(b"", None), vec![0]);
         assert_eq!(os_wcs_to_utf8_ptr(&[], None), vec![0]);

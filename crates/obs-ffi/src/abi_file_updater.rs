@@ -142,18 +142,17 @@ unsafe extern "C" {
     fn curl_slist_free_all(list: *mut c_void);
 
     // The platform file API (the conformance runner links in-memory fakes;
-    // production links libobs).
+    // production links libobs). Since P1-07.4 the staticlib also provides
+    // the quick-write symbol itself (abi_platform_c, platform.c in the swap
+    // set) — the call goes through the `obs_cplatform::obs_ffi_platc_*`
+    // forwarder (rustc binds an extern reference to a same-crate no_mangle
+    // definition at codegen time, which would bypass the runner's fake at
+    // the final link).
     fn os_mkdir(path: *const c_char) -> c_int;
     fn os_rmdir(path: *const c_char) -> c_int;
     fn os_copyfile(input: *const c_char, output: *const c_char) -> c_int;
     fn os_unlink(path: *const c_char) -> c_int;
     fn os_rename(from: *const c_char, to: *const c_char) -> c_int;
-    fn os_quick_write_utf8_file(
-        path: *const c_char,
-        data: *const c_char,
-        len: usize,
-        marker: bool,
-    ) -> bool;
 
     // base-logging.c.
     fn blog(level: c_int, format: *const c_char, ...) -> c_int;
@@ -544,7 +543,7 @@ fn write_file_data(info: *mut update_info, base_path: *const c_char, file: *cons
     // SAFETY: file_data holds at least the NUL terminator appended by
     // do_http_request (num >= 1); the (fake) file API traces the write.
     unsafe {
-        os_quick_write_utf8_file(
+        obs_cplatform::obs_ffi_platc_quick_write_utf8_file(
             full_path,
             (*info).file_data.array as *const c_char,
             (*info).file_data.num - 1,
@@ -1237,52 +1236,12 @@ mod test_standin {
         -1
     }
 
-    // The platform file API's write side (the abi_data bridge's
-    // obs_data_save_json and the file-updater's write_file_data call it):
-    // the conformance runners link their own providers (the helpers
-    // runner's tracing fake, the obsdata stubs' real writer); the unit
-    // tests write real temp files through the crate's Rust writer — the
-    // same create/truncate + BOM-marker semantics as the C platform API.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn os_quick_write_utf8_file(
-        path: *const c_char,
-        data: *const c_char,
-        len: usize,
-        marker: bool,
-    ) -> bool {
-        // SAFETY: path is a live NUL-terminated C string (the platform API's contract).
-        let path = unsafe { CStr::from_ptr(path) }
-            .to_string_lossy()
-            .into_owned();
-        let bytes = if data.is_null() {
-            &[][..]
-        } else {
-            // SAFETY: data/len a live buffer (the platform API's contract).
-            unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) }
-        };
-        obs_data::io::os_quick_write_utf8_file(&path, bytes, marker)
-    }
-
-    // The platform file API's read side (the abi_data bridge's
-    // obs_data_create_from_json_file calls it): the conformance runners
-    // link their own providers (the helpers runner's tracing fake, the
-    // obsdata stubs' real reader); the unit tests read real temp files
-    // through the crate's Rust reader — the same BOM-stripped,
-    // empty-is-NULL semantics as the C platform API.
-    #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn os_quick_read_utf8_file(path: *const c_char) -> *mut c_char {
-        // SAFETY: path is a live NUL-terminated C string (the platform API's contract).
-        let path = unsafe { CStr::from_ptr(path) }
-            .to_string_lossy()
-            .into_owned();
-        match obs_data::io::os_quick_read_utf8_file_bytes(&path) {
-            None => ptr::null_mut(),
-            Some(bytes) => {
-                // SAFETY: a fresh bmem allocation; the caller frees it with bfree.
-                unsafe { bstrdup_bytes(&bytes) }
-            }
-        }
-    }
+    // The platform file API's quick read/write stand-ins are gone since
+    // P1-07.4: the production bridge (abi_platform_c — platform.c in the
+    // swap set) provides `os_quick_read_utf8_file` /
+    // `os_quick_write_utf8_file` for the test build as well (the same
+    // create/truncate + BOM-marker semantics through the C platform FILE*
+    // contract), and the conformance runners link their own providers.
 
     #[cfg(windows)]
     #[unsafe(no_mangle)]

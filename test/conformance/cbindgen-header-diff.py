@@ -28,7 +28,7 @@ The diff compares FUNCTION DECLARATIONS ONLY. Intentionally out of scope:
   `struct dbus_sleep_info`, `struct portal_inhibit_info` (aliased below).
 
 Reference declarations in scope (the exact set the bridge must provide,
-539 in total):
+568 in total):
   util/bmem.h                   6  EXPORT (WP-43, P1-01.3)
   util/text-lookup.h             4  EXPORT
   util/threading.h              14 EXPORT + the two pthread_mutex_init_* static inlines
@@ -36,6 +36,8 @@ Reference declarations in scope (the exact set the bridge must provide,
   util/cf-lexer.h                9 EXPORT
   util/cf-parser.h               2 EXPORT
   util/platform-nix.c            6 extern dbus_/portal_inhibit* declarations
+  util/platform.h               29 EXPORT (WP-43, P1-07.4 — the name-filtered
+                                  platform.c set; os_stat is Windows-only)
   util/bitstream.h               4  EXPORT (bitstream_reader_read_bit has no
                                   declaration in any C header — excluded)
   util/array-serializer.h        3  EXPORT
@@ -165,6 +167,11 @@ ALIASES = {
     "dstr": "Dstr",
     "strref": "StrRef",
     "wchar_t": "uint32_t",
+    # WP-43 (P1-07.4): the C `FILE *` (the bridge types it as void*) and
+    # the `struct timespec` of os_nstime_to_timespec (the bridge mirror is
+    # repr(C) `Ctimespec`).
+    "FILE": "void",
+    "timespec": "structCtimespec",
     # WP-43 (P1-11.4): the process-pipe handles. The args struct is the
     # bridge's repr(C) mirror of C's `struct os_process_args`.
     "os_process_pipe_t": "ProcessPipe",
@@ -246,6 +253,9 @@ REFS = [
     ("libobs/util/cf-lexer.h", ("export",)),
     ("libobs/util/cf-parser.h", ("export",)),
     ("libobs/util/platform-nix.c", ("extern",)),
+    # WP-43 (P1-07.4): the platform.c file-API/conversion surface (the
+    # name-filtered EXPORT set above — 29 symbols).
+    ("libobs/util/platform.h", ("platform-export",)),
     ("libobs/util/bitstream.h", ("export",)),
     ("libobs/util/array-serializer.h", ("export",)),
     ("libobs/util/file-serializer.h", ("export",)),
@@ -359,6 +369,27 @@ PIPE_NAMES = {
 # The hotkey name-map exports (WP-43, P1-28.4).
 HOTKEY_EXPORT_NAMES = {"obs_key_to_name", "obs_key_from_name"}
 HOTKEY_INTERNAL_NAMES = {"obs_hotkey_name_map_free"}
+
+# The platform.c exports the bridge provides (WP-43, P1-07.4): the 29
+# Linux-scope symbols of util/platform.c. `os_stat` is out of scope — the
+# C reference declares it only under `#ifdef _WIN32` (on unix the header
+# `#define`s it to `stat`); the bridge provides its Windows half under
+# cfg(windows) (the Windows platform phase lands the rest). The other
+# platform.h EXPORTs belong to the platform family's other C modules
+# (platform-nix.c / platform-windows.c / platform-darwin.c — the sleep
+# family, P1-06, and `os_get_free_space`), not to platform.c.
+PLATFORM_C_NAMES = {
+    "os_wfopen", "os_fopen", "os_fgetsize", "os_fseeki64", "os_ftelli64",
+    "os_fread_mbs", "os_fread_utf8", "os_quick_read_mbs_file",
+    "os_quick_read_utf8_file", "os_quick_write_mbs_file",
+    "os_quick_write_utf8_file", "os_quick_write_utf8_file_safe",
+    "os_get_file_size", "os_mbs_to_wcs", "os_utf8_to_wcs", "os_wcs_to_mbs",
+    "os_wcs_to_utf8", "os_mbs_to_wcs_ptr", "os_utf8_to_wcs_ptr",
+    "os_wcs_to_mbs_ptr", "os_wcs_to_utf8_ptr", "os_utf8_to_mbs_ptr",
+    "os_mbs_to_utf8_ptr", "os_strtod", "os_dtostr", "os_mkdirs",
+    "os_get_path_extension", "os_generate_formatted_filename",
+    "os_nstime_to_timespec",
+}
 
 TOK = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\*+")
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -568,6 +599,8 @@ def extract_c(text, patterns, where):
                 continue
             if p == "hotkey-export" and name not in HOTKEY_EXPORT_NAMES:
                 continue
+            if p == "platform-export" and name not in PLATFORM_C_NAMES:
+                continue
             if p == "hotkey-internal" and name not in HOTKEY_INTERNAL_NAMES:
                 continue
             if name in decls:
@@ -591,6 +624,10 @@ RX = {
     "dstr-export": re.compile(r"\bEXPORT\b(.*?)\)\s*(?:OBS_DEPRECATED\s*)?[;{]"),
     "pipe-export": re.compile(r"\bEXPORT\b(.*?)\)\s*(?:OBS_DEPRECATED\s*)?[;{]"),
     "hotkey-export": re.compile(r"\bEXPORT\b(.*?)\)\s*(?:OBS_DEPRECATED\s*)?[;{]"),
+    # WP-43 (P1-07.4): the same EXPORT shape, name-filtered to the
+    # platform.c symbols (platform.h is the platform family's shared
+    # header — the other modules' exports stay out of this scope).
+    "platform-export": re.compile(r"\bEXPORT\b(.*?)\)\s*(?:OBS_DEPRECATED\s*)?[;{]"),
     # The plain (non-EXPORT) declaration of obs-internal.h, name-filtered.
     "hotkey-internal": re.compile(
         r"(?:^|(?<=[;{}]))\s*[{};]*\s*"

@@ -9,19 +9,19 @@
 #   LIBOBS=... OUT=... bash build.sh c     # all-C build (OBS_ENABLE_RUST "OFF")
 #   LIBOBS=... OUT=... bash build.sh rust  # Rust-staticlib swap build
 #                                          # (OBS_ENABLE_RUST "ON"): the
-#                                          # 39-file swap set of the OBS_ENABLE_RUST
+#                                          # 40-file swap set of the OBS_ENABLE_RUST
 #                                          # CMake patch — of those, exactly the
-#                                          # 33 files this mini build compiles
+#                                          # 34 files this mini build compiles
 #                                          # are dropped and
 #                                          # target/release/libobs_ffi.a is linked
 #
-# The 33 dropped files (kept in sync with the apply_swap pattern of
-# test/conformance/run.sh; the other 6 of the 39 — platform-nix-dbus/portal
+# The 34 dropped files (kept in sync with the apply_swap pattern of
+# test/conformance/run.sh; the other 6 of the 40 — platform-nix-dbus/portal
 # and shared/{opts-parser,bpm,happy-eyeballs,file-updater} — are not
 # compiled by the mini build): the 21 C-mode-only swap files (the swap[]
-# array below) plus the 12 recipe-bridge files that are listed in util/core
+# array below) plus the 13 recipe-bridge files that are listed in util/core
 # and dropped from the link in rust mode:
-#   util/{dstr,crc32,pipe-posix,task,config-file}.c
+#   util/{dstr,crc32,pipe-posix,task,config-file,platform}.c
 #   callback/{calldata,decl,signal,proc}.c
 #   obs-hotkey-name-map.c, obs-properties.c (P1-27.6), obs-data.c (P1-25.6)
 # The 21 C-mode-only swap files:
@@ -153,10 +153,11 @@ if [ "$mode" = rust ]; then
 	# The WP-43 recipe-bridge files are listed in util/core above (the C
 	# build compiles them); in rust mode the staticlib provides them, so
 	# drop them from the link (obs-properties.c since P1-27.6,
-	# config-file.c since P1-09.5, obs-data.c since P1-25.6).
+	# config-file.c since P1-09.5, obs-data.c since P1-25.6, platform.c
+	# since P1-07.4).
 	util_rust=()
 	for f in "${util[@]}"; do
-		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c | config-file.c) ;; *) util_rust+=("$f") ;; esac
+		case "${f##*/}" in dstr.c | crc32.c | pipe-posix.c | task.c | config-file.c | platform.c) ;; *) util_rust+=("$f") ;; esac
 	done
 	core_rust=()
 	for f in "${core[@]}"; do

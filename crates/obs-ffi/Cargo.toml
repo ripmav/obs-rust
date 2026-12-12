@@ -23,6 +23,7 @@ cbindgen = "0.29.4"
 
 [dependencies]
 log = "0.4"
+obs-cplatform = { path = "../obs-cplatform" }
 obs-hotkey-names = { path = "../obs-hotkey-names" }
 obs-math = { path = "../obs-math" }
 obs-signal = { path = "../obs-signal" }

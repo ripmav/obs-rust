@@ -1,0 +1,23 @@
+[package]
+name = "obs-cplatform"
+description = "C ABI forwarders of the platform.c surface the obs-ffi bridges import (P1-07.4)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# No lib-test target: the crate has no tests of its own (it is link-time
+# plumbing, exercised through the obs-ffi tests and the conformance builds),
+# and MSVC does not dead-strip the unreferenced `#[no_mangle]` forwarders the
+# way the ELF backends do — the lib-test binary would keep their five C
+# extern references (os_fopen, os_fread_utf8, os_nstime_to_timespec,
+# os_quick_read_utf8_file, os_quick_write_utf8_file) unresolved → LNK2019 on
+# windows-latest (CI run 48584744467; the abi_bpm test_standin precedent —
+# there the crate HAS tests, so stand-ins; here the target is pure overhead).
+test = false
+
+[dependencies]

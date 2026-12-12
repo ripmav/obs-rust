@@ -137,8 +137,12 @@ pub fn os_wfopen(wide: &[u32], mode: &CStr) -> *mut c_void {
 /// WinAPI, as in C. The C Windows reference's own handling of 5/6-byte
 /// input (`MultiByteToWideChar`, S-023-R23 "informative") is unverified
 /// here (no MSVC host, no vector pins it — WP-30 bug audit S1(b)).
+/// `pub`: the obs-ffi `abi_platform_c` `os_stat` reuses it (the
+/// P1-07.4 bug-fix round — the bridge must not re-implement the narrowing
+/// with a wrong rule); `pub(crate)` would not cross the crate boundary
+/// (E0603 in obs-ffi).
 #[cfg(windows)]
-fn to_wide(cps: &[u32]) -> Vec<u16> {
+pub fn to_wide(cps: &[u32]) -> Vec<u16> {
     let mut out = Vec::with_capacity(cps.len() * 2);
     for &cp in cps {
         match char::from_u32(cp) {
@@ -167,6 +171,23 @@ fn cstr_to_wide(c: &CStr) -> Vec<u16> {
         crate::utf8::strip_utf8_bom(c.to_bytes()),
         None,
     ))
+}
+
+/// C's `os_utf8_to_wcs_ptr` on a `&Path` (the Windows `os_safe_replace`
+/// takes paths where the C reference takes UTF-8 `const char *`):
+/// NUL-terminated UTF-16 out. On Windows the `OsStr` representation is
+/// WTF-8 (UTF-8-compatible), so `encode_wide` is the direct
+/// platform-representation conversion — the same UTF-16 the C reference's
+/// `os_utf8_to_wcs_ptr` produces for the same bytes (an unpaired surrogate
+/// fails in the WinAPI here, as the C converter's empty result fails
+/// there).
+#[cfg(windows)]
+fn path_to_wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 /// S-023-R70 `os_mkdir(path)`: unix — `mkdir(path, 0755)` (before umask).
@@ -401,24 +422,339 @@ pub fn os_copyfile(in_path: &CStr, out_path: &CStr) -> i32 {
     }
 }
 
-/// S-023-R61 `os_safe_replace(target, from, backup)` (POSIX): if
-/// `backup` is given and `target` exists (`os_file_exists`), rename
-/// target -> backup (failure -> -1); then rename from -> target
+/// S-023-R61 `os_safe_replace(target, from, backup)`. **Unix** (the POSIX
+/// chain): if `backup` is given and `target` exists (`os_file_exists`),
+/// rename target -> backup (failure -> -1); then rename from -> target
 /// (0 or -1). **No rollback**: when the second rename fails, the target
 /// has already been moved to the backup (Q-9). An empty backup path is
 /// used as a path (the rename fails -> -1 if the target exists).
 /// `rename` replaces an existing file target atomically.
+/// **Windows** (the C reference, platform-windows.c:751 — S-023 §Windows:
+/// "rename replace semantics and `os_safe_replace` use
+/// `MoveFileEx`/`ReplaceFile`"): `ReplaceFileW` is the primary path (the
+/// backup is handled natively — NOT a separate target->backup rename);
+/// on `ERROR_FILE_NOT_FOUND` (the target does not exist) it falls back to
+/// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`. The post-failure backup/
+/// target state is `ReplaceFileW`-internal — the C reference does not pin
+/// it either (its fallback only special-cases `ERROR_FILE_NOT_FOUND`), so
+/// the Q-9 no-rollback quirk is a POSIX-only contract here.
 pub fn os_safe_replace(target: &Path, from: &Path, backup: Option<&Path>) -> i32 {
-    if let Some(backup) = backup
-        && os_file_exists(target)
-        && fs::rename(target, backup).is_err()
+    #[cfg(unix)]
     {
+        if let Some(backup) = backup
+            && os_file_exists(target)
+            && fs::rename(target, backup).is_err()
+        {
+            return -1;
+        }
+        match fs::rename(from, target) {
+            Ok(()) => 0,
+            Err(_) => -1,
+        }
+    }
+    #[cfg(windows)]
+    {
+        // C (platform-windows.c:751): ReplaceFileW(wtarget, wfrom,
+        // wbackup, 0, NULL, NULL) primary; MoveFileExW(wfrom, wtarget,
+        // MOVEFILE_REPLACE_EXISTING) on ERROR_FILE_NOT_FOUND.
+        use crate::winapi;
+        let wtarget = path_to_wide(target);
+        let wfrom = path_to_wide(from);
+        let wbackup = backup.map(path_to_wide);
+        // SAFETY: all three are NUL-terminated UTF-16 paths for the call;
+        // the two reserved arguments are NULL (the C reference passes
+        // NULL, NULL).
+        if unsafe {
+            winapi::ReplaceFileW(
+                wtarget.as_ptr(),
+                wfrom.as_ptr(),
+                wbackup.as_ref().map_or(std::ptr::null(), |b| b.as_ptr()),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } != 0
+        {
+            return 0;
+        }
+        // SAFETY: `ReplaceFileW` failed on this thread immediately before.
+        if unsafe { winapi::GetLastError() } == winapi::ERROR_FILE_NOT_FOUND {
+            // SAFETY: both are NUL-terminated UTF-16 paths for the call.
+            if unsafe {
+                winapi::MoveFileExW(
+                    wfrom.as_ptr(),
+                    wtarget.as_ptr(),
+                    winapi::MOVEFILE_REPLACE_EXISTING,
+                )
+            } != 0
+            {
+                0
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// P1-07.4 (platform.c FILE* tier): S-023 R52–R60 — the whole-file read/write
+// family. The C reference routes everything through the C platform file API
+// (`os_fopen` + the stdio calls); the port keeps that contract (the P1-25.6
+// f3dcaa6 lesson: the bridge must route file I/O the way the C does). The
+// C allocator tier (`bmalloc` results the callers `bfree`) is the bridge's
+// job — the crate side returns owned `Vec`s.
+// ---------------------------------------------------------------------------
+
+/// C `os_ftelli64(FILE *)` (platform.c): unix `ftello`, Windows `_ftelli64`
+/// (the C reference's `_MSC_VER` branch). The `FILE *` stays opaque
+/// (`c_void`) — the C shape for the caller.
+pub fn os_ftelli64(file: *mut c_void) -> i64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: `file` is a live C `FILE *` (the platform API's contract);
+        // `ftello` reads its position.
+        unsafe { libc::ftello(file.cast::<libc::FILE>()) as i64 }
+    }
+    #[cfg(windows)]
+    {
+        use crate::winapi;
+        // SAFETY: `file` is a live C `FILE *`; `_ftelli64` reads its position.
+        unsafe { winapi::_ftelli64(file) }
+    }
+}
+
+/// C `os_fseeki64(FILE *, int64_t, int)` (platform.c): unix `fseeko`,
+/// Windows `_fseeki64`. `0`/`-1` as in C.
+pub fn os_fseeki64(file: *mut c_void, offset: i64, origin: i32) -> i32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: `file` is a live C `FILE *`; `fseeko` moves its position.
+        unsafe { libc::fseeko(file.cast::<libc::FILE>(), offset as libc::off_t, origin) }
+    }
+    #[cfg(windows)]
+    {
+        use crate::winapi;
+        // SAFETY: `file` is a live C `FILE *`; `_fseeki64` moves its position.
+        unsafe { winapi::_fseeki64(file, offset, origin) }
+    }
+}
+
+/// C `os_fgetsize(FILE *)` (S-023 R53): the size of the open file (the
+/// position of the handle is restored). `fseek(END) == -1` -> -1; the
+/// `ftelli64` error is returned as -1. The C's errno-preservation side
+/// effect on the restore path is not reproduced (no contract consumer
+/// reads it — the conformance runner does not; documented).
+pub fn os_fgetsize(file: *mut c_void) -> i64 {
+    let cur = os_ftelli64(file);
+    // SAFETY-forwarded contract: `file` is a live C `FILE *`.
+    if os_fseeki64(file, 0, libc::SEEK_END) == -1 {
         return -1;
     }
-    match fs::rename(from, target) {
-        Ok(()) => 0,
-        Err(_) => -1,
+    let size = os_ftelli64(file);
+    // C: the restore's own failure only overwrites errno when the size
+    // read failed; neither outcome changes the return value.
+    let _ = os_fseeki64(file, cur, libc::SEEK_SET);
+    size
+}
+
+/// One `fread` of `buf.len()` bytes (size 1) from the open `FILE *` — the
+/// raw read the C reference's unchecked `fread`s make (the return values
+/// of the seek/BOM reads are ignored there; the port keeps the same shape
+/// and the callers below discard the results like C).
+fn fread_raw(file: *mut c_void, buf: &mut [u8]) -> usize {
+    // SAFETY: `file` is a live C `FILE *`; `buf` is valid storage; `fread`
+    // writes at most `buf.len()` bytes.
+    unsafe {
+        libc::fread(
+            buf.as_mut_ptr().cast::<c_void>(),
+            1,
+            buf.len(),
+            file.cast::<libc::FILE>(),
+        )
     }
+}
+
+/// One `fwrite` of `buf` as a single item (the C `fwrite(str, len, 1, f)`
+/// shape): `1` on success, `0` on failure.
+fn fwrite_raw(file: *mut c_void, buf: &[u8]) -> usize {
+    // SAFETY: `file` is a live C `FILE *`; `buf` is alive for the call.
+    unsafe {
+        libc::fwrite(
+            buf.as_ptr().cast::<c_void>(),
+            buf.len(),
+            1,
+            file.cast::<libc::FILE>(),
+        )
+    }
+}
+
+/// C `fclose(FILE *)` (the P1-07.4 family closes every handle it opens).
+pub fn os_fclose(file: *mut c_void) {
+    #[cfg(unix)]
+    {
+        // SAFETY: `file` is a live C `FILE *` from `os_fopen`.
+        unsafe { libc::fclose(file.cast::<libc::FILE>()) };
+    }
+    #[cfg(windows)]
+    {
+        use crate::winapi;
+        // SAFETY: `file` is a live C `FILE *` from `os_fopen`.
+        unsafe { winapi::fclose(file) };
+    }
+}
+
+/// C `os_fread_utf8(FILE *, char **pstr)` (S-023 R55, D-3): the whole
+/// file as raw bytes with one leading UTF-8 BOM removed; `None` when the
+/// file is empty or the read is short (C: `*pstr` stays NULL).
+/// **D-3 (documented defect, kept):** the C reference always returns 0
+/// (the length is never assigned — S-023 D-3); the bridge reproduces the
+/// 0, this port reports the bytes only.
+pub fn os_fread_utf8(file: *mut c_void) -> Option<Vec<u8>> {
+    // C: the two fseeks and the BOM fread are unchecked (quirk — kept).
+    let _ = os_fseeki64(file, 0, libc::SEEK_END);
+    let size = os_ftelli64(file) as usize;
+    if size == 0 {
+        return None;
+    }
+    let mut bom = [0u8; 3];
+    let _ = os_fseeki64(file, 0, libc::SEEK_SET);
+    let _ = fread_raw(file, &mut bom);
+    let offset = if bom == [0xEF, 0xBB, 0xBF] { 3 } else { 0 };
+    // C: `size -= offset` in size_t (wrapping).
+    let size = size.wrapping_sub(offset);
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    let _ = os_fseeki64(file, offset as i64, libc::SEEK_SET);
+    let n = fread_raw(file, &mut buf);
+    if n == 0 {
+        return None;
+    }
+    buf.truncate(n);
+    Some(buf)
+}
+
+/// C `os_fread_mbs(FILE *, char **pstr)` (S-023 R56): the whole file read
+/// as raw bytes, NUL-terminated, converted through the multibyte → wide →
+/// UTF-8 chain (`os_mbs_to_utf8_ptr` — `len` ignored, Q-14: a `00` inside
+/// the file ends the converted text); `None` when the file is empty or
+/// the read is short (C: `*pstr` stays NULL, 0).
+pub fn os_fread_mbs(file: *mut c_void) -> Option<Vec<u8>> {
+    // C: the fseeks are unchecked (quirk — kept).
+    let _ = os_fseeki64(file, 0, libc::SEEK_END);
+    let size = os_ftelli64(file) as usize;
+    if size == 0 {
+        return None;
+    }
+    let mut raw = vec![0u8; size];
+    let _ = os_fseeki64(file, 0, libc::SEEK_SET);
+    let n = fread_raw(file, &mut raw);
+    if n == 0 {
+        return None;
+    }
+    raw.truncate(n);
+    // C: `mbstr[size] = 0` — the C string the conversion runs over.
+    raw.push(0);
+    Some(crate::utf8::os_mbs_to_utf8_ptr(&raw, Some(n)))
+}
+
+/// C `os_get_file_size(const char *path)` (S-023 R59): the size of the
+/// file (opened `rb`); -1 when it cannot be opened.
+pub fn os_get_file_size(path: &CStr) -> i64 {
+    let f = os_fopen(path, c"rb");
+    if f.is_null() {
+        return -1;
+    }
+    let sz = os_fgetsize(f);
+    os_fclose(f);
+    sz
+}
+
+/// C `os_quick_read_utf8_file(const char *path)` (S-023 R57): the whole
+/// file as raw UTF-8 bytes (one leading BOM stripped); `None` when the
+/// file cannot be opened, is empty or BOM-only (the C `*pstr` NULL case —
+/// the bridge returns NULL to the caller).
+pub fn os_quick_read_utf8_file(path: &CStr) -> Option<Vec<u8>> {
+    let f = os_fopen(path, c"rb");
+    if f.is_null() {
+        return None;
+    }
+    let r = os_fread_utf8(f);
+    os_fclose(f);
+    r
+}
+
+/// C `os_quick_read_mbs_file(const char *path)` (S-023 R57): the multibyte
+/// mirror of [`os_quick_read_utf8_file`] (the conversion per R56/Q-14).
+pub fn os_quick_read_mbs_file(path: &CStr) -> Option<Vec<u8>> {
+    let f = os_fopen(path, c"rb");
+    if f.is_null() {
+        return None;
+    }
+    let r = os_fread_mbs(f);
+    os_fclose(f);
+    r
+}
+
+/// C `os_quick_write_utf8_file(path, str, len, marker)` (S-023 R58):
+/// create/truncate; `marker` prepends the UTF-8 BOM; the payload is
+/// written as one item. The final flush/close results are not checked
+/// (S-023 Q-13 — the C reference ignores them). `true` when the open and
+/// every write succeeded.
+pub fn os_quick_write_utf8_file(path: &CStr, data: &[u8], marker: bool) -> bool {
+    let f = os_fopen(path, c"wb");
+    if f.is_null() {
+        return false;
+    }
+    if marker && fwrite_raw(f, &[0xEF, 0xBB, 0xBF]) != 1 {
+        os_fclose(f);
+        return false;
+    }
+    if !data.is_empty() && fwrite_raw(f, data) != 1 {
+        os_fclose(f);
+        return false;
+    }
+    // SAFETY: `f` is a live C `FILE *`; the flush/close results are ignored (Q-13).
+    unsafe { libc::fflush(f.cast::<libc::FILE>()) };
+    os_fclose(f);
+    true
+}
+
+/// C `os_quick_write_mbs_file(path, str, len)` (S-023 R58): the UTF-8
+/// input is converted multibyte-first (`os_utf8_to_mbs_ptr`) and written
+/// as `mbs_len` items of one byte (the C `fwrite(mbs, 1, mbs_len, f)`
+/// shape — different from the UTF-8 variant's single item). `true` when
+/// the open succeeded (the C reference returns `true` even for an empty
+/// conversion — Q-13 class).
+pub fn os_quick_write_mbs_file(path: &CStr, data: &[u8]) -> bool {
+    let f = os_fopen(path, c"wb");
+    if f.is_null() {
+        return false;
+    }
+    let mbs = crate::utf8::os_utf8_to_mbs_ptr(data, None);
+    // The Vec carries the NUL terminator; the C `mbs_len` (the written
+    // length) does not — the empty conversion writes nothing (P1-07.4
+    // swap gate, vector 15).
+    let mbs_len = mbs.len().saturating_sub(1);
+    if mbs_len > 0 {
+        // SAFETY: `f` is a live C `FILE *`; `mbs` is alive for the call; the
+        // write result is ignored (the C reference ignores it too).
+        unsafe {
+            libc::fwrite(
+                mbs.as_ptr().cast::<c_void>(),
+                1,
+                mbs_len,
+                f.cast::<libc::FILE>(),
+            )
+        };
+    }
+    // SAFETY: `f` is a live C `FILE *`; the flush/close results are ignored (Q-13).
+    unsafe { libc::fflush(f.cast::<libc::FILE>()) };
+    os_fclose(f);
+    true
 }
 
 /// The platform log sink is process-global: every test that installs
@@ -441,6 +777,11 @@ mod tests {
     #[cfg(unix)]
     fn c(s: &str) -> std::ffi::CString {
         std::ffi::CString::new(s).unwrap()
+    }
+
+    #[cfg(windows)]
+    fn wc(p: &Path) -> std::ffi::CString {
+        std::ffi::CString::new(p.to_str().unwrap()).unwrap()
     }
 
     #[test]
@@ -510,13 +851,98 @@ mod tests {
         let backup = d.join("b");
         fs::write(&target, "old").unwrap();
         assert_eq!(os_safe_replace(&target, &from, Some(&backup)), -1);
-        assert_eq!(
-            fs::read_to_string(&backup).unwrap(),
-            "old",
-            "target was already moved to backup"
-        );
-        assert!(!os_file_exists(&target));
+        // The backup/target state after the failure is platform-specific:
+        // on unix (the POSIX chain) the target was already moved to the
+        // backup (Q-9, no rollback); on Windows the C reference routes
+        // through ReplaceFileW (platform-windows.c:751) and the
+        // post-failure state is ReplaceFileW-internal — the C reference
+        // does not pin it either (its fallback only special-cases
+        // ERROR_FILE_NOT_FOUND). Only the -1 return is portable.
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::read_to_string(&backup).unwrap(),
+                "old",
+                "target was already moved to backup"
+            );
+            assert!(!os_file_exists(&target));
+        }
         assert!(!os_file_exists(&from));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // -- the Windows safe-write chain (P1-07.4 CI fix round 5): a file
+    // written through the C API family (os_fopen/_wfopen + fwrite +
+    // fclose) blocked fs::rename/MoveFileExW as both rename source AND
+    // target, while std::fs-written files did not — the two windows-latest
+    // CI failures (abi_data::json_parse_and_file_roundtrip,
+    // abi_platform_c::quick_write_safe_logs_and_replaces). The C Windows
+    // reference routes os_safe_replace through ReplaceFileW
+    // (platform-windows.c:751), not the nix rename chain — this pins that
+    // chain end to end. The windows-latest CI job is the verifier (the
+    // test is inert on Linux).
+    #[cfg(windows)]
+    #[test]
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn safe_replace_c_api_written_files_windows() {
+        let d = dir("capi_replace");
+        // (1) the C-API-written file is the rename SOURCE onto a fresh
+        // target (failure-2's shape: os_quick_write_utf8_file_safe's
+        // temp write + replace).
+        let from = d.join("a.tmp");
+        let target = d.join("a");
+        assert!(os_quick_write_utf8_file(&wc(&from), b"new", false));
+        assert_eq!(os_safe_replace(&target, &from, None), 0);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        // (2) the C-API-written file is the rename TARGET (failure-1's
+        // shape: obs_data_save_json wrote x.json through the C API, then
+        // obs_data_save_json_safe replaces it).
+        let target2 = d.join("b");
+        let from2 = d.join("b.tmp");
+        assert!(os_quick_write_utf8_file(&wc(&target2), b"old", false));
+        fs::write(&from2, b"new2").unwrap();
+        assert_eq!(os_safe_replace(&target2, &from2, None), 0);
+        assert_eq!(fs::read_to_string(&target2).unwrap(), "new2");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // Diagnostic (P1-07.4 CI fix round 5): bypass os_safe_replace and
+    // exercise the raw operation that failed in CI — fs::rename of a
+    // C-API-written file. On failure the panic names the mechanism via
+    // the raw OS error: 32 (ERROR_SHARING_VIOLATION) / 5
+    // (ERROR_ACCESS_DENIED) would mean the C API close path leaks a
+    // handle (dig into _wfopen/fclose/fflush and the C reference's exact
+    // close sequence); any other code is a new lead. Kept in alongside
+    // the regression test above (cheap — it pins the raw behavior and
+    // reveals the mechanism if the os_safe_replace fix is wrong).
+    #[cfg(windows)]
+    #[test]
+    #[cfg_attr(miri, ignore)] // file system access (Miri isolation)
+    fn rename_c_api_written_file_reveals_mechanism_windows() {
+        let d = dir("capi_rename_diag");
+        // the source shape: a C-API-written source renamed onto a fresh
+        // target.
+        let from = d.join("src.tmp");
+        let target = d.join("dst");
+        assert!(os_quick_write_utf8_file(&wc(&from), b"x", false));
+        if let Err(e) = fs::rename(&from, &target) {
+            panic!(
+                "fs::rename of a C-API-written source failed: raw_os_error={:?} ({e})",
+                e.raw_os_error()
+            );
+        }
+        // the target shape: a C-API-written target renamed over by a
+        // std::fs-written source.
+        let target2 = d.join("dst2");
+        let from2 = d.join("src2.tmp");
+        assert!(os_quick_write_utf8_file(&wc(&target2), b"old", false));
+        fs::write(&from2, b"new").unwrap();
+        if let Err(e) = fs::rename(&from2, &target2) {
+            panic!(
+                "fs::rename over a C-API-written target failed: raw_os_error={:?} ({e})",
+                e.raw_os_error()
+            );
+        }
         fs::remove_dir_all(&d).unwrap();
     }
 
