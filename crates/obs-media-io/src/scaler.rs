@@ -62,7 +62,7 @@
 //!
 //! The other mappings the factory must copy (P2-03.2, S-013-R57):
 //! `get_ffmpeg_video_format` (obs format → `AVPixelFormat`; `NONE`/`AYUV`/
-//! unknown → `AV_PIX_FMT_NONE` → [`ScalerStatus::BadConversion`], the Q-10
+//! `V210`/`R10L` and every value the C switch's `default` arm catches → `AV_PIX_FMT_NONE` → [`ScalerStatus::BadConversion`], the Q-10
 //! "Bad scale conversion type" rejection), `get_ffmpeg_coeffs` (colour
 //! space → sws coefficients: DEFAULT/709/SRGB → ITU709, 601 → ITU601,
 //! 2100_PQ/2100_HLG → BT2020) and `get_ffmpeg_range_type` (DEFAULT/PARTIAL

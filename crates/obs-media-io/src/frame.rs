@@ -133,8 +133,8 @@ const FRAME_ALIGNMENT: usize = 32;
 unsafe fn frame_block_alloc(size: usize) -> *mut u8 {
     // SAFETY: size > 0 (caller contract) ⇒ FRAME_HEADER + size ≥ 1, and
     // FRAME_ALIGNMENT is a power of two ⇒ the layout is valid.
-    let layout =
-        Layout::from_size_align(FRAME_HEADER + size, FRAME_ALIGNMENT).expect("valid layout");
+    let layout = Layout::from_size_align(FRAME_HEADER.wrapping_add(size), FRAME_ALIGNMENT)
+        .expect("valid layout");
     // SAFETY: layout is valid; the global allocator either returns a
     // 32-aligned block of at least FRAME_HEADER + size bytes or (System)
     // aborts on OOM.
@@ -171,7 +171,8 @@ unsafe fn frame_block_free(ptr: *mut u8) {
     unsafe {
         dealloc(
             block,
-            Layout::from_size_align(FRAME_HEADER + size, FRAME_ALIGNMENT).expect("valid layout"),
+            Layout::from_size_align(FRAME_HEADER.wrapping_add(size), FRAME_ALIGNMENT)
+                .expect("valid layout"),
         );
     }
 }
@@ -286,7 +287,10 @@ pub fn video_frame_get_linesizes(linesize: &mut [u32; MAX_AV_PLANES], format: i3
             // result can be smaller than a real V210 row (w=49 → 176, a real
             // row needs 256); reproduce the expression exactly.
             let a = width.wrapping_add(47) & !47u32;
-            linesize[0] = a.wrapping_add(5) / 6 * 16;
+            // `(a + 5) / 6 * 16` in C `uint32_t` wraps mod 2^32; the `* 16`
+            // overflows u32 for a >= 0x60000000, so use wrapping_mul to match
+            // C (a debug build would otherwise panic where C wraps).
+            linesize[0] = (a.wrapping_add(5) / 6).wrapping_mul(16);
         }
         // C `default: case VIDEO_FORMAT_NONE: break;` — nothing is written.
         Ok(VideoFormat::None) | Err(_) => {}
@@ -409,7 +413,7 @@ pub fn video_frame_init(
         // allocator alignment.
         let plane_size = (linesizes[i] as usize) * (heights[i] as usize);
         let plane_size = (plane_size + FRAME_ALIGNMENT - 1) & !(FRAME_ALIGNMENT - 1);
-        size += plane_size;
+        size = size.wrapping_add(plane_size);
         offsets[i] = size;
     }
 
@@ -928,6 +932,21 @@ mod tests {
         assert_eq!(out[0], 0);
         video_frame_get_linesizes(&mut out, 6, 0x3fff_ffff);
         assert_eq!(out[0], 4_294_967_292);
+    }
+
+    /// V210 linesize `((a + 5) / 6) * 16` (a = `(w + 47) & ~47`) is computed
+    /// in C `uint32_t` and wraps mod 2^32; the `* 16` overflows u32 for
+    /// a >= 0x60000000. A debug build must wrap, not panic (R21/Q-2).
+    /// Witnesses verified against the C expression.
+    #[test]
+    fn v210_linesize_wraps_in_u32() {
+        let mut out = [0u32; MAX_AV_PLANES];
+        // a = 0x60000000, q = 2^28, q*16 = 2^32 -> 0 (C wraps).
+        video_frame_get_linesizes(&mut out, 24, 0x6000_0000);
+        assert_eq!(out[0], 0);
+        // a = 0xFFFFFFD0, q = 715827875, q*16 = 11453246000 mod 2^32 = 2863311408.
+        video_frame_get_linesizes(&mut out, 24, 0xFFFF_FFA1);
+        assert_eq!(out[0], 2_863_311_408);
     }
 
     /// R20/R22 contract: unlisted entries are not touched (the caller
