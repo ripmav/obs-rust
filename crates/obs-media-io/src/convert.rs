@@ -180,8 +180,10 @@ fn compress(
 /// Luma rows `y, y+1` (pair from `start_y`, step 2, while `y < end_y`) are
 /// copied from byte 1; each 2x2 block's U and V go to planes 1 and 2 at
 /// column `x/2 + k` of chroma row `y/2` (truncating 2x2 average, R32).
-/// `out_linesize` is `[luma, u, v]` strides; the processed width is
-/// `min(in_linesize, out_linesize[0])` (R30/Q-5).
+/// `out_linesize` is `[luma, u, v]` strides, but `out_linesize[2]` is
+/// IGNORED — V uses the U stride (the C derives `chroma_y_pos` from
+/// `out_linesize[1]` and passes it to both planes; like Q-3 for i444); the
+/// processed width is `min(in_linesize, out_linesize[0])` (R30/Q-5).
 #[allow(clippy::too_many_arguments)] // mirrors the C signature (planes + strides)
 pub fn compress_uyvx_to_i420(
     input: &[u8],
