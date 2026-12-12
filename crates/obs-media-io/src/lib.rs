@@ -13,10 +13,20 @@
 //!   `video_format_get_parameters` / `_for_format` API from
 //!   `video-matrices.c` (P2-02.1/.2, S-013 R50–R55; D-4: the reference's
 //!   unsynchronised lazy tables become a `OnceLock`).
+//! - [`frame`]: the `video_frame` layout mirror and the frame allocation /
+//!   copy API from `video-frame.c` + `video-frame.h` (P2-03.3, S-013
+//!   R20–R26; D-1: a zero-size frame returns `Err` instead of aborting the
+//!   allocator; Q-2/R21: the V210 linesize expression is reproduced
+//!   exactly).
+//! - [`scaler`]: the `Scaler` trait, the `VIDEO_SCALER_*` status codes and
+//!   the creation-argument shape from `video-scaler.h` (P2-03.1, S-044
+//!   R34/R35). The swscale-backed implementation is **deferred** (P2-03.2:
+//!   libswscale is not available on this host or in CI).
 //!
-//! Not ported yet (later Phase-2 subtasks): format conversion, the video
-//! frame API, the name functions (`format_is_yuv`, `get_video_format_name`,
-//! `resolve_video_range`, …), scaler and resampler.
+//! Not ported yet (later Phase-2 subtasks): format conversion, the name
+//! functions (`format_is_yuv`, `get_video_format_name`,
+//! `resolve_video_range`, …), the resampler and the scaler's numerical
+//! implementation.
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/media-io/` (tag 33.0.1). The
@@ -27,4 +37,6 @@
 pub mod audio;
 pub mod enums;
 pub mod fourcc;
+pub mod frame;
 pub mod matrices;
+pub mod scaler;
