@@ -19,9 +19,11 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "media-io/audio-io.h"
+#include "media-io/audio-math.h"
 #include "media-io/format-conversion.h"
 #include "util/util_uint64.h"
 
@@ -475,6 +477,62 @@ static void rd_dump_resampler(void)
 		printf("layout spk=%d av=%s\n", spks[i], rd_speaker_av_layout(spks[i]));
 }
 
+/* P2-07.1: audio-math.h's mul_to_db/db_to_mul are static inline — the
+ * header is included (not linked), so the dumper calls the C reference
+ * directly, exactly like the mediaconv conformance runner does. The first
+ * 27 lines mirror the committed vector mediaconv/42-audio-db (same tokens,
+ * same order, same pf format → byte-identical lines); the grid lines add
+ * sample points across the subnormal / f32-overflow (db ≈ 770.6) /
+ * f32-underflow (db ≈ -897.6) edges. Values print with the runner's pf(...,
+ * 0): nan/inf/-inf words, else %.9g of the f32. */
+static void rd_print_db(float v)
+{
+	if (isnan(v))
+		fputs("nan", stdout);
+	else if (isinf(v))
+		fputs(v < 0 ? "-inf" : "inf", stdout);
+	else
+		printf("%.9g", (double)v);
+}
+
+static void rd_dump_audio_math(void)
+{
+	printf("# media/audio-math\n");
+	static const char *const mul_tokens[] = {"1", "0", "-0", "0.5", "2",
+						 "10", "0.1", "0.001", "1e-30",
+						 "100", "-1", "inf", "nan"};
+	static const char *const db_tokens[] = {"0", "-6", "6", "20", "-20",
+						"-60", "3.0103", "-96", "40",
+						"1000", "-1000", "inf", "-inf", "nan"};
+	static const char *const grid_mul_tokens[] = {"1e-44", "1e-40", "1e-20", "1e-10", "1e-5",
+						      "0.01", "3", "1e10", "1e20",
+						      "1e30", "3e38"};
+	static const char *const grid_db_tokens[] = {"-950", "-900", "-800", "-700", "-500",
+						     "-300", "-100", "-50", "50",
+						     "100", "300", "500", "700", "770",
+						     "771", "800", "900"};
+	for (size_t i = 0; i < sizeof(mul_tokens) / sizeof(mul_tokens[0]); i++) {
+		printf("mul_to_db %s: ", mul_tokens[i]);
+		rd_print_db(mul_to_db((float)strtod(mul_tokens[i], NULL)));
+		printf("\n");
+	}
+	for (size_t i = 0; i < sizeof(db_tokens) / sizeof(db_tokens[0]); i++) {
+		printf("db_to_mul %s: ", db_tokens[i]);
+		rd_print_db(db_to_mul((float)strtod(db_tokens[i], NULL)));
+		printf("\n");
+	}
+	for (size_t i = 0; i < sizeof(grid_mul_tokens) / sizeof(grid_mul_tokens[0]); i++) {
+		printf("mul_to_db %s: ", grid_mul_tokens[i]);
+		rd_print_db(mul_to_db((float)strtod(grid_mul_tokens[i], NULL)));
+		printf("\n");
+	}
+	for (size_t i = 0; i < sizeof(grid_db_tokens) / sizeof(grid_db_tokens[0]); i++) {
+		printf("db_to_mul %s: ", grid_db_tokens[i]);
+		rd_print_db(db_to_mul((float)strtod(grid_db_tokens[i], NULL)));
+		printf("\n");
+	}
+}
+
 void obs_ref_dump_media(void)
 {
 	rd_dump_audio();
@@ -483,4 +541,5 @@ void obs_ref_dump_media(void)
 	rd_dump_matrices();
 	rd_dump_params();
 	rd_dump_resampler();
+	rd_dump_audio_math();
 }
