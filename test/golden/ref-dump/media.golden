@@ -1853,3 +1853,28 @@ vparams cs=2 range=2 fmt=17 ok=1 nomin nomax
   row3 0 0 0 1
   min 7 7 7
   max 7 7 7
+# media/resampler
+matrix row=0
+  1 0 0 0 0 0 0 0
+matrix row=1
+  1 1 0 0 0 0 0 0
+matrix row=2
+  1 1 0 0 0 0 0 0
+matrix row=3
+  1 1 1 1 0 0 0 0
+matrix row=4
+  1 1 1 0 1 0 0 0
+matrix row=5
+  1 1 1 1 1 1 0 0
+matrix row=6
+  1 1 1 0 1 1 1 0
+matrix row=7
+  1 1 1 0 1 1 1 1
+layout spk=0 av=0
+layout spk=1 av=AV_CH_LAYOUT_MONO
+layout spk=2 av=AV_CH_LAYOUT_STEREO
+layout spk=3 av=AV_CH_LAYOUT_SURROUND
+layout spk=4 av=AV_CH_LAYOUT_4POINT0
+layout spk=5 av=AV_CH_LAYOUT_4POINT1
+layout spk=6 av=AV_CH_LAYOUT_5POINT1_BACK
+layout spk=8 av=AV_CH_LAYOUT_7POINT1
