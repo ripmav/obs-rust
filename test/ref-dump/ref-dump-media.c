@@ -11,11 +11,27 @@
  *    #included, not linked, so the dumper reaches the file-static tables)
  *    plus the video_format_get_parameters / _for_format grid — the same
  *    line format as the mediaconv runner's `vparams` command.
+ *  - media-io/audio-math.h (P2-07.1): mul_to_db/db_to_mul (static inline,
+ *    #included not linked) over the mediaconv/42-audio-db edge set plus a
+ *    sample grid — the first libm-derived section in this dump (see the
+ *    determinism note below for why that is deliberate here).
  *
  * Determinism: the "sine" waves are pure-arithmetic (fixed-point triangle
  * ramps), NOT libm sinf — libm sinf differs by ULPs across glibc/musl/
  * macOS and would break the 3-OS golden. The mix_audio arithmetic (the
  * behaviour under test) is waveform-independent.
+ *
+ * Exception (P2-07.1): the `# media/audio-math` section IS libm-dependent
+ * (log10f/powf) — deliberately, because its edge block must stay
+ * byte-identical to the committed conformance vector mediaconv/42-audio-
+ * db, which is itself C log10f/powf output; the C cannot be byte-matched
+ * without calling the same libm. The CI byte-diff (conformance job,
+ * "reference dump") runs on x86_64 ubuntu-latest only — the 3-OS matrix
+ * job runs the Rust tolerance tests (S-013 §2, 1e-6), never regenerates
+ * this golden — so the section is pinned to one glibc today. A future
+ * glibc log10f/powf ULP change would re-diff it (a false red, unrelated
+ * to the port); the remedy is a golden regen via build.sh, as for any
+ * ref-dump section. Tracked in docs/tests/media-audio-math.md.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -483,7 +499,8 @@ static void rd_dump_resampler(void)
  * 27 lines mirror the committed vector mediaconv/42-audio-db (same tokens,
  * same order, same pf format → byte-identical lines); the grid lines add
  * sample points across the subnormal / f32-overflow (db ≈ 770.6) /
- * f32-underflow (db ≈ -897.6) edges. Values print with the runner's pf(...,
+ * f32-underflow (db ≲ -903.09, half the smallest subnormal) edges. Values
+ * print with the runner's pf(...,
  * 0): nan/inf/-inf words, else %.9g of the f32. */
 static void rd_print_db(float v)
 {

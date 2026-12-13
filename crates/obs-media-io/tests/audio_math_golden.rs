@@ -16,8 +16,9 @@
 //!   (the two C-derived artifacts must not drift),
 //! - the **sample grid** — 11 `mul_to_db` points (1e-44 subnormal … 3e38
 //!   near `F32_MAX`) and 17 `db_to_mul` points (-950 … 900, across the
-//!   f32 overflow boundary db ≈ 770.63 and the underflow boundary
-//!   db ≈ -897.6).
+//!   f32 overflow boundary db ≈ 770.63 and the underflow-to-zero boundary
+//!   db ≲ -903.09 — half the smallest subnormal; the band down to
+//!   -897.07 still yields the smallest subnormal `1.40129846e-45`).
 //!
 //! Comparison: the S-013 §2 rule for the dB maths — relative or absolute
 //! tolerance 1e-6 (the results come from the platform libm), `nan` / `inf`

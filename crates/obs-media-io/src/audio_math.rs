@@ -22,8 +22,12 @@
 //!   - every non-finite `db` (`+inf`, `-inf`, `NaN`) → `0`,
 //!   - large finite `db` overflows to `+inf` (the `f32` boundary is
 //!     `db/20 > log10(F32_MAX)` ≈ 38.53, i.e. `db` ≳ 770.63),
-//!   - very negative finite `db` underflows to `0` (`db` ≲ -897.6, below
-//!     the smallest `f32` subnormal).
+//!   - very negative finite `db` underflows to `0` (round-to-nearest
+//!     zeroes only below half the smallest `f32` subnormal, `2^-150`,
+//!     i.e. `db` ≲ -903.09; normal → subnormal from `db` ≈ -758.6 down).
+//!     The band -903.09 < `db` < -897.07 still yields the smallest
+//!     subnormal `2^-149` (e.g. `db` = -897.6 → 1.32e-45, which rounds
+//!     up to `1.40129846e-45`; the golden's `db_to_mul -900` line is that).
 //!
 //! ## Tolerance (S-013 §2)
 //!
@@ -146,11 +150,11 @@ mod tests {
 
     // ------------------------------------------------------------- anchors
 
-    /// Decimal anchors from the conformance vector `42-audio-db` (C
-    /// reference output, golden) — compared with the S-013 §2 tolerance
-    /// (platform libm).
+    /// Decimal anchors from the C golden (`# media/audio-math`: the
+    /// `42-audio-db` vector lines plus the grid's subnormal point) —
+    /// compared with the S-013 §2 tolerance (platform libm).
     #[test]
-    #[allow(clippy::excessive_precision)] // vector-pinned decimal literals (the %.9g golden values)
+    #[allow(clippy::excessive_precision)] // golden-pinned decimal literals (the %.9g golden values)
     fn mul_to_db_anchors() {
         assert_eq!(mul_to_db(1.0), 0.0); // log10(1) = 0 exactly, everywhere
         assert_close(mul_to_db(0.5), -6.02060032, "mul_to_db(0.5)");
@@ -160,8 +164,9 @@ mod tests {
         assert_close(mul_to_db(0.001), -60.0, "mul_to_db(0.001)");
         assert_close(mul_to_db(1e-30), -600.0, "mul_to_db(1e-30)");
         assert_close(mul_to_db(100.0), 40.0, "mul_to_db(100.0)");
-        // Subnormal inputs still convert (log10 handles subnormals).
-        assert_close(mul_to_db(1e-44), -880.16736, "mul_to_db(1e-44)");
+        // Subnormal inputs still convert (log10 handles subnormals);
+        // the literal is the golden's %.9g value (grid line, media.golden).
+        assert_close(mul_to_db(1e-44), -880.167358, "mul_to_db(1e-44)");
     }
 
     #[test]
@@ -170,12 +175,18 @@ mod tests {
         assert_eq!(db_to_mul(0.0), 1.0); // powf(10, 0) = 1 exactly
         assert_close(db_to_mul(-6.0), 0.501187205, "db_to_mul(-6.0)");
         assert_close(db_to_mul(6.0), 1.99526238, "db_to_mul(6.0)");
-        assert_eq!(db_to_mul(20.0), 10.0); // powf(10, 1) = 10 exactly
+        // powf(10, 1) = 10 and powf(10, 2) = 100 on every mainstream libm,
+        // but that exactness is a *libm* property, not a port property —
+        // S-013 §2 only promises 1e-6 here, and the tests run on all three
+        // CI OSes (a strict assert_eq would be a latent flake). The
+        // exact-in-any-formulation anchors stay assert_eq (mul_to_db(1) ==
+        // 0, db_to_mul(0) == 1: log(1) = 0, x^0 = 1).
+        assert_close(db_to_mul(20.0), 10.0, "db_to_mul(20.0)");
         assert_close(db_to_mul(-20.0), 0.100000001, "db_to_mul(-20.0)");
         assert_close(db_to_mul(-60.0), 0.00100000005, "db_to_mul(-60.0)");
         assert_close(db_to_mul(3.0103), 1.41421354, "db_to_mul(3.0103)");
         assert_close(db_to_mul(-96.0), 1.58489256e-05, "db_to_mul(-96.0)");
-        assert_eq!(db_to_mul(40.0), 100.0); // powf(10, 2) = 100 exactly
+        assert_close(db_to_mul(40.0), 100.0, "db_to_mul(40.0)");
     }
 
     /// Round trip on the normal-`f32` range: `db_to_mul(mul_to_db(m)) ≈ m`
