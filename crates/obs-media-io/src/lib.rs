@@ -22,6 +22,11 @@
 //!   the creation-argument shape from `video-scaler.h` (P2-03.1, S-044
 //!   R34/R35). The swscale-backed implementation is **deferred** (P2-03.2:
 //!   libswscale is not available on this host or in CI).
+//! - [`hdr`]: the SMPTE ST 2084 PQ and BT.2100 HLG transfer-function
+//!   reference maths (pure Rust — libobs has no CPU-side PQ/HLG; the
+//!   curves live in `libobs/data/color.effect`, S-053 R40/R41) plus the
+//!   tonemap-constant documentation for the Phase-5 HDR filters
+//!   (P2-05.1/.2/.3; golden `test/golden/hdr-curve.golden`).
 //!
 //! Not ported yet (later Phase-2 subtasks): format conversion, the name
 //! functions (`format_is_yuv`, `get_video_format_name`,
@@ -38,5 +43,6 @@ pub mod audio;
 pub mod enums;
 pub mod fourcc;
 pub mod frame;
+pub mod hdr;
 pub mod matrices;
 pub mod scaler;
