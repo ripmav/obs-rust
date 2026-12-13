@@ -20,12 +20,13 @@
 //!   `0..1` where `1.0` is 10 000 nits — the shader's `st2084_to_linear`
 //!   omits the standard EOTF's `* 10000` factor (nit scaling happens in the
 //!   `format_conversion.effect` callers via `hdr_lw`/`hdr_lmax`).
-//! - [`linear_to_hlg_channel`] can exceed `1.0` for inputs above ~0.68
-//!   (the shader callers saturate the output texture); reproduced as-is.
-//!   It is also **not monotonic at the `u = 1/12` branch point**: the
-//!   `sqrt(3u)` branch reaches `0.5` there while the log branch just above
-//!   the break evaluates to ≈ `0.4353` — a consequence of the pinned
-//!   constant set (the same happens in the shader); reproduced as-is.
+//! - [`linear_to_hlg_channel`] is the faithful BT.2100 OETF: it is
+//!   **continuous at the `u = 1/12` branch point** (the `sqrt(3u)` and log
+//!   branches meet to ~5e-10, because the pinned `alpha` is exactly the
+//!   value that makes them join: `alpha = 1 − e^((0.5−gamma)/beta)`), it is
+//!   **monotonic on `0..1`**, and `OETF(1) ≈ 1` (to ~5e-9). The shader
+//!   callers saturate the output texture, but the channel function itself
+//!   stays within `0..1` for `u` in `0..1`.
 //! - [`hlg_apply_ootf`] is the BT.2100 OOTF system-gamma step
 //!   (`rgb * Y^gamma`, `Y` from the Rec.2020 luma weights); the shaders use
 //!   `gamma = -1/6` inside `linear_to_hlg` and a filter-supplied exponent
@@ -42,7 +43,7 @@
 //! | Constant set        | Values (f64 literals as written in the shader)                                                                                                                                      |
 //! | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 //! | ST 2084 PQ          | `m1 = 0.1593017578`, `m2 = 78.84375`, `c1 = 0.8359375`, `c2 = 18.8515625`, `c3 = 18.6875` (OETF: `((c1 + c2·xᵐ¹)/(1 + c3·xᵐ¹))ᵐ²`; EOTF: `((max(c−c1,0))/(c2 − c3·c))^(1/m1)`, `c = u^(1/m2)`) |
-//! | HLG (BT.2100)       | `alpha = 0.28466892`, `beta = 0.17883277`, `gamma = 0.55991073` (OETF: `u ≤ 1/12 ? √(3u) : log2(12u − alpha)·beta/ln2 + gamma`; EOTF: `u ≤ 1/2 ? u²/3 : (exp2(u·ln2/beta − ln2·gamma/beta) + alpha)/12`) |
+//! | HLG (BT.2100)       | `alpha = 0.28466892`, `beta = 0.17883277`, `gamma = 0.55991073` (OETF: `u ≤ 1/12 ? √(3u) : log2(12u − alpha)·(beta·ln2) + gamma`; EOTF: `u ≤ 1/2 ? u²/3 : (exp2(u·ln2/beta − ln2·gamma/beta) + alpha)/12`) |
 //! | HLG OOTF luma       | `Y = 0.2627·R + 0.678·G + 0.0593·B` (weights sum to 1)                                                                                                                               |
 //! | sRGB curve (srgb.h) | decode: `u ≤ 0.04045 ? u/12.92 : ((u+0.055)/1.055)^2.4`; encode: `u ≤ 0.0031308 ? 12.92u : 1.055·u^(1/2.4) − 0.055` (`obs-math::srgb`, S-009 R120/R121)                                |
 //! | `reinhard`          | `rgb /= rgb + 1`, saturate to `0..1`, `pow(1/2.4)`, then `srgb_nonlinear_to_linear`                                                                                                   |
@@ -85,7 +86,9 @@ pub const HLG_LUMA: [f64; 3] = [0.2627, 0.678, 0.0593];
 #[must_use]
 pub fn st2084_to_linear_channel(u: f64) -> f64 {
     let c = u.abs().powf(1.0 / ST2084_M2);
-    (((c - ST2084_C1).max(0.0)) / (ST2084_C2 - ST2084_C3 * c)).powf(1.0 / ST2084_M1)
+    (((c - ST2084_C1).max(0.0)) / (ST2084_C2 - ST2084_C3 * c))
+        .abs()
+        .powf(1.0 / ST2084_M1)
 }
 
 /// SMPTE ST 2084 PQ OETF (shader `linear_to_st2084_channel`), per channel.
@@ -100,11 +103,17 @@ pub fn linear_to_st2084_channel(x: f64) -> f64 {
 
 /// BT.2100 HLG OETF (shader `linear_to_hlg_channel`), per channel.
 ///
-/// `u ≤ 1/12 ? √(3u) : log2(12u − alpha)·(beta/ln2) + gamma`. Can exceed
-/// `1.0` (callers saturate); reproduced exactly.
+/// `u ≤ 1/12 ? √(3u) : log2(12u − alpha)·(beta·ln2) + gamma`. The faithful
+/// BT.2100 OETF: continuous at the `1/12` branch point (the pinned `alpha`
+/// makes the two branches meet), monotonic on `0..1`, and `≈ 1` at `u = 1`
+/// (inverse of [`hlg_to_linear_channel`] up to the constants' rounding).
 #[must_use]
 pub fn linear_to_hlg_channel(u: f64) -> f64 {
-    let m = HLG_BETA / f64::ln(2.0);
+    // Mirror the EOTF's transcription: `ln2_i = 1/ln2`, `m = beta / ln2_i`
+    // (= beta·ln2), exactly as the shader's `linear_to_hlg_channel` writes
+    // it (`float ln2_i = 1./log(2.); float m = 0.17883277 / ln2_i;`).
+    let ln2_i = 1.0 / f64::ln(2.0);
+    let m = HLG_BETA / ln2_i;
     if u <= 1.0 / 12.0 {
         (3.0 * u).sqrt()
     } else {
@@ -136,11 +145,13 @@ pub fn hlg_luma(rgb: [f64; 3]) -> f64 {
 }
 
 /// BT.2100 OOTF system-gamma step (the `rgb *= pow(Ys, exponent)` of shader
-/// `hlg_to_linear`): `rgb * luma(rgb)^gamma`.
+/// `hlg_to_linear`): `rgb * luma(rgb)^gamma`. Mirrors `hlg_to_linear`
+/// faithfully — **no** luma clamp: the `6.10352e-5` guard belongs to the
+/// *encode* side (`linear_to_hlg`'s `Yd` and `maxRGB_eetf_internal`), not to
+/// the decode-side OOTF here.
 #[must_use]
 pub fn hlg_apply_ootf(rgb: [f64; 3], gamma: f64) -> [f64; 3] {
-    let y = hlg_luma(rgb).max(6.10352e-5);
-    let s = y.powf(gamma);
+    let s = hlg_luma(rgb).powf(gamma);
     [rgb[0] * s, rgb[1] * s, rgb[2] * s]
 }
 
@@ -197,9 +208,27 @@ mod tests {
         }
     }
 
+    /// HLG round-trip on the golden sample grid: `EOTF(OETF(u)) ≈ u`. Unlike
+    /// the PQ round-trip — which is algebraically inverse for ANY constants
+    /// and so is blind to a slope slip — this pins the OETF's log-branch
+    /// slope: a wrong `m` (e.g. `beta/ln2` instead of `beta·ln2`) breaks it.
+    #[test]
+    fn hlg_roundtrip() {
+        for i in 0..=255u32 {
+            let u = f64::from(i) / 255.0;
+            let rt = hlg_to_linear_channel(linear_to_hlg_channel(u));
+            assert!(
+                (rt - u).abs() < 1e-9,
+                "roundtrip at {u}: {rt} (err {})",
+                (rt - u).abs()
+            );
+        }
+    }
+
     /// HLG anchors: `EOTF(0) = 0`, the `1/2` branch point gives `1/12`,
-    /// `EOTF(1) ≈ 1` (constants rounding), `OETF(0) = 0`,
-    /// `OETF(1/12) = 1/2`, `OETF(1) > 1` (callers saturate — quirk).
+    /// `EOTF(1) ≈ 1` (constants rounding), `OETF(0) = 0`, `OETF(1/12) = 1/2`
+    /// with the log branch **continuous** there (the faithful OETF meets the
+    /// `sqrt` branch's `0.5`), and `OETF(1) ≈ 1` (inverse of the EOTF).
     #[test]
     fn hlg_anchors() {
         assert_eq!(hlg_to_linear_channel(0.0), 0.0);
@@ -207,10 +236,10 @@ mod tests {
         assert!((hlg_to_linear_channel(1.0) - 1.0).abs() < 1e-3);
         assert_eq!(linear_to_hlg_channel(0.0), 0.0);
         assert!((linear_to_hlg_channel(1.0 / 12.0) - 0.5).abs() < 1e-12);
-        // ... but just above the break the log branch drops back to
-        // ≈ 0.4353 — the pinned constants' branch discontinuity.
-        assert!(linear_to_hlg_channel(1.0 / 12.0 + 1e-6) < 0.45);
-        assert!(linear_to_hlg_channel(1.0) > 1.0);
+        // ... and the log branch is continuous with it just above the break
+        // (the pinned alpha makes the two branches meet), not a drop back.
+        assert!((linear_to_hlg_channel(1.0 / 12.0 + 1e-9) - 0.5).abs() < 1e-6);
+        assert!((linear_to_hlg_channel(1.0) - 1.0).abs() < 1e-5);
         // OOTF: white (luma 1) is a fixed point for any gamma.
         let white = [1.0f64, 1.0, 1.0];
         let out = hlg_apply_ootf(white, 1.2789);
@@ -221,16 +250,17 @@ mod tests {
         assert_eq!(out, [0.3, 0.4, 0.2]);
     }
 
-    /// Monotonicity of the PQ curves (both ways) and the HLG EOTF on
-    /// `0..1`. The HLG **OETF** is excluded: it has a genuine branch
-    /// discontinuity at `u = 1/12` (see the module doc) — asserted
-    /// separately in `hlg_anchors`.
+    /// Monotonicity of all four curves (PQ both ways, HLG EOTF, HLG OETF) on
+    /// `0..1`. The faithful HLG OETF is monotonic too — its `1/12` branch
+    /// point is continuous (see the module doc), so there is no drop to
+    /// exclude.
     #[test]
     fn curves_monotonic() {
-        let curves: [&dyn Fn(f64) -> f64; 3] = [
+        let curves: [&dyn Fn(f64) -> f64; 4] = [
             &st2084_to_linear_channel,
             &linear_to_st2084_channel,
             &hlg_to_linear_channel,
+            &linear_to_hlg_channel,
         ];
         for f in curves {
             let mut prev = f(0.0);
