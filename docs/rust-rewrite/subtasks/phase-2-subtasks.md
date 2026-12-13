@@ -109,17 +109,17 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-06 Audio resampler
 
-- [ ] **P2-06.1 Trait**
+- [x] **P2-06.1 Trait** — **delivered 2026-12-13 (P2-06):** object-safe `Resampler` trait (`resample` + `sample_info`) + `ResamplerError`/`ResampleOutcome`/`ResampleInfo` repr(C) mirror in `crates/obs-media-io/src/resampler.rs` (NOT `crates/obs-media` — the subtask crate name is stale); creation shape `audio_resampler_create(dst, src)` (destination-first, verified at both C call sites), ts-offset semantics (`swr_get_delay`, ns). No swresample FFI (P2-06.2 deferred). Done-when (documented) met.
   - Files: `libobs/media-io/audio-resampler.h` (44) — the contract: `audio_resampler_t`, `audio_resampler_resample` returning a timestamp offset.
   - Steps: define a `Resampler` trait in `crates/obs-media` with `resample(&mut self, data) -> u64` (ts offset) and a sample-info accessor.
   - Spec: S-032 R02/R03 (resampler is a trait; the conformance harness uses a zero-order-hold stand-in).
   - Done when: documented.
-- [ ] **P2-06.2 swresample wrapper**
+- [ ] **P2-06.2 swresample wrapper** — **DEFERRED 2026-12-13 (P2-06):** `libswresample` is not available on the dev host (aarch64) nor in CI (same as libswscale for P2-03.2); the `swr_convert` FFI cannot be built/verified here. The P2-06.1 trait is the seam it lands on later. Also blocks the general stereo↔5.1↔7.1 up/down-mix coefficients in P2-06.3 (swresample-computed).
   - Files: `libobs/media-io/audio-resampler-ffmpeg.c` (218).
   - Steps: wrap `swr_convert` behind FFI; copy the speaker-layout → swr channel mapping, the format mapping, and the ts-offset arithmetic exactly.
   - Vectors: avio (S-044) drives the trait with fakes; the swresample output itself is checked by the 1-LSB comparison.
   - Done when: output within 1 LSB of C for 5 conversions.
-- [ ] **P2-06.3 Mix tables**
+- [x] **P2-06.3 Mix tables** — **delivered (feasible part) 2026-12-13 (P2-06):** `MONO_UPMIX_MATRIX` (the only fixed mix matrix in `audio-resampler-ffmpeg.c`, verbatim 8×8 incl. the reference's own 5.1-LFE inconsistency) + `SPEAKER_TO_AV_CHANNEL_LAYOUT` (quirks as-is) tabulated + goldened (`# media/resampler` section, purely additive). Done-when (golden) met for the feasible part. **The general stereo↔5.1↔7.1 up/down-mix coefficients are swresample-computed → blocked-on-P2-06.2 (deferred with P2-06.2), not faked.**
   - Files: `libobs/media-io/audio-resampler-ffmpeg.c` (218; layout mapping).
   - Steps: table the mono↔stereo↔5.1↔7.1 up/down-mix coefficients and golden them.
   - Done when: golden.
