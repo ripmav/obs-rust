@@ -8,9 +8,12 @@
 //! `audio_resampler_create`/`_destroy`/`_resample`) — and the swresample-
 //! backed implementation `audio-resampler-ffmpeg.c`. Spec S-032 §5.1
 //! R02/R03 and §9 (the resampler is a **trait** returning `(frames,
-//! ts_offset)`; the conformance harness drives it with a zero-order-hold
-//! stand-in — the existing avio fake is
-//! `test/conformance/gen/avio_stubs.c`); S-044 R76 (the audio-io creation
+//! ts_offset)`; the S-032 conformance harness drives it with a
+//! zero-order-hold stand-in — `test/conformance/gen/audiomix_stubs.c`,
+//! which reports the harness-chosen `am_resampler_ts_offset`; the S-044
+//! avio harness has a separate, **non**-ZOH, stand-in —
+//! `test/conformance/gen/avio_stubs.c`, which scales the input by 0.5 and
+//! reports `avio_resampler_offset`); S-044 R76 (the audio-io creation
 //! site).
 //!
 //! **No swresample FFI here (P2-06.2 is deferred).** libswresample is not
@@ -99,10 +102,13 @@
 //!
 //! ## `ts_offset` semantics (C `audio_resampler_resample`)
 //!
-//! Every successful call writes `*ts_offset = swr_get_delay(context,
-//! 1000000000)` — the resampler's internal buffering/filtering delay
-//! expressed in **nanoseconds** (the C passes the 1e9 timebase). The
-//! consumers apply it to the packet timestamp:
+//! Every call that passes the C `!rs` guard writes `*ts_offset =
+//! swr_get_delay(context, 1000000000)` — the resampler's internal
+//! buffering/filtering delay expressed in **nanoseconds** (the C passes
+//! the 1e9 timebase). Note the write happens **before** `swr_convert`
+//! runs, so even a call that later fails has already written it (only the
+//! `!rs` early return writes neither out-param). The consumers apply it
+//! to the packet timestamp:
 //!
 //! - source path (S-032 R03/R12): the value is stored into
 //!   `source->resample_offset` on **every** call (overwritten, not
@@ -116,17 +122,25 @@
 //! its input (filter delay + internal buffering); subtracting it from the
 //! input timestamp aligns the output packet with the true position of its
 //! first sample. The exact delay a real swresample context reports is
-//! implementation-defined (P2-06.2 copies the C arithmetic); the
-//! conformance harness's stand-in reports a harness-chosen value
-//! (`avio_resampler_offset`) and S-032 R12 pins the subtraction.
+//! implementation-defined (P2-06.2 copies the C arithmetic); the S-032
+//! harness's stand-in reports a harness-chosen value
+//! (`am_resampler_ts_offset`, `test/conformance/gen/audiomix_stubs.c`;
+//! the S-044 avio fake similarly reports `avio_resampler_offset`) and
+//! S-032 R12 pins the subtraction.
 //!
 //! The produced frame count (`*out_frames`) is what `swr_convert`
 //! returned — the number of dst-rate frames (the C first sizes the output
 //! buffer with `av_rescale_rnd(swr_get_delay(context, input_freq) +
 //! in_frames, output_freq, input_freq, AV_ROUND_UP)`; P2-06.2 copies
-//! that). On failure C returns `false` **without writing** `*out_frames`
-//! or `*ts_offset` (the Rust contract reports neither — see
-//! [`ResamplerError::Convert`]).
+//! that). On failure C returns `false`: `*ts_offset` has **already been
+//! written** (above, before `swr_convert`), so only `*out_frames` is left
+//! unwritten — and only the `!rs` early return writes neither out-param.
+//! The Rust contract reports neither on `Err(Convert)` — note the
+//! divergence: C's `obs-source.c` passes `&source->resample_offset`
+//! directly as the out-param, so a failed call still updates it (S-032
+//! R03 "on every call"); P2-06.2 must decide whether to mirror that (e.g.
+//! an error payload or a `delay()` accessor) rather than silently dropping
+//! it. See [`ResamplerError::Convert`].
 
 use crate::enums::{MAX_AUDIO_CHANNELS, MAX_AV_PLANES, ResampleInfo, SpeakerLayout};
 
@@ -149,8 +163,11 @@ pub enum ResamplerError {
     /// the `false` (the mix skips this input for the tick), while
     /// `obs-source.c` `process_audio` **ignores** the return value — on
     /// failure `output[]` stays zeroed there and the reference then copies
-    /// from null planes (undefined behaviour; C leaves `*out_frames`/
-    /// `*ts_offset` unwritten). The Rust port returns `Err(Convert)` and
+    /// from null planes (undefined behaviour). C leaves only `*out_frames`
+    /// unwritten on this path — `*ts_offset` was already written before
+    /// `swr_convert`, and C's `obs-source.c` still updates
+    /// `source->resample_offset` on the failed call (see the module docs'
+    /// divergence note). The Rust port returns `Err(Convert)` and
     /// the caller decides — do NOT reproduce the null-plane copy.
     Convert,
 }
@@ -163,10 +180,16 @@ pub struct ResampleOutcome<'a> {
     /// C `output[]` (`uint8_t *output[MAX_AV_PLANES]`): the output planes,
     /// one per dst plane (`output_planes` = `is_audio_planar(dst.format) ?
     /// get_audio_channels(dst.speakers) : 1`, C); entries at or beyond the
-    /// dst plane count are empty (C leaves them `NULL` — both consumers
-    /// read only `0..output_planes`). Borrowed from the resampler: valid
-    /// only until the next `resample` call or destruction (C: `output[i]`
-    /// points into `rs->output_buffer[i]`, reused across calls).
+    /// dst plane count are empty. The C resampler itself writes only
+    /// `0..output_planes` — the NULLs both C consumers observe in the tail
+    /// come from *their* `memset(output, 0, ...)` before the call
+    /// (obs-source.c `process_audio`; audio-io.c `resample_audio_output`,
+    /// which copies all `MAX_AV_PLANES` entries into `data->data[]` but
+    /// consumes only `planes` — S-044 R86). The Rust contract is stronger:
+    /// every entry is a valid slice, empty beyond the dst plane count.
+    /// Borrowed from the resampler: valid only until the next `resample`
+    /// call or destruction (C: `output[i]` points into `rs->output_buffer[i]`,
+    /// reused across calls).
     pub planes: [&'a [u8]; MAX_AV_PLANES],
     /// C `*out_frames` — the dst-rate frames produced (C: `swr_convert`'s
     /// return value).
@@ -192,9 +215,13 @@ pub struct ResampleOutcome<'a> {
 ///
 /// # Threading
 ///
-/// C calls `audio_resampler_resample` from the consumer's thread (the
-/// source's audio path / the audio-io input thread) while the caller holds
-/// its own locks; the trait inherits that contract — one [`Resampler`] is
+/// C calls `audio_resampler_resample` from the consumer's thread, but the
+/// two paths differ on locking: the audio-io path holds a lock there
+/// (`do_audio_output` runs under `audio->input_mutex`), while the source
+/// path does **not** — `process_audio` runs on the capture thread with no
+/// lock held (`filter_mutex`/`audio_mutex` are taken later, in
+/// `obs_source_output_audio`/`source_output_audio_data`). What the trait
+/// inherits is the operative contract, not a lock: one [`Resampler`] is
 /// used by one consumer at a time, and the output planes it returns are
 /// valid only until the next `resample` call or destruction.
 pub trait Resampler {
@@ -211,8 +238,9 @@ pub trait Resampler {
     ///
     /// Returns `Ok` on a completed conversion (C `true`);
     /// `Err(ResamplerError::Convert)` when `swr_convert` fails (C
-    /// `false` — C leaves `*out_frames`/`*ts_offset` unwritten; neither is
-    /// reported here).
+    /// `false` — by then C has already written `*ts_offset`; only
+    /// `*out_frames` is left unwritten. Neither is reported here — see the
+    /// module docs' divergence note for the failure path).
     fn resample(
         &mut self,
         input: &[&[u8]],
@@ -259,10 +287,13 @@ pub trait Resampler {
 /// list; the remaining entries are C's implicit `0.0`). Two things to
 /// notice — copy the C exactly, do not "fix" it (P2-06.2):
 ///
-/// - the LFE channel (index 3 in the FL/FR/FC/LFE/... order) gets a `0`
-///   coefficient for 3-channel (row 2), 5-channel (row 4) and 8-channel
-///   (row 7) outputs — but **not** for 6-channel (row 5, 5.1: all ones,
-///   LFE included). The pinned reference is inconsistent there; the golden
+/// - the LFE channel gets a `0` coefficient for 3-channel (row 2),
+///   5-channel (row 4) and 8-channel (row 7) outputs — but **not** for
+///   6-channel (row 5, 5.1: all ones, LFE included). The LFE *index*
+///   depends on the row's layout: it is index 3 in the FL/FR/FC/LFE/...
+///   order (rows 4, 5, 7) but index 2 for 2.1 (row 2, FL|FR|LFE — no
+///   center, so index 3 there is implicit padding zero). The pinned
+///   reference is inconsistent at row 5; the golden
 ///   (`test/golden/ref-dump/media.golden`, `# media/resampler`) pins it
 ///   as-is.
 /// - rows 0 and 6 are unreachable through OBS layouts (row 0: the
@@ -332,9 +363,10 @@ mod tests {
 
     /// The trait is object-safe and usable as the injected dependency
     /// S-032 §9 describes: a stand-in behind `Box<dyn Resampler>` whose
-    /// creation arguments and resample calls are observable (the
-    /// conformance harness's zero-order-hold fake plays the same role —
-    /// `test/conformance/gen/avio_stubs.c`).
+    /// creation arguments and resample calls are observable (the S-032
+    /// conformance harness's zero-order-hold stand-in plays the same role —
+    /// `test/conformance/gen/audiomix_stubs.c`; the S-044 avio harness has
+    /// a separate, non-ZOH, fake — `test/conformance/gen/avio_stubs.c`).
     #[test]
     fn trait_is_object_safe_with_a_fake() {
         struct HoldFake {

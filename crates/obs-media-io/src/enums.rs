@@ -15,7 +15,10 @@
 //!
 //! Layout: C enums are `int` (4 bytes on LP64); the `#[repr(C)]` struct
 //! mirrors below are asserted against the conformance vector
-//! `mediaconv/01-enums-layouts` (`sizeof`/`offsetof`, LP64). The name
+//! `mediaconv/01-enums-layouts` (`sizeof`/`offsetof`, LP64) — except
+//! `video_frame`/`media_frames_per_second` (their own subtasks) and
+//! `resample_info` (P2-06.1 — the dump example does not emit it yet, so
+//! it is covered by the Rust const assertions below alone). The name
 //! functions (`format_is_yuv`, `get_video_format_name`, `resolve_video_range`,
 //! …) are deliberately NOT ported — they belong to later subtasks.
 
@@ -339,7 +342,10 @@ pub struct ResampleInfo {
 
 // LP64 layout assertions (conformance vector `mediaconv/01-enums-layouts`;
 // C enums are `int` = 4 bytes). `video_frame` and `media_frames_per_second`
-// are asserted by their own subtasks (P2-03 and the frame-rate port).
+// are asserted by their own subtasks (P2-03 and the frame-rate port);
+// `ResampleInfo` (P2-06.1) is NOT in that vector — the dump example does
+// not emit it — so its assertions below rest on the C struct definition
+// (audio-resampler.h: `uint32_t` + two `int` enums) alone.
 const _: () = {
     assert!(size_of::<VideoFormat>() == 4);
     assert!(size_of::<VideoTrc>() == 4);
