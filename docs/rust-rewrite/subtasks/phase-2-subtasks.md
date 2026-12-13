@@ -126,18 +126,18 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-07 Audio maths
 
-- [ ] **P2-07.1 dB conversion**
+- [x] **P2-07.1 dB conversion** — **delivered 2026-12-13 (P2-07):** `mul_to_db`/`db_to_mul` ported as faithful f32 in `crates/obs-media-io/src/audio_math.rs` (S-013 R10 edges: 0/−0 → −inf, negative/−inf/NaN → NaN, +inf → +inf; non-finite db → 0, large db → +inf). Golden `# media/audio-math` (27 edge lines byte-identical to the 42-audio-db vector + 28-point grid, cross-arch stable). Done-when (table + edge-value golden) met.
   - Files: `libobs/media-io/audio-math.h` (43).
   - Steps: port `mul_to_db`, `db_to_mul` as f32 per R10: 0 → −inf, negative mul → NaN, +inf → +inf, non-finite db → 0, large db → +inf.
   - Spec: S-013 R10.
   - Vectors: mediaconv `mul_to_db`, `db_to_mul`.
   - Done when: table + edge-value golden.
-- [ ] **P2-07.2 Conformance**
+- [x] **P2-07.2 Conformance** — **delivered 2026-12-13 (P2-07):** mediaconv 42-audio-db green via the inline mini runner (the known 41-audio-time aarch64 fail is pre-existing/host-dependent). Done-when (green) met.
   - Steps: run the mediaconv scripts covering the dB maths against the Rust runner.
   - Spec: S-013 `mediaconv`.
   - Vectors: test/conformance/scripts/mediaconv/.
   - Done when: green.
-- [ ] **P2-07.3 Tests**
+- [x] **P2-07.3 Tests** — **delivered 2026-12-13 (P2-07):** 9 inline unit tests (R10 edges exact where no libm, vector anchors, round trips) + 2 golden-replay/drift integration tests + `docs/tests/media-audio-math.md`. The static-inline C functions are ported (not linked). Done-when (equal to the C golden including the R10 edge values) met. **G4 note:** the golden is deliberately libm-dependent (it must byte-match the C vector, itself log10f/powf output) — documented in ref-dump-media.c (review option C); the CI reference-dump byte-diff is x86_64-only today.
   - Steps: standalone unit tests for `mul_to_db`/`db_to_mul` (static inline in C: they must be compiled into the test binary — port them, do not link the C header).
   - Done when: equal to the C golden including the R10 edge values (0, ±inf, NaN).
 
