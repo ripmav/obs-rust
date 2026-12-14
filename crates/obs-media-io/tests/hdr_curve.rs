@@ -6,14 +6,20 @@
 //! constants transcribed from `libobs/data/color.effect` (S-053 R40/R41).
 //! The golden is generated from the Rust formulas (there is no C source —
 //! the shader does this maths on the GPU), so the test regenerates the file
-//! and compares byte for byte:
+//! and compares it against the committed golden:
 //!
 //! ```text
 //! HDR_GOLDEN_REGEN=1 cargo nextest run -p obs-media-io --test hdr_curve
 //! ```
 //!
-//! Regeneration is deterministic (pure `f64` arithmetic, fixed format), so
-//! a re-run without the env var is byte-identical (P2-05.3 Done-when).
+//! Regeneration is deterministic on a given platform (pure `f64` arithmetic,
+//! fixed format). The PQ/HLG curves use `log2`/`powf`/`exp2`/`ln`, whose libm
+//! results differ by ~1 ULP across glibc / MSVC / libsystem (measured 2026-12:
+//! 1 ULP on macOS and Windows vs the Linux-generated golden, in a handful of
+//! the 1024 curve points), so a byte-exact cross-platform compare is not
+//! portable. The comparison is therefore ULP-tolerant on the numeric lines
+//! (the header / section lines stay byte-exact); P2-05.3's "byte-identical
+//! re-run" holds on the generating platform, cross-platform it is ULP-stable.
 
 use obs_media_io::hdr::{
     hlg_to_linear_channel, linear_to_hlg_channel, linear_to_st2084_channel,
@@ -78,8 +84,24 @@ fn regenerate() -> String {
     out
 }
 
+/// Tolerance for the libm ULP drift in the curve values. The PQ/HLG curves use
+/// `log2`/`powf`/`exp2`/`ln`, whose results differ by ~1 ULP across libm
+/// implementations (measured: 1 ULP on macOS and Windows vs the Linux golden).
+/// Real formula/transcription errors are factor-level (≥1e15 ULP), far above
+/// this, so a small budget is both safe and portable.
+const MAX_GOLDEN_ULP: u64 = 8;
+
+/// Number of representable `f64` steps between two finite values. Curve values
+/// are non-negative, where the magnitude bit pattern is monotonic in value.
+fn ulp_diff(a: f64, b: f64) -> u64 {
+    if a == b {
+        return 0;
+    }
+    a.abs().to_bits().abs_diff(b.abs().to_bits())
+}
+
 #[test]
-fn hdr_curve_golden_is_byte_identical() {
+fn hdr_curve_golden_matches() {
     let want = regenerate();
     if std::env::var_os("HDR_GOLDEN_REGEN").is_some() {
         std::fs::write(GOLDEN, &want)
@@ -89,11 +111,48 @@ fn hdr_curve_golden_is_byte_identical() {
     }
     let got = std::fs::read_to_string(GOLDEN)
         .unwrap_or_else(|e| panic!("read {}: {e}", std::path::Path::new(GOLDEN).display()));
+    let gl: Vec<&str> = got.lines().collect();
+    let wl: Vec<&str> = want.lines().collect();
     assert_eq!(
-        got, want,
-        "hdr-curve.golden differs — regenerate with HDR_GOLDEN_REGEN=1 \
-         cargo nextest run -p obs-media-io --test hdr_curve"
+        gl.len(),
+        wl.len(),
+        "hdr-curve.golden line count differs: got {} want {}",
+        gl.len(),
+        wl.len()
     );
+    let mut worst = (0u64, 0usize);
+    for (i, (g, w)) in gl.iter().copied().zip(wl).enumerate() {
+        if w.starts_with('#') || w.is_empty() {
+            assert_eq!(
+                g,
+                w,
+                "hdr-curve.golden header/section line {} differs",
+                i + 1
+            );
+        } else {
+            let gf: f64 = g.parse().unwrap_or_else(|e| {
+                panic!("hdr-curve.golden line {} is not an f64 ({g:?}): {e}", i + 1)
+            });
+            let wf: f64 = w.parse().unwrap_or_else(|e| {
+                panic!("hdr-curve.golden line {} is not an f64 ({w:?}): {e}", i + 1)
+            });
+            let d = ulp_diff(gf, wf);
+            if d > worst.0 {
+                worst = (d, i + 1);
+            }
+            assert!(
+                d <= MAX_GOLDEN_ULP,
+                "hdr-curve.golden line {} differs by {d} ULP (> {MAX_GOLDEN_ULP}): got {gf}, want {wf}",
+                i + 1
+            );
+        }
+    }
+    if worst.0 > 0 {
+        eprintln!(
+            "hdr-curve golden: max libm ULP drift = {} (line {}), within {MAX_GOLDEN_ULP}",
+            worst.0, worst.1
+        );
+    }
 }
 
 /// Spot checks that pin the golden to the spec's formula shape at the
