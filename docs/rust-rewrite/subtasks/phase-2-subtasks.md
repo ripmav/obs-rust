@@ -94,16 +94,16 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-05 HDR helpers
 
-- [ ] **P2-05.1 Transfer functions**
+- [x] **P2-05.1 Transfer functions** — **delivered 2026-12-13 (P2-05):** SMPTE ST 2084 PQ EOTF/OETF + BT.2100 HLG OETF/EOTF + OOTF helpers as a pure-Rust f64 reference in `crates/obs-media-io/src/hdr.rs` (NOT `crates/obs-media` — the subtask crate name is stale; obs-media-io is the actual Phase-2 media crate); 256-point golden. The constants are transcribed verbatim from the pinned `libobs/data/color.effect` (S-053 R40 pins color.effect's structure; R41 pins default.effect — neither pins the PQ/HLG numerics, so color.effect is the numeric source, not the spec). Done-when (256-point golden) met.
   - Files: none in C (libobs has no CPU-side PQ/HLG maths — `libobs/data/color.effect` + `format_conversion.effect` do it in shaders, S-053 R41; FFmpeg elsewhere). `obs_get_video_hdr_nominal_peak_level` / `obs_get_video_sdr_white_level` are thin getters in `libobs/obs.c` (3491) — Phase 4.
   - Steps: implement SMPTE ST 2084 PQ EOTF/OETF and BT.2100 HLG encode/decode as a pure-Rust reference in `crates/obs-media`; 256-point golden.
   - Spec: S-053 §5.4 R41 pins the shader-side PQ/HLG constants (ST2084 both ways, HLG OOTF/EOTF) the curves must agree with.
   - Done when: 256-point golden.
-- [ ] **P2-05.2 Tonemap constants**
+- [x] **P2-05.2 Tonemap constants** — **delivered 2026-12-13 (P2-05):** module-doc constants table in hdr.rs (PQ/HLG constants, HLG OOTF luma weights, the sRGB curve from srgb.h cross-referencing obs-math::srgb P1-18, reinhard, rec709↔rec2020 matrix rows). Done-when (constants documented) met.
   - Files: `libobs/data/color.effect` (S-053 R41: `reinhard`, `rec709_to_rec2020`, `rec2020_to_rec709`).
   - Steps: document the constants used by the `sdr-on-hdr` / `hdr-tonemap` filters (Phase 5, P5-01.4) with the sRGB curve from P1-18 (`libobs/graphics/srgb.h`, 177).
   - Done when: constants documented.
-- [ ] **P2-05.3 Golden**
+- [x] **P2-05.3 Golden** — **delivered 2026-12-13 (P2-05):** `test/golden/hdr-curve.golden` (constants/tonemap-table header + 4 curve sections × 256 points at u=i/255, `{:.17}`) + `tests/hdr_curve.rs` (regenerate + byte-compare, `HDR_GOLDEN_REGEN=1`). Done-when (goldens committed + byte-identical re-run) met. The re-review caught + fixed an HLG OETF slope defect (β/ln2 → β·ln2, off by 1/ln²2) before merge; a new HLG round-trip test now pins the slope. **Cross-platform (2026-12-14):** the PQ/HLG curves use `log2`/`powf`/`exp2`/`ln`, whose libm differs by ~1 ULP across glibc/MSVC/libsystem (measured 1 ULP on macOS + Windows vs the Linux golden, in a handful of the 1024 points), so a byte-exact compare is not portable; the test (renamed `hdr_curve_golden_is_byte_identical` → `hdr_curve_golden_matches`) now compares ULP-tolerantly on the numeric lines (header/section byte-exact, budget 8 ULP). The Done-when's byte-identical re-run holds on the generating platform; cross-platform the golden is ULP-stable.
   - Steps: commit the PQ/HLG 256-point curve goldens and the tonemap-constant table.
   - Done when: goldens committed and re-running is byte-identical.
 
