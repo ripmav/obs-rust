@@ -417,6 +417,64 @@ static void rd_dump_params(void)
 	}
 }
 
+/* P2-06.3: the resampler mix tables from audio-resampler-ffmpeg.c. That
+ * file needs the libswresample/libavutil headers (unavailable to the
+ * dumper build — the P2-06.2 deferral), so this is a verbatim copy of the
+ * file-local mono-upmix matrix constant + a name-mirror of
+ * `convert_speaker_layout` (the C returns AV_CH_LAYOUT_* masks; the
+ * dumper prints the mask symbols the C switch names — the OBS-side
+ * mapping is what is pinned here, the mask values are FFmpeg's). Same
+ * verbatim-copy precedent as mix_audio above. */
+static const double rd_mono_upmix_matrix[MAX_AUDIO_CHANNELS][MAX_AUDIO_CHANNELS] = {
+	{1},
+	{1, 1},
+	{1, 1, 0},
+	{1, 1, 1, 1},
+	{1, 1, 1, 0, 1},
+	{1, 1, 1, 1, 1, 1},
+	{1, 1, 1, 0, 1, 1, 1},
+	{1, 1, 1, 0, 1, 1, 1, 1},
+};
+
+static const char *rd_speaker_av_layout(int layout)
+{
+	switch (layout) {
+	case SPEAKERS_UNKNOWN:
+		return "0";
+	case SPEAKERS_MONO:
+		return "AV_CH_LAYOUT_MONO";
+	case SPEAKERS_STEREO:
+		return "AV_CH_LAYOUT_STEREO";
+	case SPEAKERS_2POINT1:
+		return "AV_CH_LAYOUT_SURROUND";
+	case SPEAKERS_4POINT0:
+		return "AV_CH_LAYOUT_4POINT0";
+	case SPEAKERS_4POINT1:
+		return "AV_CH_LAYOUT_4POINT1";
+	case SPEAKERS_5POINT1:
+		return "AV_CH_LAYOUT_5POINT1_BACK";
+	case SPEAKERS_7POINT1:
+		return "AV_CH_LAYOUT_7POINT1";
+	}
+	return "0";
+}
+
+static void rd_dump_resampler(void)
+{
+	printf("# media/resampler\n");
+	for (int row = 0; row < MAX_AUDIO_CHANNELS; row++) {
+		printf("matrix row=%d\n", row);
+		printf(" ");
+		for (int ch = 0; ch < MAX_AUDIO_CHANNELS; ch++)
+			printf(" %g", rd_mono_upmix_matrix[row][ch]);
+		printf("\n");
+	}
+	static const int spks[] = {SPEAKERS_UNKNOWN, SPEAKERS_MONO, SPEAKERS_STEREO, SPEAKERS_2POINT1,
+				   SPEAKERS_4POINT0, SPEAKERS_4POINT1, SPEAKERS_5POINT1, SPEAKERS_7POINT1};
+	for (size_t i = 0; i < sizeof(spks) / sizeof(spks[0]); i++)
+		printf("layout spk=%d av=%s\n", spks[i], rd_speaker_av_layout(spks[i]));
+}
+
 void obs_ref_dump_media(void)
 {
 	rd_dump_audio();
@@ -424,4 +482,5 @@ void obs_ref_dump_media(void)
 	rd_dump_pixels_range();
 	rd_dump_matrices();
 	rd_dump_params();
+	rd_dump_resampler();
 }

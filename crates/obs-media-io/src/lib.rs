@@ -33,11 +33,18 @@
 //!   curves live in `libobs/data/color.effect`, S-053 R40/R41) plus the
 //!   tonemap-constant documentation for the Phase-5 HDR filters
 //!   (P2-05.1/.2/.3; golden `test/golden/hdr-curve.golden`).
+//! - [`resampler`]: the `Resampler` trait, `ResamplerError` and the
+//!   creation-argument shape from `audio-resampler.h` (P2-06.1, S-032
+//!   R02/R03 + §9), plus the fixed mono-upmix matrix and the
+//!   speaker-layout mapping from `audio-resampler-ffmpeg.c` (P2-06.3).
+//!   The swresample-backed implementation is **deferred** (P2-06.2:
+//!   libswresample is not available on this host or in CI).
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
-//! `resolve_video_range`, …), the resampler and the scaler's numerical
-//! implementation.
+//! `resolve_video_range`, …), the resampler's and the scaler's numerical
+//! implementations (P2-06.2 / P2-03.2 — both deferred with their FFmpeg
+//! libs).
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/media-io/` (tag 33.0.1). The
@@ -52,4 +59,5 @@ pub mod fourcc;
 pub mod frame;
 pub mod hdr;
 pub mod matrices;
+pub mod resampler;
 pub mod scaler;

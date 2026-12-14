@@ -6,15 +6,19 @@
 //! `VIDEO_OUTPUT_*` constants, `struct video_data`, `struct video_scale_info`)
 //! and `libobs/media-io/audio-io.h` (enum `audio_format`, `speaker_layout`,
 //! the `AUDIO_OUTPUT_*` and `MAX_*` constants, `struct audio_data`,
-//! `struct audio_output_data`, `struct audio_convert_info`) plus
-//! `libobs/media-io/media-io-defs.h` (`MAX_AV_PLANES`).
+//! `struct audio_output_data`, `struct audio_convert_info`),
+//! `libobs/media-io/audio-resampler.h` (`struct resample_info`, P2-06.1)
+//! plus `libobs/media-io/media-io-defs.h` (`MAX_AV_PLANES`).
 //!
 //! Pitfalls pinned here: `SPEAKERS_7POINT1` is **8**, not 7 (there is no
 //! 7.1-with-7-channels value); `VIDEO_FORMAT_R10L` is the last format, 25.
 //!
 //! Layout: C enums are `int` (4 bytes on LP64); the `#[repr(C)]` struct
 //! mirrors below are asserted against the conformance vector
-//! `mediaconv/01-enums-layouts` (`sizeof`/`offsetof`, LP64). The name
+//! `mediaconv/01-enums-layouts` (`sizeof`/`offsetof`, LP64) — except
+//! `video_frame`/`media_frames_per_second` (their own subtasks) and
+//! `resample_info` (P2-06.1 — the dump example does not emit it yet, so
+//! it is covered by the Rust const assertions below alone). The name
 //! functions (`format_is_yuv`, `get_video_format_name`, `resolve_video_range`,
 //! …) are deliberately NOT ported — they belong to later subtasks.
 
@@ -325,9 +329,23 @@ pub struct AudioConvertInfo {
     pub allow_clipping: bool,
 }
 
+/// C `struct resample_info` (audio-resampler.h) — the resampler
+/// creation-argument shape (`audio_resampler_create(dst, src)`, P2-06.1;
+/// see [`crate::resampler`]).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ResampleInfo {
+    pub samples_per_sec: u32,
+    pub format: AudioFormat,
+    pub speakers: SpeakerLayout,
+}
+
 // LP64 layout assertions (conformance vector `mediaconv/01-enums-layouts`;
 // C enums are `int` = 4 bytes). `video_frame` and `media_frames_per_second`
-// are asserted by their own subtasks (P2-03 and the frame-rate port).
+// are asserted by their own subtasks (P2-03 and the frame-rate port);
+// `ResampleInfo` (P2-06.1) is NOT in that vector — the dump example does
+// not emit it — so its assertions below rest on the C struct definition
+// (audio-resampler.h: `uint32_t` + two `int` enums) alone.
 const _: () = {
     assert!(size_of::<VideoFormat>() == 4);
     assert!(size_of::<VideoTrc>() == 4);
@@ -361,6 +379,11 @@ const _: () = {
     assert!(offset_of!(AudioConvertInfo, format) == 4);
     assert!(offset_of!(AudioConvertInfo, speakers) == 8);
     assert!(offset_of!(AudioConvertInfo, allow_clipping) == 12);
+
+    assert!(size_of::<ResampleInfo>() == 12);
+    assert!(offset_of!(ResampleInfo, samples_per_sec) == 0);
+    assert!(offset_of!(ResampleInfo, format) == 4);
+    assert!(offset_of!(ResampleInfo, speakers) == 8);
 };
 
 #[cfg(test)]
