@@ -39,6 +39,8 @@
 //!   speaker-layout mapping from `audio-resampler-ffmpeg.c` (P2-06.3).
 //!   The swresample-backed implementation is **deferred** (P2-06.2:
 //!   libswresample is not available on this host or in CI).
+//! - [`audio_math`]: the `audio-math.h` static-inline dB helpers
+//!   `mul_to_db` / `db_to_mul` (P2-07.1, S-013 R10).
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
@@ -53,6 +55,7 @@
 //! vectors `mediaconv/01-enums-layouts` and `mediaconv/03-fourcc`.
 
 pub mod audio;
+pub mod audio_math;
 pub mod convert;
 pub mod enums;
 pub mod fourcc;
