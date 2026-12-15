@@ -1300,30 +1300,85 @@ mod tests {
     use std::sync::MutexGuard;
 
     /// The allocation-counting harness (the P2-08 `CountingAlloc`
-    /// pattern): counts **live** blocks (alloc − dealloc) while gated by
-    /// [`ALLOC_COUNTING`] (off by default — the other tests are
-    /// unaffected); `cargo nextest` runs each test in its own process, and
-    /// the scenario lock serialises the guarded test under `cargo test`.
+    /// pattern), hardened for **shared-process** `cargo test --tests`
+    /// runs. The naive form (a process-global alloc−dealloc counter)
+    /// counts *every* thread's allocations while the window is open — and
+    /// under `cargo test` the other lib tests run in parallel in the same
+    /// process, so their straddling allocations/frees corrupt the count
+    /// (the `left: 3` flake). Two rules make the window exact:
+    ///
+    /// 1. **Only the counting thread's allocations count** — a window is
+    ///    opened by one thread (token [`WINDOW`], mirrored in the
+    ///    thread-local [`MY_WINDOW`]); every other thread's allocations
+    ///    are invisible to it.
+    /// 2. **A free of a counted block counts wherever it happens** — the
+    ///    worker thread frees the blocks `open`/`connect` allocated on
+    ///    the test thread when the handle drops (R62's very frees), so
+    ///    each counted block's pointer is recorded in [`OWNED`] and its
+    ///    free — on any thread — removes it. The live count is
+    ///    `OWNED.len()`.
+    ///
+    /// Together: `live` = the blocks the counting thread allocated inside
+    /// the window that had not been freed (by anyone) when it closed —
+    /// 0 proves the window's allocations were all released (R62), while
+    /// parallel tests' allocations can neither add to nor mask it.
     pub struct CountingAlloc;
 
-    static ALLOC_LIVE: AtomicUsize = AtomicUsize::new(0);
-    static ALLOC_COUNTING: AtomicBool = AtomicBool::new(false);
+    /// The open window's token (0 = no window; tokens are 1-based and
+    /// unique per window, so a stale read can never match a live window).
+    static WINDOW: AtomicU64 = AtomicU64::new(0);
+    static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+    // The thread that opened the window (0 = not the window thread).
+    thread_local! {
+        static MY_WINDOW: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// The counted blocks: pointers allocated on the counting thread while
+    /// the window is open. A `dealloc` of one of these — on **any** thread
+    /// — removes it (that is the live-count decrement). The lock guards
+    /// short, allocation-free critical sections only (`position`/`remove`
+    /// never allocate; the Vec is pre-reserved when the window opens, so
+    /// `push` never grows either — a growing `push` would re-enter the
+    /// allocator while the lock is held and deadlock).
+    static OWNED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+    /// Serialises [`count_live`] windows crate-wide (there is one
+    /// counting test today; this makes "one window at a time" a guarantee
+    /// rather than a hope — two overlapping windows would otherwise
+    /// overwrite each other's token).
+    static WINDOW_LOCK: Mutex<()> = Mutex::new(());
 
     // SAFETY: the impl only forwards to `System` (the platform allocator,
-    // which fulfils the `GlobalAlloc` contract) and performs atomic counter
-    // updates that never allocate or fail.
+    // which fulfils the `GlobalAlloc` contract) and performs atomic/lock
+    // updates that never allocate or fail (see [`OWNED`]).
     unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
         unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-            if ALLOC_COUNTING.load(Ordering::Relaxed) {
-                ALLOC_LIVE.fetch_add(1, Ordering::Relaxed);
-            }
             // SAFETY: delegating to the platform allocator.
-            unsafe { std::alloc::System.alloc(layout) }
+            let ptr = unsafe { std::alloc::System.alloc(layout) };
+            let window = WINDOW.load(Ordering::Relaxed);
+            if !ptr.is_null()
+                && window != 0
+                && MY_WINDOW.with(|w| w.get()) == window
+            {
+                // This thread's own allocation inside the window: record
+                // it so a free on ANY thread decrements the live count.
+                let mut owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
+                if owned.len() < owned.capacity() {
+                    owned.push(ptr as usize);
+                }
+                // (capacity is reserved 64Ki entries per window vs the few
+                // hundred a window uses; the guard only keeps a hypothetical
+                // overflow from re-entering the allocator.)
+            }
+            ptr
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-            if ALLOC_COUNTING.load(Ordering::Relaxed) {
-                ALLOC_LIVE.fetch_sub(1, Ordering::Relaxed);
+            if WINDOW.load(Ordering::Relaxed) != 0 {
+                let mut owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(i) = owned.iter().position(|&p| p == ptr as usize) {
+                    owned.remove(i);
+                }
             }
             // SAFETY: delegating to the platform allocator.
             unsafe { std::alloc::System.dealloc(ptr, layout) }
@@ -1334,20 +1389,31 @@ mod tests {
     static COUNTING: CountingAlloc = CountingAlloc;
 
     /// Run `f` with live-block counting enabled; returns the **net** block
-    /// count `f` left behind (0 = every allocation freed).
+    /// count `f` left behind (0 = every block the counting thread
+    /// allocated inside the window was freed by the time it closed).
     fn count_live<T>(f: impl FnOnce() -> T) -> (T, usize) {
-        ALLOC_LIVE.store(0, Ordering::Relaxed);
-        ALLOC_COUNTING.store(true, Ordering::Relaxed);
-        // RAII: a panic in `f` must not leave the flag true process-wide.
-        struct RestoreCounting;
-        impl Drop for RestoreCounting {
+        let _serial = WINDOW_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed) + 1;
+        // Reset the owned list and pre-reserve it BEFORE the window opens
+        // (the reserve allocates — outside the window, uncounted).
+        {
+            let mut owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
+            owned.clear();
+            owned.reserve(1 << 16);
+        }
+        MY_WINDOW.with(|w| w.set(token));
+        WINDOW.store(token, Ordering::Relaxed);
+        // RAII: a panic in `f` must not leave the window open process-wide.
+        struct RestoreWindow;
+        impl Drop for RestoreWindow {
             fn drop(&mut self) {
-                ALLOC_COUNTING.store(false, Ordering::Relaxed);
+                WINDOW.store(0, Ordering::Relaxed);
+                MY_WINDOW.with(|w| w.set(0));
             }
         }
-        let _restore = RestoreCounting;
+        let _restore = RestoreWindow;
         let out = f();
-        let live = ALLOC_LIVE.load(Ordering::Relaxed);
+        let live = OWNED.lock().unwrap_or_else(|e| e.into_inner()).len();
         drop(_restore);
         (out, live)
     }

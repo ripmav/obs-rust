@@ -29,7 +29,7 @@
 //! makes a stuck worker fail the test fast instead of parking it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -95,6 +95,19 @@ fn take_log() -> Vec<Delivery> {
         .unwrap_or_else(|e| e.into_inner())
         .take()
         .unwrap_or_default()
+}
+
+/// Serialises the tests **within this binary**: the consumer's [`LOG`] is
+/// a process-global static (the `extern "C"` callback cannot carry
+/// per-test state), so two tests running at once in the same process
+/// would feed one log from both workers (the shared-process `cargo test`
+/// flake). `cargo nextest` gives each test its own process; this lock
+/// reproduces that isolation for `cargo test --tests` / `cargo llvm-cov`.
+/// A panicking test releases it via the guard's poison-tolerant re-lock.
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn serialise() -> MutexGuard<'static, ()> {
+    TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 extern "C" fn consumer(param: usize, data: &mut VideoData) {
@@ -167,6 +180,7 @@ fn options(creations: Creations) -> VideoOutputOptions {
 /// `None`).
 #[test]
 fn ring_semantics_with_live_worker() {
+    let _serial = serialise();
     reset_log();
     let creations = Arc::new(Mutex::new(Vec::new()));
     let out = open(&info(30, 1, 3), &options(creations)).expect("open");
@@ -220,6 +234,7 @@ fn ring_semantics_with_live_worker() {
 /// cache slot's.
 #[test]
 fn two_inputs_different_formats() {
+    let _serial = serialise();
     reset_log();
     let creations: Creations = Arc::new(Mutex::new(Vec::new()));
     let out = open(&info(30, 1, 3), &options(creations.clone())).expect("open");
@@ -311,6 +326,7 @@ fn two_inputs_different_formats() {
 /// lock can fail (a failed lock would fold — R23).
 #[test]
 fn producer_consumer_lock_unlock() {
+    let _serial = serialise();
     reset_log();
     let creations: Creations = Arc::new(Mutex::new(Vec::new()));
     let out = open(&info(30, 1, 4), &options(creations)).expect("open");
@@ -363,6 +379,7 @@ fn producer_consumer_lock_unlock() {
 /// phase 3 the texture-encoder increments (R40).
 #[test]
 fn ten_minute_simulated_run_equals_c() {
+    let _serial = serialise();
     reset_log();
     let creations: Creations = Arc::new(Mutex::new(Vec::new()));
     let out = open(&info(30, 1, 4), &options(creations)).expect("open");
@@ -425,6 +442,7 @@ fn ten_minute_simulated_run_equals_c() {
 /// freeing a child never stops the root (R52).
 #[test]
 fn divisor_children_24_30_60_ntsc() {
+    let _serial = serialise();
     let creations: Creations = Arc::new(Mutex::new(Vec::new()));
     for (num, den) in [(24u32, 1u32), (30, 1), (60, 1), (30000, 1001)] {
         let out = open(&info(num, den, 3), &options(creations.clone())).expect("open");
@@ -456,6 +474,7 @@ fn divisor_children_24_30_60_ntsc() {
 /// label changes nothing about the delivery cadence).
 #[test]
 fn child_delivery_uses_root_frame_time() {
+    let _serial = serialise();
     reset_log();
     let creations: Creations = Arc::new(Mutex::new(Vec::new()));
     let out = open(&info(48, 1, 3), &options(creations)).expect("open");
@@ -491,6 +510,7 @@ fn child_delivery_uses_root_frame_time() {
 /// `total = 4`).
 #[test]
 fn gated_lag_folds_and_repeats() {
+    let _serial = serialise();
     reset_log();
     let creations: Creations = Arc::new(Mutex::new(Vec::new()));
 
