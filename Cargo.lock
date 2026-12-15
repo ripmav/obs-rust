@@ -635,6 +635,9 @@ dependencies = [
 [[package]]
 name = "obs-media-io"
 version = "0.1.0"
+dependencies = [
+ "loom",
+]
 
 [[package]]
 name = "obs-netutil"
