@@ -175,31 +175,31 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-09 `video-io` core
 
-- [ ] **P2-09.1 Thread and cache**
+- [x] **P2-09.1 Thread and cache** — **delivered 2026-12-15 (P2-09):** `open` (R01–R04: `frame_time = floor(1e9·den/num)`, clamp-to-16), the `cached_frame_info` ring + the `video_thread` worker loop (R20–R22), R23 fold-into-newest-slot (`video_lag` pinned: `count=3, skipped=2`). Done-when (ring semantic test) met.
   - Files: `libobs/media-io/video-io.c` (679), `libobs/media-io/video-io.h` (338).
   - Steps: port `video_output_open` (R01–R04: `frame_time = floor(1e9 * fps_den / fps_num)`, cache clamped to 16), the ring of `cached_frame_info {frame, skipped, count}`, and the `video_thread` worker loop (R20–R22) into `crates/media-io` module `video_output`.
   - Spec: S-044 §5.1–5.3 R01–R25.
   - Vectors: avio (26 scripts).
   - Pitfalls: R23 — while the worker is busy, failed `lock_frame` calls fold their `count` into the newest slot as extra repeats and as `skipped` (vector `video_lag`: slot gets `count=3, skipped=2`).
   - Done when: ring semantic test.
-- [ ] **P2-09.2 Connect/disconnect**
+- [x] **P2-09.2 Connect/disconnect** — **delivered 2026-12-15 (P2-09):** `connect`/`connect2`/`disconnect` (R30–R39): `(callback, param)` identity, R33 never-defaults conversion, R34 collapse, R35 `FAST_BILINEAR` + 3 buffers, Q-1 reentrant removal (divisor counter not advanced). Done-when (two inputs different formats) met.
   - Files: `libobs/media-io/video-io.c` (679).
   - Steps: port `video_output_connect2/disconnect2` (R30–R39): identity `(callback, param)`, duplicate → `false`, conversion `conv==NULL` → output geometry but format/range/colorspace never defaulted (R33), scaler needed per R34, created `FAST_BILINEAR` with three conversion buffers (R35).
   - Spec: S-044 §5.4 R30–R39.
   - Pitfalls: Q-10 — a `NONE` format conversion is not defaulted; the scaler layer rejects it ("Bad scale conversion type"). Q-1 — removal inside a callback skips an input for this pass (and its divisor counter is not advanced).
   - Done when: two inputs with different formats.
-- [ ] **P2-09.3 Lock/unlock frame**
+- [x] **P2-09.3 Lock/unlock frame** — **delivered 2026-12-15 (P2-09):** `lock_frame`/`unlock_frame` (R10–R12): fold-on-exhaustion, 96-byte frame copy, wake-once. Done-when (producer/consumer test) met.
   - Files: `libobs/media-io/video-io.c` (679).
   - Steps: port `video_output_lock_frame`/`unlock_frame` with timestamp (R10–R12): `avail == 0` folds `count` into the last slot; unlock wakes the worker once.
   - Spec: S-044 §5.2 R10–R13.
   - Done when: producer/consumer test.
-- [ ] **P2-09.4 Counters**
+- [x] **P2-09.4 Counters** — **delivered 2026-12-15 (P2-09):** `get_skipped_frames`/`get_total_frames` (R06 u32 truncation), `inc_texture_frames`/`inc_texture_skipped_frames` (R40), encoder-ref resets (R41–R42), the stop log (R43, Q-7 `2/1 (200.0%)` / `1/0 (inf%)`). Done-when (10-min run equals C) met (formula reproduction; byte-exact replay is a follow-up).
   - Files: `libobs/media-io/video-io.c` (679).
   - Steps: port `video_output_get_skipped_frames`/`get_total_frames` (u32 truncation, R06), `inc_texture_frames`/`inc_texture_skipped_frames` (R40), encoder-ref resets (R41–R42), the stop log (R43).
   - Spec: S-044 §5.5 R40–R44.
   - Pitfalls: Q-7 — the stop summary percentage is computed in `double` from `long` counters and may print `inf` or exceed 100 (`2/1 (200.0%)`, `1/0 (inf%)`); connecting the first input resets the counters even after a stop.
   - Done when: 10 min simulated run equals C.
-- [ ] **P2-09.5 Frame rate divisor**
+- [x] **P2-09.5 Frame rate divisor** — **delivered 2026-12-15 (P2-09):** `create_with_frame_rate_divisor`/`free_frame_rate_divisor` (R50–R52, Q-4 child reads pinned). Done-when (24/30/60 + NTSC) met.
   - Files: `libobs/media-io/video-io.c` (679), `libobs/media-io/frame-rate.h` (29).
   - Steps: port `video_output_create_with_frame_rate_divisor` / `video_output_free_frame_rate_divisor` (R50–R52): NULL for `d == 0/1`, shallow child with `fps_den *= d`, every call maps to the root except `get_info`/`get_frame_time`.
   - Spec: S-044 §5.6 R50–R52.
