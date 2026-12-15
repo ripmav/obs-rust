@@ -29,6 +29,19 @@ of `tools/test-matrix-check.py`, listed for completeness).
 
 Notes:
 
+- Shared-process robustness (`cargo test --tests` / `cargo llvm-cov`
+  run the tests in one process per binary; `cargo nextest` isolates each
+  test in its own process): the module's counting-allocator harness
+  (R62's `drop_frees_every_frame_block`) counts only the counting
+  thread's allocations while still subtracting a free of any counted
+  block wherever it happens — the worker thread frees the blocks
+  `open`/`connect` allocated, so a process-global alloc−dealloc counter
+  (the naive P2-08 form) let parallel tests' straddling allocations
+  corrupt the count (`left: 3`). Likewise the seven
+  `video_output_thread.rs` tests serialise on a binary-local `TEST_LOCK`
+  (the consumer `LOG` is a process-global static the `extern "C"`
+  callback cannot carry per-test state), reproducing nextest's
+  per-test isolation.
 - Why a test double for loom: loom models `std::sync`/`loom` primitives by
   intercepting their operations; the production module's `std::sync::Mutex`
   is invisible to loom, so the production `VideoOutput` cannot be

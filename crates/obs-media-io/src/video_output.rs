@@ -1356,10 +1356,7 @@ mod tests {
             // SAFETY: delegating to the platform allocator.
             let ptr = unsafe { std::alloc::System.alloc(layout) };
             let window = WINDOW.load(Ordering::Relaxed);
-            if !ptr.is_null()
-                && window != 0
-                && MY_WINDOW.with(|w| w.get()) == window
-            {
+            if !ptr.is_null() && window != 0 && MY_WINDOW.with(|w| w.get()) == window {
                 // This thread's own allocation inside the window: record
                 // it so a free on ANY thread decrements the live count.
                 let mut owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
