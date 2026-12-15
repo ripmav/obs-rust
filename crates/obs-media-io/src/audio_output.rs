@@ -962,11 +962,16 @@ impl Inner {
             }
             for (m, mix) in mixes.iter_mut().enumerate() {
                 let base = mix.base_mut(false);
-                for p in 0..self.planes.min(MAX_AUDIO_CHANNELS) {
+                for (p, slot) in data[m]
+                    .data
+                    .iter_mut()
+                    .enumerate()
+                    .take(self.planes.min(MAX_AUDIO_CHANNELS))
+                {
                     // SAFETY: `base` is the clamped buffer's base (in
                     // bounds, writable provenance); the row offset is
                     // within the contiguous array.
-                    data[m].data[p] = unsafe { base.add(p * FRAMES) };
+                    *slot = unsafe { base.add(p * FRAMES) };
                 }
             }
         }
@@ -2582,10 +2587,10 @@ mod tests {
             let n = usize::try_from(self.stub.out_frames.load(Ordering::SeqCst))
                 .expect("scripted frames");
             assert!(n <= FRAMES * 4);
-            for p in 0..2 {
+            for (p, out) in self.out.iter_mut().enumerate() {
                 let src = input.get(p).copied().unwrap_or(&[]);
-                for i in 0..n {
-                    self.out[p][i] = if i < FRAMES && (i * 4 + 4) <= src.len() {
+                for (i, sample) in out.iter_mut().enumerate().take(n) {
+                    *sample = if i < FRAMES && (i * 4 + 4) <= src.len() {
                         f32::from_ne_bytes(src[i * 4..i * 4 + 4].try_into().unwrap()) * 0.5
                     } else {
                         0.0
