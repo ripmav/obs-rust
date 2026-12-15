@@ -292,20 +292,28 @@ pub struct VideoData {
     pub timestamp: u64,
 }
 
-/// C `struct audio_data` (audio-io.h).
+/// C `struct audio_data` (audio-io.h): the per-input delivery buffer —
+/// `data[p]` are the plane pointers C hands the output callback
+/// (`uint8_t *data[MAX_AV_PLANES]`, **writable**: the C contract lets the
+/// callback read *and write* the mix/resampler storage through them; NULL
+/// at or beyond the plane count, R86), `frames` and `timestamp` (R83/R84).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AudioData {
-    pub data: [*const u8; MAX_AV_PLANES],
+    pub data: [*mut u8; MAX_AV_PLANES],
     pub frames: u32,
     pub timestamp: u64,
 }
 
-/// C `struct audio_output_data` (audio-io.h).
+/// C `struct audio_output_data` (audio-io.h): one mix's plane pointers for
+/// the input callback — `float *data[MAX_AUDIO_CHANNELS]` in C
+/// (**writable**: the callback writes the tick's samples through them —
+/// the avio runner's `afeed` does; NULL at or beyond the plane count,
+/// R86).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AudioOutputData {
-    pub data: [*const f32; MAX_AUDIO_CHANNELS],
+    pub data: [*mut f32; MAX_AUDIO_CHANNELS],
 }
 
 /// C `struct video_scale_info` (video-io.h).
