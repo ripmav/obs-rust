@@ -1,6 +1,6 @@
 # 0007. SPSC hand-off: a custom lock-free ring, not an external queue crate
 
-- Status: Proposed (implemented by P2-11.1/.3 on `feat/p2-11-lockfree-queues`; acceptance on merge)
+- Status: Accepted (landed with P2-11.1/.3 — PR for `feat/p2-11-lockfree-queues`)
 - Date: 2026-12-15
 - Supersedes: —
 - Superseded by: —

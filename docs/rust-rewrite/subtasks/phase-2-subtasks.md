@@ -227,15 +227,15 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-11 Lock-free queues
 
-- [ ] **P2-11.1 SPSC ring**
+- [x] **P2-11.1 SPSC ring** — **delivered 2026-12-16 (P2-11):** a custom `SpscRing<T>` in pure std (`crates/obs-media-io/src/spsc.rs`), zero new deps; **ADR 0007** records custom-vs-rtrb/crossbeam + the C `deque + mutex` pattern + S-061/D-27. Done-when (ADR note) met.
   - Files: `libobs/util/deque.h` (the replaced `deque + mutex` pattern).
   - Steps: choose `rtrb` or a custom SPSC ring; write the justification as an ADR note.
   - Note: no spec yet (threading primitives are gap S-061, decision D-27) — read the C.
   - Done when: ADR note.
-- [ ] **P2-11.2 Replace**
+- [ ] **P2-11.2 Replace** — **DEFERRED (P2-11):** the swap into the audio pending-buffer + video cache paths lands after P2-08 (`feat/p2-08-audio-io`/PR #141) + P2-09 merge to main (the audio path is not in this stack; the video path was still stacking). Recorded in ADR 0007 §Consequences + the test matrix.
   - Steps: swap the ring into the audio pending-buffer and video cache paths.
   - Done when: benchmark unchanged or better.
-- [ ] **P2-11.3 loom** models.
+- [x] **P2-11.3 loom** models — **delivered 2026-12-16 (P2-11):** two exhaustive loom models (capacity 2×2 + 1×2) mirroring the production index protocol lock-free (no critical section, mutation-verified) + a bounded real-thread structural test. Done-when (loom models green) met.
   - Done when: loom models green.
 
 ### P2-12 Real-time audit
