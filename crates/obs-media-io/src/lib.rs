@@ -50,6 +50,10 @@
 //! - [`clock`]: the `Clock { now_ns(), sleep_until(ns) }` seam (S-044 §9)
 //!   with the `SystemClock` and the conformance `FakeClock` (P2-10.1); all
 //!   timing code takes `&dyn Clock`.
+//! - [`spsc`]: the fixed-capacity single-producer/single-consumer lock-free
+//!   ring (P2-11.1, ADR 0007) — the `deque + mutex` hand-off replacement
+//!   for the RT threads (the audio pending-buffer / video cache swap is the
+//!   deferred P2-11.2).
 //! - [`graphics_loop`]: the `obs-video.c` frame-loop arithmetic —
 //!   `obs_graphics_thread_loop` / `video_sleep` / `stop_requested` /
 //!   `obs_graphics_thread` and the `obs_get_video_frame_time` getters
@@ -80,4 +84,5 @@ pub mod hdr;
 pub mod matrices;
 pub mod resampler;
 pub mod scaler;
+pub mod spsc;
 pub mod video_output;

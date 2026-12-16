@@ -19,3 +19,4 @@ Format, numbering, and status rules: [0000-template.md](0000-template.md).
 | 0005 | [Code policy: unsafe, MSRV, dependencies](0005-code-policy.md)  | Accepted                                          | 2026-11-10 |
 | 0002 | [C plugin ABI policy](0002-plugin-abi.md)                       | Accepted                                          | 2026-11-10 |
 | 0006 | [Concurrency model](0006-concurrency.md)                        | Accepted (mutex table pending reference checkout) | 2026-11-10 |
+| 0007 | [SPSC hand-off: custom lock-free ring](0007-spsc-ring.md)       | Proposed (P2-11.1/.3)                             | 2026-12-15 |
