@@ -61,11 +61,17 @@
 //!   `audio_resampler_create`) and runs D-2; the hook contract is ported,
 //!   the conversion is not. No in-scope vector resamples (every packet is
 //!   the output format).
-//! - R14 capture callbacks + R22 `source_muted` (P4-05: the callback list
-//!   and the volmeter live with the object model / P2-14).
-//! - Signals (R17/R18 "volume"/"mute"/… emissions, Q-3) — P2-14 (faders)
-//!   and P4-05. The setters store/queue exactly what the no-handler path of
-//!   C does.
+//! - R14 capture callbacks + R22 `source_muted`: **ported for P2-14** (the
+//!   volmeter registers a capture callback per attach; `output_audio`
+//!   fires them newest first with the unadjusted packet and the R22
+//!   flag). The rest of the capture surface (the callback list's real
+//!   object-model home) stays with P4-05.
+//! - Signals: the `"volume"` signal (R17, the Q-3 calldata rewrite) and
+//!   the `"destroy"` signal are **ported for P2-14** (the fader/volmeter
+//!   connect here; [`Source::set_volume`] fires the handlers in connection
+//!   order). The full `signal_handler` system (the other signals, the
+//!   calldata types) stays with P4-05; the other setters (`mute`, …) keep
+//!   the no-handler path of C.
 //!
 //! The conformance vectors are the audiomix scripts of
 //! `test/conformance/scripts/audiomix/`; the replay harness
@@ -75,6 +81,7 @@
 //! Matrix: `docs/tests/obs-audio-mix-mixer.md`.
 
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use obs_media_io::audio::{
     get_audio_channels, is_audio_planar, ns_to_audio_frames, util_mul_div64,
@@ -126,6 +133,134 @@ impl AudioAction {
             | Self::Ptm { timestamp, .. } => timestamp,
         }
     }
+
+    /// The `Vol` action's volume (the **original** value — Q-3: a
+    /// signal-handler rewrite changes `user_volume` only, the queued action
+    /// keeps the value the setter was called with).
+    #[must_use]
+    pub fn vol(&self) -> f32 {
+        match *self {
+            Self::Vol { vol, .. } => vol,
+            other => panic!("AudioAction::{other:?} is not a Vol"),
+        }
+    }
+}
+
+/// A connected control's identity token (P2-14): the port's stand-in for
+/// C's `(function, void *param)` signal-handler pair — the fader/volmeter
+/// hand their own shared state as the param, so the connection identity is
+/// the control's registration token. A uniquely-allocated shared cell:
+/// [`Rc::ptr_eq`] is unique while any holder lives (the registered closure
+/// keeps the token alive), which is what `detach_source` needs to find the
+/// control's entries again.
+#[derive(Clone, Debug)]
+pub struct HandlerToken(Rc<HandlerTokenInner>);
+
+#[derive(Debug)]
+struct HandlerTokenInner;
+
+impl HandlerToken {
+    /// A fresh, unique token (one per connection site — C: one fader/meter
+    /// allocation per `obs_fader_create`/`obs_volmeter_create`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Rc::new(HandlerTokenInner))
+    }
+}
+
+impl Default for HandlerToken {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PartialEq for HandlerToken {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for HandlerToken {}
+
+/// A `"volume"` signal handler (P2-14 subset of the signal system — the
+/// real `signal_handler` comes with P4-05): the calldata float **in**, the
+/// possibly-rewritten float **out** (C: `signal_handler_signal(sh, "volume",
+/// &cd)` — handlers run in connection order and may rewrite the calldata;
+/// Q-3: the rewrite reaches `user_volume`, not the queued action).
+pub type VolumeHandler = Box<dyn FnMut(f32) -> f32>;
+
+/// One `"volume"` connection (C: one `signal_handler_connect` entry).
+pub struct VolumeHandlerSlot {
+    /// The connecting control's identity ([`HandlerToken`]).
+    pub token: HandlerToken,
+    /// The handler.
+    pub handler: VolumeHandler,
+}
+
+impl std::fmt::Debug for VolumeHandlerSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VolumeHandlerSlot")
+            .field("token", &self.token)
+            .finish_non_exhaustive()
+    }
+}
+
+impl VolumeHandlerSlot {
+    /// A slot without a control identity (the runner's `sig_halve` test
+    /// handler — C: `signal_handler_connect(..., sig_halve, NULL)`; such a
+    /// connection is never detached by a fader/meter `detach`).
+    #[must_use]
+    pub fn anonymous(handler: VolumeHandler) -> Self {
+        Self {
+            token: HandlerToken::new(),
+            handler,
+        }
+    }
+}
+
+/// A `"destroy"` signal handler (P2-14 subset): the fader/volmeter detach
+/// handlers (R47/R50 — `fader_source_destroyed` /
+/// `volmeter_source_destroyed`).
+pub type DestroyHandler = Box<dyn FnMut()>;
+
+/// One `"destroy"` connection (identity as [`VolumeHandlerSlot`]).
+pub struct DestroyHandlerSlot {
+    /// The connecting control's identity.
+    pub token: HandlerToken,
+    /// The handler.
+    pub handler: DestroyHandler,
+}
+
+impl std::fmt::Debug for DestroyHandlerSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DestroyHandlerSlot")
+            .field("token", &self.token)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An audio capture callback (R14): C calls
+/// `callback(param, source, in, muted)` — the port passes the two source
+/// fields the volmeter reads instead of the source itself (`user_muted`,
+/// for R51's `muted && !user_muted`) plus the **unadjusted** stored packet
+/// and the [`Source::source_muted`] flag.
+pub type AudioCaptureCallback = Box<dyn FnMut(&AudioDataStore, bool, bool)>;
+
+/// One audio-capture-callback registration (R14; the volmeter registers one
+/// per attach — C: `obs_source_add_audio_capture_callback`; invocation is
+/// **newest registration first**, [`Source`] fires them so).
+impl std::fmt::Debug for CaptureCallbackSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptureCallbackSlot")
+            .field("token", &self.token)
+            .finish_non_exhaustive()
+    }
+}
+pub struct CaptureCallbackSlot {
+    /// The registering control's identity.
+    pub token: HandlerToken,
+    /// The callback.
+    pub callback: AudioCaptureCallback,
 }
 
 /// The fake source's kind — the conformance stub's `enum am_kind`
@@ -358,7 +493,7 @@ pub struct Source {
     pub user_volume: f32,
     /// `user_muted` (R18).
     pub user_muted: bool,
-    /// `user_push_to_talk_pressed` (R19; R22 is deferred with R14).
+    /// `user_push_to_talk_pressed` (R19; read by R22 `source_muted`).
     pub user_ptt_pressed: bool,
     /// `user_push_to_mute_pressed` (R19).
     pub user_ptm_pressed: bool,
@@ -419,6 +554,25 @@ pub struct Source {
     pub async_unbuffered: bool,
     /// `async_decoupled` (R09 smoothing branch).
     pub async_decoupled: bool,
+
+    // --------------------------------------------- P2-14 control connections
+    /// The connected `"volume"` signal handlers, in **connection order**
+    /// (P2-14: the fader/volmeter attach here; the runner's `sig_halve`
+    /// too). [`Self::set_volume`] fires them (Q-3: a handler may rewrite
+    /// the calldata volume). C: the source's `signal_handler` list for the
+    /// `"volume"` signal — the real signal system comes with P4-05; the
+    /// port keeps the one signal the faders/volmeters use.
+    pub volume_handlers: Vec<VolumeHandlerSlot>,
+    /// The connected `"destroy"` signal handlers, in connection order
+    /// (R47/R50: the fader/volmeter detach handlers). [`Self::destroy`]
+    /// fires them and drops every connection (C: the source's signal
+    /// handler dies with the source).
+    pub destroy_handlers: Vec<DestroyHandlerSlot>,
+    /// The registered audio capture callbacks, in **registration order**
+    /// (R14; the volmeter registers one per attach). [`Self::output_audio`]
+    /// fires them newest registration first with the unadjusted packet and
+    /// the [`Self::source_muted`] flag.
+    pub audio_capture_callbacks: Vec<CaptureCallbackSlot>,
 }
 
 impl Source {
@@ -482,6 +636,9 @@ impl Source {
             removed: false,
             async_unbuffered: false,
             async_decoupled: false,
+            volume_handlers: Vec::new(),
+            destroy_handlers: Vec::new(),
+            audio_capture_callbacks: Vec::new(),
         }
     }
 
@@ -525,8 +682,9 @@ impl Source {
 
     // ------------------------------------------------------------- ingestion (R01–R16)
 
-    /// `obs_source_output_audio` (R01–R16, minus the deferred R04/R05/R06/
-    /// R14 — see the module docs).
+    /// `obs_source_output_audio` (R01–R16, minus the deferred R04/R05/R06
+    /// kernels — see the module docs; R14 fires the registered capture
+    /// callbacks).
     ///
     /// `pkt` is the incoming packet; `ctx` carries the output geometry, the
     /// fake clock and the log sink.
@@ -678,8 +836,7 @@ impl Source {
             self.last_sync_offset = self.sync_offset;
         }
 
-        // R13: store (monitor-only sources keep nothing). R14 (capture
-        // callbacks + `source_muted`) is deferred with P4-05. Note C passes
+        // R13: store (monitor-only sources keep nothing). Note C passes
         // the **adjusted** `in` (packet ts + timing_adjust + sync_offset -
         // resample_offset) to the buffer writes.
         if self.monitoring_type != 1
@@ -691,6 +848,56 @@ impl Source {
                 self.place_audio(data, in_ts, channels, sample_rate);
             }
         }
+
+        // R14: after the buffer write, invoke every registered capture
+        // callback (**newest registration first**) with the **unadjusted**
+        // stored packet and `muted = source_muted(os_time)` (R22) — even
+        // for monitor-only sources. The port's callbacks take the source
+        // fields they read (`user_muted`, R51) instead of the source.
+        let muted = self.source_muted(os_time);
+        let user_muted = self.user_muted;
+        for slot in self.audio_capture_callbacks.iter_mut().rev() {
+            (slot.callback)(data, muted, user_muted);
+        }
+    }
+
+    /// R22 `source_muted` (the capture-callback flag): the **user** copies
+    /// — `!enabled || user_muted || (ptm_enabled && (user_ptm_pressed ||
+    /// os_time < ptm_stop)) || (ptt_enabled && !(user_ptt_pressed ||
+    /// os_time < ptt_stop))`, after first updating the push-to-mute/talk
+    /// stop times from the pressed flags (the side effect the C has; R21
+    /// [`Self::get_source_volume`] is the audio-thread-copy analogue).
+    pub fn source_muted(&mut self, os_time: u64) -> bool {
+        if self.push_to_mute_enabled && self.user_ptm_pressed {
+            self.push_to_mute_stop_time =
+                os_time.wrapping_add(self.push_to_mute_delay_ms.wrapping_mul(1_000_000));
+        }
+        if self.push_to_talk_enabled && self.user_ptt_pressed {
+            self.push_to_talk_stop_time =
+                os_time.wrapping_add(self.push_to_talk_delay_ms.wrapping_mul(1_000_000));
+        }
+        let ptm_active = self.user_ptm_pressed || os_time < self.push_to_mute_stop_time;
+        let ptt_active = self.user_ptt_pressed || os_time < self.push_to_talk_stop_time;
+        !self.enabled
+            || self.user_muted
+            || (self.push_to_mute_enabled && ptm_active)
+            || (self.push_to_talk_enabled && !ptt_active)
+    }
+
+    /// The source's `"destroy"` signal (P2-14 structural port of R47/R50:
+    /// the fader/volmeter connect a detach handler): fire every destroy
+    /// handler in connection order, then drop **all** connections (C: the
+    /// source's signal handler + capture-callback list die with the
+    /// source). P4-05's object model calls this when the source is
+    /// destroyed; no conformance vector destroys a source (the runner has
+    /// no command for it).
+    pub fn destroy(&mut self) {
+        for slot in self.destroy_handlers.iter_mut() {
+            (slot.handler)();
+        }
+        self.destroy_handlers.clear();
+        self.volume_handlers.clear();
+        self.audio_capture_callbacks.clear();
     }
 
     /// `reset_audio_data` (R16's reset branch): clear every channel FIFO
@@ -1164,15 +1371,22 @@ impl Source {
 
     // ------------------------------------------------------------- setters (R17–R19)
 
-    /// R17 `obs_source_set_volume` (the no-signal-handler path: the read-back
-    /// value is the set value — Q-3 needs the real signal system, P2-14).
-    /// Queues the action with the wall-clock time of the call.
+    /// R17 `obs_source_set_volume`: the `"volume"` signal fires first —
+    /// the connected handlers (the fader/volmeter `"volume"` handlers, the
+    /// runner's `sig_halve`) run in **connection order** and may rewrite
+    /// the calldata volume (Q-3: the rewrite reaches `user_volume` and the
+    /// handlers that run *after* the rewriter, **not** the queued action —
+    /// the action keeps the original value).
     pub fn set_volume(&mut self, vol: f32, clock_ns: u64) {
+        let mut cur = vol;
+        for slot in self.volume_handlers.iter_mut() {
+            cur = (slot.handler)(cur);
+        }
         self.audio_actions.push_back(AudioAction::Vol {
             timestamp: clock_ns,
             vol,
         });
-        self.user_volume = vol;
+        self.user_volume = cur;
     }
 
     /// R18 `obs_source_set_muted` (no signal).
@@ -1229,7 +1443,7 @@ impl Source {
     /// `obs_source_enable_push_to_mute`: set the enable flag + the
     /// changed-only INFO log (C logs when the source carries the AUDIO
     /// flag — every fake kind does — and the value changed; the
-    /// `push_to_mute_changed` signal is deferred — P2-14/P4-05). This is
+    /// `push_to_mute_changed` signal is deferred — P4-05). This is
     /// what the runner's `set <src> ptm <v>` maps to (not the hotkey
     /// press — that is the unimplemented `hotkey` command).
     pub fn enable_push_to_mute(&mut self, enabled: bool, ctx: &mut SourceCtx<'_>) {
