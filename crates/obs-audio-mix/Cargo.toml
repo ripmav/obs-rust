@@ -1,0 +1,15 @@
+[package]
+name = "obs-audio-mix"
+description = "audio mixer callback, source audio ingestion/render, faders (Phase 2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# S-032 depends on S-013: `util_mul_div64`, `audio_frames_to_ns`,
+# `ns_to_audio_frames`, the format enums and the channel-count helpers.
+obs-media-io = { path = "../obs-media-io" }
