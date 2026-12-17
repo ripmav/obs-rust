@@ -394,20 +394,21 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-19 HEVC
 
-- [ ] **P2-19.1 Headers**
+- [x] **P2-19.1 Headers**
   - Files: `libobs/obs-hevc.c` (202), `libobs/obs-hevc.h` (81).
   - Steps: port `obs_extract_hevc_headers` (R54: NAL types 32/33/34 → `header`, 39/40 → `sei`, rest → `new`).
   - Spec: S-012 §5.4 R54.
   - Vectors: nal `hevc_extract`.
   - Done when: equal on a sample.
-- [ ] **P2-19.2 Keyframe** detection (IRAP)
-  - Steps: port `obs_hevc_keyframe` (R50: the first NAL with `t <= 23` decides; `t >= 16` = IRAP), per-NAL priority (R51), `obs_parse_hevc_priority` (R52), `obs_parse_hevc_packet` (R53).
+- [x] **P2-19.2 Keyframe** detection (IRAP)
+  - Steps: port `obs_hevc_keyframe` (R50: the first NAL with `t <= 23` decides; `t >= 16` = IRAP), per-NAL priority (R51), `obs_parse_hevc_packet_priority` (R52), `obs_parse_hevc_packet` (R53).
   - Spec: S-012 §5.4 R50–R53.
   - Vectors: nal `hevc_keyframe`, `hevc_priority`, `hevc_packet`.
   - Done when: samples.
-- [ ] **P2-19.3 Goldens + fuzz**
+- [x] **P2-19.3 Goldens + fuzz**
   - Steps: NVENC/QSV sample streams; `cargo-fuzz`.
   - Done when: fuzz green, goldens committed.
+  - Note (deferred): goldens committed (real x265 output — NVENC/QSV absent on the host, libx265 4.1 substituted per the P2-18 x264 precedent; `pools=1` pinned for reproducibility) + fuzz green (5.14M clean ASan+LSan runs); CI wiring deferred (no CI workflow runs any cargo-fuzz target today; workflow edits out of scope). Recipe + reason in `docs/tests/obs-video-bitstream-hevc-fuzz.md`. Follow-up: add the CI fuzz job when workflow-edit authority exists.
 
 ### P2-20 AV1
 
