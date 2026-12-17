@@ -19,9 +19,14 @@
 //!   prefixed conversion `obs_parse_hevc_packet` (R53) and the
 //!   access-unit splitter `obs_extract_hevc_headers` (R54). The NAL
 //!   iteration is the shared §5.2 one ([`avc::nal_scan`]).
-//!
-//! The AV1 layer (`obs-av1.c`) lands with P2-20.
+//! - [`av1`]: `obs-av1.c/.h` — the AV1 helpers (P2-20): the OBU header
+//!   parse `parse_obu_header` + the LEB128 size (R70), `obs_av1_keyframe`
+//!   (R71), the access-unit splitter `obs_extract_av1_headers` (R72) and
+//!   the metadata OBU builders `metadata_obu`/`metadata_obu_itu_t35`
+//!   (R73). AV1 OBU framing is its own walk (no start codes — the §5.2
+//!   NAL iteration does not apply).
 
+pub mod av1;
 pub mod avc;
 pub mod hevc;
 pub mod nal;
