@@ -367,29 +367,30 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-18 AVC
 
-- [ ] **P2-18.1 Keyframe/NAL types**
+- [x] **P2-18.1 Keyframe/NAL types**
   - Files: `libobs/obs-avc.c` (321), `libobs/obs-avc.h` (55).
   - Steps: port `obs_avc_keyframe` (R10: first NAL with type 1 or 5) and `obs_avc_find_startcode` (R04).
   - Spec: S-012 §5.3 R10.
   - Vectors: nal `avc_keyframe`.
   - Done when: samples.
-- [ ] **P2-18.2 SPS/PPS**
+- [x] **P2-18.2 SPS/PPS**
   - Files: `libobs/obs-avc.c` (321), `libobs/obs-avc.h` (55).
   - Steps: port `obs_parse_avc_header` (R30–R35: `n <= 6` → 0; start code tested only at offset 0; last SPS/PPS wins; big-endian 16-bit lengths; high-profile fields strip EPB bytes per R34; result `bmalloc`ed) and `obs_extract_avc_headers` (R40).
   - Spec: S-012 §5.3 R30–R35, R40.
   - Vectors: nal `avc_header`, `avc_extract`.
   - Pitfalls: Q-5 — input not starting with a start code is returned as an exact copy (also `00 00 00 00 01`, `aa 00 00 00 01`). D-6 — SPS/PPS > 65535 bytes must return 0 (C corrupts the record). D-4 — high-profile `ue()` on 31/32 zero bits is UB in C: no crash, same output length.
   - Done when: headers equal C on an x264 stream.
-- [ ] **P2-18.3 Conversion**
+- [x] **P2-18.3 Conversion**
   - Files: `libobs/obs-avc.c` (321).
   - Steps: port `obs_parse_avc_packet` (R22: Annex-B → AVCC with the refcount prefix) and `obs_parse_avc_packet_priority` (R20–R21); C has no reverse direction.
   - Spec: S-012 §5.3 R20–R24.
   - Pitfalls: Q-2 — NAL header bit 7 set yields priority 4..7. Q-4 — adjacent start codes emit a zero-length NAL; priority from the first byte of the next start code. Q-6 — the source `keyframe` flag is only ever raised, never cleared.
   - Done when: output bytes equal C on sample streams.
-- [ ] **P2-18.4 Fuzz + goldens**
+- [x] **P2-18.4 Fuzz + goldens**
   - Steps: `cargo-fuzz` target; goldens from real x264 output.
   - Vectors: nal.
   - Done when: fuzz green, goldens committed.
+  - Note (deferred): goldens committed (real x264 output, vector 20) + fuzz green (5.8M clean ASan runs); CI wiring deferred (no CI workflow runs any cargo-fuzz target today; workflow edits out of scope). Recipe + reason in `docs/tests/obs-video-bitstream-avc-fuzz.md`. Follow-up: add the CI fuzz job when workflow-edit authority exists.
 
 ### P2-19 HEVC
 
