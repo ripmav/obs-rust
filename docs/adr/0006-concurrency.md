@@ -89,7 +89,60 @@ tick.** Concretely: mix buffers and frame pools are preallocated at connect
 `clock_nanosleep`/`os_sleepto_ns` equivalents on the audio thread only.
 **Enforcement:** the P2-12 `assert_no_alloc` harness — "the harness catches a
 deliberate alloc and the audio/video ticks pass under it" (P2-12.1); every
-Phase 2 subtask touching audio/video threads runs under it.
+Phase 2 subtask touching audio/video threads runs under it (implemented in
+pure std — `crates/obs-media-io/tests/rt_audit.rs`; the crates are
+dependency-free, so there is no external `assert_no_alloc` crate — see
+§"P2-12 audit results" below).
+
+### P2-12 audit results (video tick run; audio tick deferred)
+
+The P2-12.1 harness landed in `crates/obs-media-io/tests/rt_audit.rs`:
+a std-only `assert_no_alloc` guard (`RtWindow` over a `#[global_allocator]`
+wrapper — a thread-gated allocation window, hardened for shared-process
+`cargo test --tests` runs like P2-09's `CountingAlloc`) + the lock-detect
+wrappers (`AuditMutex`/`AuditRwLock`: `try_lock` contention probe + hold-time
+accounting). The done-when self-test demonstrates the harness failing on a
+deliberate allocation (count mode reports it; assert mode panics — the
+harness itself failing).
+
+**P2-12.2-video — the video tick passes.** `video_output.rs` (P2-09) steady
+state runs under the window on the two RT-side threads — the worker (the
+wake-semaphore loop, `cur_frame`'s three phases, the cache-slot handling, the
+input callback) and the producer side (`lock_frame`/`unlock_frame`, on both
+the driver thread and a separate producer thread): zero allocations on the
+audited threads, every frame delivered, wake round-trip inside budget (the
+contention proxy). The window opens only after a warm-up frame, via the
+`VideoOutput::worker_thread_id()` seam — so only the steady-state tick is
+measured.
+
+**Exceptions (P2-12.3 — documented, not "fixed"):**
+
+1. **One-time setup allocations are legitimate and stay outside the window.**
+   `open` allocates the 16 physical cache slots + their frames (R03);
+   `connect2` allocates the scaler + three conversion buffers (R35). These
+   are the "preallocated at connect" buffers the rule above requires — the
+   audit measures the steady state, not construction.
+1. **The video tick holds short-lived `std::sync::Mutex`es by design**
+   (S-044 §7 / C parity): the `data` ring mutex, the `input` list mutex, the
+   wake semaphore's token mutex and the per-input scaler mutex are taken per
+   pass, **never held across a callback** (the port releases the input lock
+   around each callback — the S-044 §9 pattern), and the driver holds none
+   while waiting for a wake. The "no locks at all" target above is the
+   P2-11.2 SPSC design (**deferred**); until it lands, the audit enforces
+   no-allocation + uncontended, callback-free lock holds on the RT threads.
+   The lock-detect wrappers cover the harness/test-owned locks; the worker's
+   own locks are production-internal (wrapping them would instrument the code
+   under audit), so that discipline is pinned structurally (S-044 §7 + the
+   P2-09 thread/loom tests) and empirically via the wake round-trip budget.
+1. **The wake semaphore is the designed blocking point.** `sem_wait` parks
+   the worker between frames (C `os_sem_wait` parity, §7); the futex wait is
+   the wake mechanism itself, not hot-path work. The audit covers allocation
+   and lock contention; the syscall surface of the RT threads is the wake
+   mechanism + `yield` in the test seams.
+1. **Audio tick deferred (written reason).** The audio pending-buffer/tick
+   path lives in `audio_output.rs` on the parallel, unmerged
+   `feat/p2-08-audio-io` branch (PR #141 — not in this stack). The audio tick
+   runs under this same harness after P2-08 merges to main.
 
 ### tokio boundary
 

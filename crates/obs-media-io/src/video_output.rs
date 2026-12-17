@@ -1149,6 +1149,24 @@ impl VideoOutput {
         }
     }
 
+    /// Test seam (P2-12 rt-audit): the **worker thread's id**.
+    ///
+    /// The worker registers it as its first action, before entering the
+    /// wake loop — so a test that has waited for one wake
+    /// ([`wait_for_wakes`](VideoOutput::wait_for_wakes)) always sees
+    /// `Some`; `None` only while the worker has not started yet. The
+    /// P2-12 harness (`tests/rt_audit.rs`) gates its allocation window
+    /// on this id: the worker thread is the audited RT thread.
+    #[must_use]
+    pub fn worker_thread_id(&self) -> Option<std::thread::ThreadId> {
+        // ThreadId is Copy — copy it out of the guard.
+        *self
+            .shared
+            .worker_tid
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `true` for a frame-rate-divisor child handle (R50).
     #[must_use]
     pub fn is_child(&self) -> bool {
