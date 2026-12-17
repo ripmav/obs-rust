@@ -30,20 +30,30 @@
 //!   magnitude processing (the Q-4 quirks) and the §6.2 true-peak
 //!   interpolation (the Whittaker–Shannon coefficients exactly as in the
 //!   C).
+//! - [`kernels`]: the P2-16 obs-source audio kernels — the per-mix volume
+//!   gain (`multiply_output_audio`/`multiply_vol_data`/`apply_audio_volume`,
+//!   R28/R29's buffer steps — consolidated from the P2-13/P2-14 volume
+//!   port), the tick's mixer-mask clear/replicate block (R26), the balance
+//!   kernel (R04, the sine-law pan matrix) and the mono downmix (R05),
+//!   all as pure functions over fake buffers.
 //!
 //! Not ported yet (later subtasks / deferred with reasons): the ingestion
-//! kernels (balance R04, force-mono R05, filters R06 — P2-16/P4-05), the
-//! resampler numerics (R02/R03 hook only — P2-06.2), and the real
-//! `obs_source_t` object-model integration (P4-05).
+//! filter chain (R06 — P4-05), the resampler numerics (R02/R03 hook only —
+//! P2-06.2), and the real `obs_source_t` object-model integration (P4-05).
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/` (tag 33.0.1). The conformance
 //! vectors are the audiomix scripts (`test/conformance/scripts/audiomix/`,
 //! runner `gen/audiomix_runner.c`); the replay harness
 //! (`tests/audiomix_vectors.rs`) pins this crate's output against the
-//! committed C-generated vectors. Matrix: `docs/tests/obs-audio-mix-mixer.md`.
+//! committed C-generated vectors. The P2-16 kernel goldens
+//! (`tests/kernels.rs` + `test/golden/p216-kernels.golden`) pin the
+//! kernels against a verbatim-copy C harness. Matrix:
+//! `docs/tests/obs-audio-mix-mixer.md`,
+//! `docs/tests/obs-audio-mix-kernels.md`.
 
 pub mod fader;
+pub mod kernels;
 pub mod mixer;
 pub mod source;
 pub mod volmeter;

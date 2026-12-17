@@ -37,9 +37,12 @@
 //!   nominally P2-16 surface, but the P2-13.3 pitfall **Q-1** (vector
 //!   `37_monitoring`: the monitoring-silence `muted` is the audio-thread
 //!   copy, applied only when that source is rendered) is only observable
-//!   through them — they are ported here for P2-13.3's done-when. The
-//!   P2-16 kernels that stay **out** (deferred, see below) are the balance /
-//!   force-mono / downmix ingestion kernels.
+//!   through them — they are ported here for P2-13.3's done-when. P2-16
+//!   **consolidated** the buffer arithmetic of the volume path (R28/R29's
+//!   multiplies, the tick's mixer-mask clear/replicate) into
+//!   [`crate::kernels`]: the methods here keep the stateful orchestration
+//!   (the action queue, [`Source::get_source_volume`]) and delegate the
+//!   buffer work — one copy of the arithmetic, no divergence.
 //! - **Ingestion** (§5.1–5.3): [`Source::output_audio`] =
 //!   `obs_source_output_audio` — R01 (absent planes), R02/R03 (the
 //!   resampler **hook**: sample-info change detection, the output-format
@@ -50,11 +53,11 @@
 //!
 //! Deliberately **not** ported (deferred, with the owning subtask):
 //!
-//! - R04 balance / R05 force-mono / R06 filters (the
-//!   `process_audio_balancing` / `downmix_to_mono_planar` / filter-chain
-//!   kernels — P2-16 / P4-05). The fake source applies none of them; no
-//!   in-scope P2-13 vector exercises them (balance defaults to 0.5 = the
-//!   dead band, no source sets FORCE_MONO, no filters exist).
+//! - R06 filters (the filter-chain kernel — P4-05). The fake source
+//!   applies none; no filters exist. (R04 balance / R05 force-mono landed
+//!   with P2-16 — [`crate::kernels`], wired into [`Source::output_audio`];
+//!   no in-scope vector exercises them: balance defaults to 0.5 = the dead
+//!   band, no source sets FORCE_MONO.)
 //! - R02/R03's resampler **numerics** and the creation factory (P2-06.2 /
 //!   P4-05): a packet whose `(rate, format, speakers)` differs from the
 //!   output format marks `audio_failed` (the ERROR line of the failed
@@ -90,6 +93,7 @@ use obs_media_io::enums::{
     AUDIO_OUTPUT_FRAMES, AudioFormat, MAX_AUDIO_CHANNELS, MAX_AUDIO_MIXES, SpeakerLayout,
 };
 
+use crate::kernels::{self, BalanceType};
 use crate::mixer::{LogSink, OutputInfo};
 
 /// C `MAX_TS_VAR` (`obs-source.c`): the window inside which an ingested
@@ -268,7 +272,7 @@ pub struct CaptureCallbackSlot {
 /// `info.output_flags` + callback combination the vectors exercise.
 ///
 /// `Filter` (`am_kind` 4, used by vector 36 only) is **deferred** (R06 is a
-/// P2-16/P4-05 kernel); the harness rejects it.
+/// P4-05 kernel); the harness rejects it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
     /// `OBS_SOURCE_TYPE_INPUT` + `OBS_SOURCE_AUDIO`.
@@ -511,13 +515,15 @@ pub struct Source {
     pub push_to_mute_stop_time: u64,
     /// `push_to_talk_stop_time` (R21 side effect).
     pub push_to_talk_stop_time: u64,
-    /// `balance` (default 0.5; R04 is deferred — P2-16).
+    /// `balance` (default 0.5; R04 — the sine-law balance kernel, P2-16;
+    /// applied in [`Source::output_audio`] outside the 0.49/0.51 dead band).
     pub balance: f32,
     /// `sync_offset` (R12).
     pub sync_offset: i64,
     /// `last_sync_offset` (R12).
     pub last_sync_offset: i64,
-    /// `OBS_SOURCE_FLAG_FORCE_MONO` (R05 is deferred — P2-16).
+    /// `OBS_SOURCE_FLAG_FORCE_MONO` (R05 — the mono downmix kernel, P2-16;
+    /// applied in [`Source::output_audio`]).
     pub force_mono: bool,
     /// `monitoring_type` (0 none, 1 monitor-only, 2 monitor-and-output;
     /// R13: monitor-only sources store nothing).
@@ -682,9 +688,9 @@ impl Source {
 
     // ------------------------------------------------------------- ingestion (R01–R16)
 
-    /// `obs_source_output_audio` (R01–R16, minus the deferred R04/R05/R06
-    /// kernels — see the module docs; R14 fires the registered capture
-    /// callbacks).
+    /// `obs_source_output_audio` (R01–R16; R04/R05 apply the balance /
+    /// force-mono kernels to the stored packet — P2-16; R06 filters are
+    /// still deferred; R14 fires the registered capture callbacks).
     ///
     /// `pkt` is the incoming packet; `ctx` carries the output geometry, the
     /// fake clock and the log sink.
@@ -747,10 +753,49 @@ impl Source {
             planes,
         };
 
+        // R04/R05 (process_audio): the balance + force-mono kernels run on
+        // the stored packet — C mutates `source->audio_data` in place after
+        // `copy_audio_data`, before the filter/ingest step.
+        self.apply_balance_mono(ctx);
+
         // R06: no filter chain in the fake source (deferred) —
         // `filter_async_audio` returns the stored packet unchanged.
         let store = self.audio_data.clone();
         self.ingest(&store, ctx);
+    }
+
+    /// R04/R05 (`process_audio`'s post-copy step, P2-16): apply the balance
+    /// and force-mono kernels to the stored packet, in C's order — the
+    /// sine-law balance first (only when the output is **not** mono, the
+    /// geometry is stereo and the balance is outside C's `[0.49, 0.51]`
+    /// dead band), then the force-mono downmix to the output channel count
+    /// (only when the output is not mono and `OBS_SOURCE_FLAG_FORCE_MONO`
+    /// is set). The kernels are [`crate::kernels`]' pure functions over the
+    /// stored planes.
+    fn apply_balance_mono(&mut self, ctx: &SourceCtx<'_>) {
+        // C: `mono_output = audio_output_get_channels(obs->audio.audio) == 1`.
+        if ctx.output.channels() == 1 {
+            return;
+        }
+        let frames = self.audio_data.frames as usize;
+        if self.sample_info.2 == SpeakerLayout::Stereo
+            && (self.balance > 0.51 || self.balance < 0.49)
+        {
+            let mut planes: Vec<&mut [f32]> =
+                self.audio_data.planes.iter_mut().map(Vec::as_mut).collect();
+            kernels::process_audio_balancing(
+                &mut planes,
+                frames,
+                self.balance,
+                BalanceType::SineLaw,
+            );
+        }
+        if self.force_mono {
+            let channels = ctx.output.channels();
+            let mut planes: Vec<&mut [f32]> =
+                self.audio_data.planes.iter_mut().map(Vec::as_mut).collect();
+            kernels::downmix_to_mono_planar(&mut planes, channels, frames);
+        }
     }
 
     /// `source_output_audio_data` (R07–R14) + R15/R16 (the buffer writes).
@@ -1069,7 +1114,8 @@ impl Source {
         }
         // Mixes not in `mixers` are untouched (Q-7).
 
-        // R28 (the volume application; P2-16's kernels stay out — see docs).
+        // R28 (the volume application — the buffer arithmetic is the P2-16
+        // kernel, crate::kernels).
         self.apply_audio_volume(mixers, channels, sample_rate);
     }
 
@@ -1145,7 +1191,6 @@ impl Source {
     ) {
         let audio_submix = self.kind.is_submix();
         let frames = size / 4; // C compares/copies `size` bytes.
-        let mut mixers = mixers;
 
         if self.input_buf[0].len() < frames {
             self.audio_pending = true;
@@ -1168,31 +1213,25 @@ impl Source {
             }
         }
 
-        for mix in 1..MAX_AUDIO_MIXES {
-            let mut mix_and_val = 1u32 << mix;
-            if audio_submix {
-                if mix > 1 {
-                    break;
-                }
-                mixers = 1;
-                mix_and_val = 1;
-            }
-            if self.audio_mixers & mix_and_val == 0 || mixers & mix_and_val == 0 {
-                self.zero_output_planes(mix, channels);
-                continue;
-            }
-            for ch in 0..channels {
-                self.copy_output_plane((0, ch), (mix, ch), frames);
-            }
+        // R26: the mixer-mask replication/clearing — the P2-16 kernel
+        // (mix >= 1: clear on a mask miss, else copy plane-by-plane from
+        // mix 0; the submix variant forces mix 1 from bit 0 and stops
+        // after it; then — non-submix only — mix 0 itself is cleared
+        // unless both masks select it).
+        if let Some(buf) = self.output_buf.as_mut() {
+            kernels::clear_or_replicate_mixes(
+                buf,
+                frames,
+                channels,
+                self.audio_mixers,
+                mixers,
+                audio_submix,
+            );
         }
 
         if audio_submix {
             self.audio_pending = false;
             return;
-        }
-
-        if self.audio_mixers & 1 == 0 || mixers & 1 == 0 {
-            self.zero_output_planes(0, channels);
         }
 
         // R28 — the volume application (the Q-1 action flush happens here).
@@ -1233,9 +1272,11 @@ impl Source {
     }
 
     /// R28 `apply_audio_volume`: run the queued actions when the first one
-    /// lands inside the tick (R29), else apply the scalar volume (zero the
-    /// **entire** output buffer on `0`/no mixers, multiply the masked mixes
-    /// otherwise).
+    /// lands inside the tick (R29), else apply the scalar volume — the
+    /// buffer arithmetic (the `vol == 1.0` early return, the **entire**
+    /// output-buffer zeroing on `0`/no mixers, the masked-mix gain) is the
+    /// P2-16 kernel [`kernels::apply_audio_volume`] (consolidated — one
+    /// copy of the arithmetic).
     pub fn apply_audio_volume(&mut self, mixers: u32, channels: usize, sample_rate: u32) {
         let actions_pending = !self.audio_actions.is_empty();
         if actions_pending {
@@ -1248,20 +1289,8 @@ impl Source {
         }
 
         let vol = self.get_source_volume(self.audio_ts);
-        if vol == 1.0 {
-            return;
-        }
-        if vol == 0.0 || mixers == 0 {
-            if let Some(buf) = self.output_buf.as_mut() {
-                buf.fill(0.0);
-            }
-            return;
-        }
-        for mix in 0..MAX_AUDIO_MIXES {
-            let bit = 1u32 << mix;
-            if self.audio_mixers & bit != 0 && mixers & bit != 0 {
-                self.multiply_output_audio(mix, channels, vol);
-            }
+        if let Some(buf) = self.output_buf.as_mut() {
+            kernels::apply_audio_volume(buf, self.audio_mixers, mixers, channels, vol);
         }
     }
 
@@ -1305,9 +1334,12 @@ impl Source {
             frame_num += 1;
         }
 
-        for mix in 0..MAX_AUDIO_MIXES {
-            if self.audio_mixers & (1u32 << mix) != 0 {
-                self.multiply_vol_data(mix, channels, &vol_data);
+        if let Some(buf) = self.output_buf.as_mut() {
+            for mix in 0..MAX_AUDIO_MIXES {
+                if self.audio_mixers & (1u32 << mix) != 0 {
+                    let start = mix * MAX_AUDIO_CHANNELS * AUDIO_OUTPUT_FRAMES;
+                    kernels::multiply_vol_data(&mut buf[start..], channels, &vol_data);
+                }
             }
         }
     }
@@ -1319,53 +1351,6 @@ impl Source {
             AudioAction::Mute { set, .. } => self.muted = set,
             AudioAction::Ptt { set, .. } => self.ptt_pressed = set,
             AudioAction::Ptm { set, .. } => self.ptm_pressed = set,
-        }
-    }
-
-    /// `multiply_output_audio` (the scalar gain of R28).
-    fn multiply_output_audio(&mut self, mix: usize, channels: usize, vol: f32) {
-        for ch in 0..channels {
-            let plane = self.output_plane_mut(mix, ch);
-            for s in plane.iter_mut() {
-                *s *= vol;
-            }
-        }
-    }
-
-    /// `multiply_vol_data` (the per-frame ramp of R29).
-    fn multiply_vol_data(
-        &mut self,
-        mix: usize,
-        channels: usize,
-        vol_data: &[f32; AUDIO_OUTPUT_FRAMES],
-    ) {
-        for ch in 0..channels {
-            let plane = self.output_plane_mut(mix, ch);
-            for (s, v) in plane.iter_mut().zip(vol_data) {
-                *s *= *v;
-            }
-        }
-    }
-
-    /// Copy `frames` samples between two output-buffer planes without
-    /// aliasing the buffer (C: a direct `memcpy` plane→plane; the split is
-    /// always mix 0 → mix ≥ 1, so the destination starts after the source).
-    fn copy_output_plane(&mut self, from: (usize, usize), to: (usize, usize), frames: usize) {
-        let Some(buf) = self.output_buf.as_mut() else {
-            return;
-        };
-        let src_start = (from.0 * MAX_AUDIO_CHANNELS + from.1) * AUDIO_OUTPUT_FRAMES;
-        let dst_start = (to.0 * MAX_AUDIO_CHANNELS + to.1) * AUDIO_OUTPUT_FRAMES;
-        if dst_start > src_start {
-            let (left, right) = buf.split_at_mut(dst_start);
-            let src = &left[src_start..src_start + frames];
-            let dst = &mut right[..frames];
-            dst.copy_from_slice(src);
-        } else {
-            // Overlapping copy — not reachable through the port (mix 0 is
-            // the source), but keep it correct regardless.
-            let tmp: Vec<f32> = buf[src_start..src_start + frames].to_vec();
-            buf[dst_start..dst_start + frames].copy_from_slice(&tmp);
         }
     }
 
