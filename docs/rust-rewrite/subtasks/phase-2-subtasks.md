@@ -240,13 +240,13 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-12 Real-time audit
 
-- [ ] **P2-12.1 Harness**
+- [x] **P2-12.1 Harness** — **delivered 2026-12-16 (P2-12):** a custom `assert_no_alloc` + lock-detect harness in pure std (`crates/obs-media-io/tests/rt_audit.rs`, no external crate) — `RtWindow`/`AuditAlloc` (`#[global_allocator]`, thread-gated + window-serialised, count + assert modes) + `AuditMutex`/`AuditRwLock`/`LockStats`. Done-when (demonstrates failing on a deliberate alloc) met by two self-tests.
   - Steps: `assert_no_alloc` + lock-detect wrapper in tests.
   - Done when: demonstrates failing on a deliberate alloc.
-- [ ] **P2-12.2 Run** audio tick and video tick under it.
+- [ ] **P2-12.2 Run** audio tick and video tick under it — **PARTIAL (P2-12):** the **video** tick is run under the harness (two tests, zero allocations, `docs/tests/obs-media-io-rt-audit.md`); the **audio** tick is **DEFERRED** (the audio path lives in `audio_output.rs` on the unmerged `feat/p2-08-audio-io` branch / PR #141 — not in this stack; lands after P2-08 merges). Done-when (both ticks pass) not yet fully met (audio pending).
   - Spec: S-044 §7.
   - Done when: both ticks pass.
-- [ ] **P2-12.3 Fix/document** exceptions.
+- [x] **P2-12.3 Fix/document** exceptions — **delivered 2026-12-16 (P2-12):** ADR 0006 §"P2-12 audit results" documents 4 exceptions (one-time setup allocs, the short-lived production mutexes, the wake semaphore, the deferred audio). Done-when (exceptions documented in the ADR) met.
   - Done when: exceptions documented in the ADR.
 
 ## C. Audio mixing and controls
