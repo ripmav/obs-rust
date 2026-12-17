@@ -326,11 +326,13 @@ fn system_clock_seam_run() {
         assert!(loop_state.frame(dyn_clock));
     }
 
-    // Every frame adds count >= 1 (R23) — exactly 3 frames, 3 calls.
-    assert_eq!(loop_state.total_frames(), 3);
-    // lagged = sum(count - 1) = total - frames = 0 — exact regardless of
-    // any scheduling stall (a stall only redistributes the counts).
-    assert_eq!(loop_state.lagged_frames(), 0);
+    // Each of the 3 calls adds count >= 1 (R23), so total_frames >= 3.
+    // A scheduling stall takes the catch-up branch (count > 1) and adds
+    // more — the exact total is wall-clock dependent.
+    assert!(loop_state.total_frames() >= 3);
+    // lagged = sum(count - 1) = total - calls = total - 3 (R23: every
+    // call contributes count >= 1; a stall adds count - 1 to both).
+    assert_eq!(loop_state.lagged_frames(), loop_state.total_frames() - 3);
     // The sleep branch sets video_time = target exactly; the catch-up
     // branch (a stall past the deadline) advances by interval*count >=
     // interval — either way video_time >= vt0 + 3 intervals.
