@@ -253,30 +253,30 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-13 Audio mixer
 
-- [ ] **P2-13.1 Source buffers**
+- [x] **P2-13.1 Source buffers** — **delivered 2026-12-17 (P2-13):** `audio_callback` R30–R33 ported into the new crate `crates/obs-audio-mix` (`mixer.rs`) + the fake source (`source.rs`). Done-when (add/consume tests) met (13 in-scope vector replays byte-exact).
   - Files: `libobs/obs-audio.c` (721).
   - Steps: consume per-source per-mix float buffers (`source->audio_output_buf[mix][ch]`, allocated by P4-05; supplied by a fake source here) into `audio_output_data` per R30–R33 (setup, render order, `obs_source_audio_render`).
   - Spec: S-032 §5.6 R30–R33.
   - Vectors: audiomix (39 scripts).
   - Done when: add/consume tests.
-- [ ] **P2-13.2 Alignment**
+- [x] **P2-13.2 Alignment** — **delivered 2026-12-17 (P2-13):** `calc_min_ts`/`find_min_ts`/`mark_invalid_sources` (R34), `add_audio_buffering`/`set_fixed_audio_buffering` (§6.1, R35, D-3), the `maxed` equality (R36), `ignore_audio` (R39), `discard_audio`/`discard_if_stopped` (R41–R43). Done-when (timestamp cases equal C) met.
   - Files: `libobs/obs-audio.c` (721).
   - Steps: port `calc_min_ts` (R34), `add_audio_buffering`/`set_fixed_audio_buffering` (R35), the `maxed` equality check (R36), `discard_if_stopped` (R43), `ignore_audio` (R39).
   - Spec: S-032 §5.6 R34–R36, R39, R43.
   - Done when: timestamp cases equal to C.
-- [ ] **P2-13.3 Mute/monitoring**
+- [x] **P2-13.3 Mute/monitoring** — **delivered 2026-12-17 (P2-13):** `mix_audio` (R40), `should_silence_monitored_source` (R37) + `clear_audio_output_buf`. The action machinery (R17/R18/R20/R21/R28/R29) ported on the fake source for Q-1 (a documented P2-16 overlap; P2-16's own kernels untouched). Q-1 (37_monitoring) + Q-2 (19_double_root) replay byte-exact. Done-when (golden) met.
   - Files: `libobs/obs-audio.c` (721).
   - Steps: port `mix_audio` (summation only, R40); mute (→ vol 0 via `get_source_volume`) and per-mix volume land source-side in `apply_audio_volume` (P2-16); port `should_silence_monitored_source` (R37).
   - Spec: S-032 R37, R40.
   - Pitfalls: Q-1 — the monitoring-silence `muted` is the audio-thread copy, applied only when that source is rendered: a source rendered before it sees the old state for one tick (vector `37_monitoring`). Q-2 — a root node listed twice is mixed twice (`19_double_root`: amplitude ×3 for three roots).
   - Done when: golden.
-- [ ] **P2-13.4 Missing data**
+- [x] **P2-13.4 Missing data** — **delivered 2026-12-17 (P2-13):** `audio_pending`/`audio_ts`/`audio_buffering` incl. `audio_buffer_insufficient` (R38) with the Q-8 pending side effect; the ingestion stand-in (R07–R16). Done-when (gap test) met (20_buffering_dynamic).
   - Files: `libobs/obs-audio.c` (721).
   - Steps: port `source->audio_pending`, `audio_ts`, `audio_buffering` handling including the buffer-insufficient path (R38).
   - Spec: S-032 R38–R42.
   - Pitfalls: Q-8 — `audio_buffer_insufficient` marks a source pending as a side effect of the min-timestamp calculation (vector `20_buffering_dynamic`).
   - Done when: gap test.
-- [ ] **P2-13.5 Golden**
+- [x] **P2-13.5 Golden** — **delivered 2026-12-17 (P2-13):** 8 sources × 6 mixes × 10 s (469 ticks): `hash_mixes` (FNV-1a-64) in the C runner + `60_golden_8x6_10s.script`; the Rust replay reproduces all 469 per-tick PCM hashes byte-exact. Done-when (8×6×10s hash compare) met.
   - Steps: 8 sources × 6 mixes × 10 s PCM, hash-compare against the C build.
   - Vectors: audiomix.
   - Done when: 8 sources × 6 mixes × 10 s PCM, hash compare.
