@@ -1,8 +1,11 @@
 //! The audiomix conformance replay (P2-13): the in-scope vectors of
 //! `test/conformance/scripts/audiomix/` replayed through the real
 //! `obs_audio_mix` code (the [`common`] harness is a port of the C runner's
-//! script loop) and compared **byte-for-byte** against the committed
-//! C-generated vectors (`test/conformance/vectors/audiomix/*.expected`).
+//! script loop) and compared against the committed C-generated vectors
+//! (`test/conformance/vectors/audiomix/*.expected`) — **byte-for-byte**,
+//! except the curve-converted f32 outputs of the fader-curve vectors
+//! (40–46), which carry a few-ULP relative tolerance because the f32
+//! curve arithmetic is platform-dependent (see [`CURVE_REL_TOL`]).
 //!
 //! Scope (the P2-13 + P2-14 done-whens):
 //!
@@ -43,7 +46,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{Harness, tokenize};
+use common::{Harness, pf, tokenize};
 
 fn conformance_path(parts: &[&str]) -> PathBuf {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -110,8 +113,147 @@ fn replay(name: &str) -> String {
     h.output()
 }
 
-/// Compare one vector against its committed `.expected` (byte-for-byte; on
-/// mismatch report the first differing line with context).
+/// The fader-curve vectors (P2-14.1, 40–46) — the only audiomix vectors
+/// whose goldens embed f32 **curve-conversion** outputs. Every other
+/// vector stays byte-exact: the mixer replays (10–37) and the 8x6 golden
+/// (60) carry no curve conversions, and the volmeter goldens (50–56) never
+/// touch a fader (they measure the raw source planes — no `powf`/`log10f`/
+/// `cbrtf` in their values; they are byte-exact on every platform).
+const CURVE_VECTORS: &[&str] = &[
+    "40_fader_curve_cubic",
+    "41_fader_curve_iec",
+    "42_fader_curve_log",
+    "43_fader_state",
+    "44_fader_source",
+    "45_fader_ignore_quirk",
+    "46_fader_curve_1001",
+];
+
+/// The curve conversions go through **libm** — `cbrtf` in
+/// `cubic_db_to_def`, `powf` in `db_to_mul` / `log_def_to_db`, `log10f` in
+/// `mul_to_db` / `log_db_to_def` (the Rust port in `fader.rs` and the C
+/// reference in `obs-audio-controls.c` use identical expressions — the IEC
+/// curve is pure arithmetic and matches bit-for-bit on every platform).
+/// libm is **not correctly rounded**: the f32 result of e.g. `cbrtf` /
+/// `powf` differs by ~1 ULP between glibc (where the committed `.expected`
+/// goldens were generated — Linux) and the macOS/Windows libm. The C
+/// reference itself rounds differently on those platforms (the Rust port
+/// matches the C on the same platform), so the goldens are Linux-specific
+/// and a byte-exact f32 curve comparison is not achievable across
+/// platforms — the CI-fix round confirmed exactly this: macOS failed
+/// `vector_46` on the cubic `conv 0 db -96.1` (`0.0250226557` vs
+/// `0.0250226539`, 1 ULP — `cbrtf`) and the log `conv 2 def 0.267`
+/// (`-41.8707581` vs `-41.8707619`, 1 ULP — `powf`); Windows failed
+/// `vector_40/43/44/45/46` on the cubic `cbrtf` outputs (the `conv` results
+/// and the `fader_get` `def=` values), while the pure-arithmetic IEC vector
+/// `41` passed everywhere.
+///
+/// The fix: compare the curve-derived numeric outputs with a small
+/// **relative** tolerance — `CURVE_REL_TOL` ≈ 8 f32 ULP (1 ULP ≈ 1.19e-7
+/// relative) — which absorbs the 1-ULP platform drift while any genuine
+/// arithmetic/branch/constant bug (differences of many ULP or more) still
+/// fails. The specials (`-inf` / `inf` / `nan` / `0`) must still match
+/// exactly, and every non-numeric token (command words, tags, ids, echoed
+/// script inputs, the integer counters — `ret=`, `pending=`, `actions=`,
+/// …) stays byte-exact. The curve-derived fields loosened: the `conv`
+/// result, the `fader_get` `db`/`def`/`mul` getters and the `fader_cb` dB
+/// (each a `powf`/`log10f`/`cbrtf` output) and the `state` line's
+/// `vol`/`user_vol` (the `db_to_mul` outputs the fader writes to the
+/// source).
+const CURVE_REL_TOL: f64 = 1e-6;
+
+/// One curve-derived f32 token: the specials (`-inf`, `inf`, `nan`, `0`)
+/// must match exactly; finite values compare within `CURVE_REL_TOL`
+/// relative.
+fn curve_value_eq(expected: &str, got: &str) -> bool {
+    if expected == got {
+        return true;
+    }
+    match (expected.parse::<f32>(), got.parse::<f32>()) {
+        (Ok(e), Ok(g)) if e.is_finite() && g.is_finite() => {
+            let (e, g) = (f64::from(e), f64::from(g));
+            (e - g).abs() <= CURVE_REL_TOL * e.abs().max(g.abs())
+        }
+        // A special that did not string-match (e.g. `-inf` vs `0`) or a
+        // non-numeric token: no tolerance.
+        _ => false,
+    }
+}
+
+/// A `key=value` token: the key matches byte-exactly; the value gets the
+/// curve tolerance when the key is one of the curve-conversion outputs
+/// (`db`/`def`/`mul` — the fader getters, `vol`/`user_vol` — the `state`
+/// line's volumes), else it stays byte-exact (the integer counters —
+/// `ret`, `pending`, `actions`, …).
+fn curve_kv_eq(expected: &str, got: &str) -> bool {
+    let (Some((ek, ev)), Some((gk, gv))) = (expected.split_once('='), got.split_once('=')) else {
+        return expected == got;
+    };
+    if ek != gk {
+        return false;
+    }
+    if matches!(ek, "db" | "def" | "mul" | "vol" | "user_vol") {
+        curve_value_eq(ev, gv)
+    } else {
+        ev == gv
+    }
+}
+
+/// One line of a curve vector: the command word and the line shape must
+/// match; the curve-derived numeric outputs compare with the curve
+/// tolerance (see [`CURVE_REL_TOL`]), every other token byte-exact. Any
+/// other line shape (`fader_new`, `fader_set`, `fader_attach`, `fader_null`,
+/// …) falls back to byte-exact.
+fn curve_line_eq(expected: &str, got: &str) -> bool {
+    let e: Vec<&str> = expected.split(' ').collect();
+    let g: Vec<&str> = got.split(' ').collect();
+    if e.len() != g.len() || e[0] != g[0] {
+        return false;
+    }
+    match e[0] {
+        // `conv <type> <def|db> <input> -> <output>` — the type/kind/input
+        // are echoed script tokens (byte-exact); the output is the curve
+        // conversion (tolerant).
+        "conv" => {
+            e.len() == 6
+                && e[1] == g[1]
+                && e[2] == g[2]
+                && e[3] == g[3]
+                && e[4] == g[4]
+                && curve_value_eq(e[5], g[5])
+        }
+        // `fader_get <id> db=<db> def=<def> mul=<mul>` — the id is
+        // byte-exact; the three getters are curve outputs (tolerant).
+        "fader_get" => {
+            e.len() == 5
+                && e[1] == g[1]
+                && curve_kv_eq(e[2], g[2])
+                && curve_kv_eq(e[3], g[3])
+                && curve_kv_eq(e[4], g[4])
+        }
+        // `fader_cb <tag> <db>` — the tag is a script token; the dB is a
+        // `mul_to_db` output (tolerant).
+        "fader_cb" => e.len() == 3 && e[1] == g[1] && curve_value_eq(e[2], g[2]),
+        // `state <src> key=value ...` — the source name and the integer
+        // fields are byte-exact; `vol`/`user_vol` are curve outputs
+        // (tolerant, via `curve_kv_eq`).
+        "state" => {
+            e.len() >= 2
+                && e[1] == g[1]
+                && e[2..]
+                    .iter()
+                    .zip(&g[2..])
+                    .all(|(ek, gk)| curve_kv_eq(ek, gk))
+        }
+        // Everything else: byte-exact.
+        _ => expected == got,
+    }
+}
+
+/// Compare one vector against its committed `.expected` (byte-for-byte;
+/// the curve vectors' curve-derived f32 outputs carry the small platform
+/// tolerance — see [`CURVE_REL_TOL`]; on mismatch report the first
+/// differing line with context).
 fn compare(name: &str) {
     let expected_path = conformance_path(&["vectors", "audiomix", &format!("{name}.expected")]);
     let expected = std::fs::read_to_string(&expected_path)
@@ -122,13 +264,33 @@ fn compare(name: &str) {
     }
     let exp_lines: Vec<&str> = expected.lines().collect();
     let got_lines: Vec<&str> = got.lines().collect();
+    let tolerant = CURVE_VECTORS.contains(&name);
+    // The curve vectors: a run whose only differences are within the curve
+    // tolerance passes (the f32 curve arithmetic is platform-dependent —
+    // see [`CURVE_REL_TOL`]).
+    if tolerant
+        && exp_lines.len() == got_lines.len()
+        && exp_lines
+            .iter()
+            .zip(&got_lines)
+            .all(|(e, g)| curve_line_eq(e, g))
+    {
+        return;
+    }
+    let lines_differ = |e: &str, g: &str| {
+        if tolerant {
+            !curve_line_eq(e, g)
+        } else {
+            e != g
+        }
+    };
     let mut msg = format!("vector {name}: output differs from the C reference\n");
     let n = exp_lines.len().max(got_lines.len());
     let mut shown = 0;
     for i in 0..n {
         let e = exp_lines.get(i).copied().unwrap_or("<eof>");
         let g = got_lines.get(i).copied().unwrap_or("<eof>");
-        if e != g {
+        if lines_differ(e, g) {
             let from = i.saturating_sub(2);
             for j in from..n.min(i + 3) {
                 msg.push_str(&format!(
@@ -143,6 +305,15 @@ fn compare(name: &str) {
                 break;
             }
         }
+    }
+    if shown == 0 {
+        // Only reachable when the line counts differ (every same-index line
+        // pair passed the tolerance).
+        msg.push_str(&format!(
+            "  line counts differ: expected {} lines, got {}\n",
+            exp_lines.len(),
+            got_lines.len()
+        ));
     }
     panic!("{msg}");
 }
@@ -190,6 +361,71 @@ vector_test!(
     vector_56_volmeter_unaligned_quirk,
     "56_volmeter_unaligned_quirk"
 );
+
+/// The curve tolerance (P2-14 CI-fix): accepts the observed ~1-ULP
+/// platform drift — the exact failing pairs from the macOS/Windows CI logs —
+/// and rejects a genuine difference (a wrong formula/branch/constant
+/// differs by many ULP; the specials must match exactly; the integer
+/// fields and the echoed script tokens stay byte-exact).
+#[test]
+#[allow(
+    // The pinned values are the CI logs' `%.9g` tokens (9 significant
+    // digits — the exact f32 round-trip of the platform-drift pairs; see
+    // `CURVE_REL_TOL`).
+    clippy::excessive_precision
+)]
+fn curve_tolerance_pins_the_platform_drift() {
+    // The actual CI-failing pairs (1 ULP each):
+    // macOS 46 — cubic `cbrtf` + log `powf`:
+    assert!(curve_value_eq("0.0250226557", "0.0250226539")); // conv 0 db -96.1
+    assert!(curve_value_eq("-41.8707581", "-41.8707619")); // conv 2 def 0.267
+    // Windows 40/43/44/45 — the cubic `cbrtf` outputs:
+    assert!(curve_value_eq("0.891250908", "0.891250968")); // conv 0 db -3
+    assert!(curve_line_eq(
+        "fader_get 0 db=-6.02060032 def=0.793700516 mul=0.49999997",
+        "fader_get 0 db=-6.02060032 def=0.793700457 mul=0.49999997"
+    ));
+    // ±1 ULP at other magnitudes (computed, printed with the runner's %.9g).
+    for v in [0.001f32, 0.5, 0.794328213, 96.0, 1.58489256e-5] {
+        let up = f32::from_bits(v.to_bits() + 1);
+        let down = f32::from_bits(v.to_bits() - 1);
+        assert!(curve_value_eq(&pf(up), &pf(v)), "1 ULP up at {v}");
+        assert!(curve_value_eq(&pf(down), &pf(v)), "1 ULP down at {v}");
+    }
+    // The specials match only exactly.
+    assert!(curve_value_eq("-inf", "-inf"));
+    assert!(curve_value_eq("nan", "nan"));
+    assert!(!curve_value_eq("-inf", "0"));
+    assert!(!curve_value_eq("inf", "-inf"));
+    // A genuine difference fails (a wrong curve is never within 8 ULP).
+    assert!(!curve_value_eq("0.5", "0.50001"));
+    assert!(!curve_value_eq("1", "2"));
+    // The curve getters are tolerant only within the tolerance (a wrong
+    // branch/segment is off by far more than 8 ULP):
+    assert!(!curve_line_eq(
+        "fader_get 0 db=-6 def=1 mul=1",
+        "fader_get 0 db=-6 def=1 mul=2"
+    ));
+    // The integer fields and the other line shapes stay byte-exact:
+    assert!(!curve_line_eq(
+        "fader_set 0 db ret=1",
+        "fader_set 0 db ret=0"
+    ));
+    assert!(!curve_line_eq(
+        "state a vol=1 user_vol=0.251188636 actions=2",
+        "state a vol=1 user_vol=0.251188636 actions=3"
+    ));
+    // The echoed conv input stays byte-exact (a wrong echo is a bug).
+    assert!(!curve_line_eq(
+        "conv 0 db -96.1 -> 0.0250226557",
+        "conv 0 db -96.2 -> 0.0250226539"
+    ));
+    // A real `state` curve drift (the `user_vol` powf output) passes:
+    assert!(curve_line_eq(
+        "state a vol=1 user_vol=0.251188636 actions=2",
+        "state a vol=1 user_vol=0.251188621 actions=2"
+    ));
+}
 
 /// Harness smoke: the runner's `set` parses both a double and an int per
 /// call (C prefix semantics — `strtoll("0.5") == 0`), so a float property

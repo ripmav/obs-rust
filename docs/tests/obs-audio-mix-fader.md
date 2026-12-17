@@ -20,8 +20,10 @@ connections in `source` (R17/Q-3).
 
 The integration cases replay the audiomix script language (a Rust port of
 the C runner's loop — `tests/common/mod.rs`) through the real production
-code and compare **byte-for-byte** against the committed vectors. Float
-formatting reproduces the runner's `pf` (`%.9g` + the `nan`/`inf` classes).
+code and compare against the committed vectors (**byte-for-byte**, except
+the curve-converted f32 outputs of the fader-curve vectors 40–46, which
+carry a few-ULP relative tolerance — see the Tolerances note below).
+Float formatting reproduces the runner's `pf` (`%.9g` + the `nan`/`inf` classes).
 
 | Case                                                | Input                                                                                                                                                                               | Expected                                                                                                                                                                                                             | Platforms             | Status |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ------ |
@@ -73,9 +75,31 @@ Notes:
   directions, all three types). The expected file is the C runner's output
   (`run.sh check audiomix`: 41/41). The dB sweep stops at `-100`; the
   sub-`-114` region stays with `41_fader_curve_iec` + the unit tests.
-- **Tolerances:** none — every comparison is byte-exact (the spec's float
-  tolerances are subsumed; `-0` equals `0` in the runner's `pf`,
-  reproduced).
+- **Tolerances:** the fader-curve goldens (`40`–`46`) compare their
+  **curve-converted f32 outputs** (the `conv` results, the `fader_get`
+  `db`/`def`/`mul` getters, the `fader_cb` dB and the `state` line's
+  `vol`/`user_vol`) with a **few-ULP relative tolerance** (`1e-6` ≈ 8 f32
+  ULP; `audiomix_vectors.rs`'s `CURVE_REL_TOL`). Reason: the curve
+  conversions go through libm (`cbrtf` in `cubic_db_to_def`, `powf` in
+  `db_to_mul`/`log_def_to_db`, `log10f` in `mul_to_db`/`log_db_to_def`),
+  which is not correctly rounded — the f32 result differs by ~1 ULP
+  between glibc (where the committed `.expected` goldens were generated —
+  Linux) and the macOS/Windows libm. The C reference itself rounds
+  differently on those platforms (the C and Rust expressions are identical;
+  the port matches the C on the same platform), so the goldens are
+  Linux-specific and byte-exact f32 curve comparison is not achievable
+  across platforms. The CI-fix round confirmed it: macOS failed
+  `vector_46` on the cubic `conv 0 db -96.1` (`0.0250226557` vs
+  `0.0250226539`, 1 ULP) and the log `conv 2 def 0.267` (1 ULP); Windows
+  failed `40/43/44/45/46` on the cubic `cbrtf` outputs, while the
+  pure-arithmetic IEC vector `41` passed everywhere. Everything else stays
+  **byte-exact** — the specials (`-inf`/`inf`/`nan`/`0`) match exactly, the
+  integer counters (`ret=`, `pending=`, `actions=`, …), the echoed script
+  tokens and every non-curve vector (the mixer replays 10–37, the 60 golden,
+  the volmeter 50–56 — none of them touches a fader curve) are compared
+  byte-for-byte; a genuine formula/branch/constant bug (differences of many
+  ULP or more) still fails. `-0` equals `0` in the runner's `pf`,
+  reproduced.
 - **Shared-process safety:** every script gets a fresh `Harness` (no
   process-global state — the C runner relies on fork-per-script); the
   fader/meter registries are per-`Harness` (C: the runner's per-process
