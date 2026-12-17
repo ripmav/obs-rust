@@ -1,0 +1,16 @@
+[package]
+name = "obs-video-bitstream"
+description = "S-012 video bitstream helpers: Annex-B start codes, AVC/HEVC/AV1 (Phase 2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# S-012 P2-17: `find_startcode` is a pure function over a byte slice — no
+# dependencies. (The S-001 `bmalloc` surface only becomes relevant for the
+# P2-18 `extract`/`parse_*_packet` results, which the C returns as bmalloc
+# blocks; the Rust port hands back owned `Vec<u8>` there instead.)
