@@ -412,23 +412,24 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-20 AV1
 
-- [ ] **P2-20.1 OBU parser**
+- [x] **P2-20.1 OBU parser**
   - Files: `libobs/obs-av1.c` (208), `libobs/obs-av1.h` (47).
   - Steps: port `parse_obu_header` (R70: type/ext/size from the header byte, LEB128 size) and `obs_av1_keyframe` (R71: FRAME(6)/FRAME_HEADER(3) frame-type bits).
   - Spec: S-012 §5.5 R70–R71.
   - Vectors: nal `av1_keyframe`, `av1_obu`, `av1_leb128`.
   - Pitfalls: Q-7 — an OBU with the extension flag but no size field: `size = avail - 1` (the extension byte is also counted in the header). D-2 — FRAME/FRAME_HEADER with non-zero size but no payload byte: return `false` (C reads 1 byte past the end).
   - Done when: header types parsed.
-- [ ] **P2-20.2 Headers**
+- [x] **P2-20.2 Headers**
   - Files: `libobs/obs-av1.c` (208).
   - Steps: port `obs_extract_av1_headers` (R72: clamped walk; sequence header + metadata OBUs), `metadata_obu` (R73: `2a || leb128(len+2) || type || payload || 80`), `metadata_obu_itu_t35`.
   - Spec: S-012 §5.5 R72–R73.
   - Vectors: nal `av1_extract`, `av1_metadata`, `av1_metadata_t35`.
   - Pitfalls: Q-3 — `new` also contains the header OBUs and TDs. D-1 — an OBU extent past the end must be clamped (C reads out of bounds). D-3 — LEB128 groups 5..8: produce the exact 64-bit value (C overflows `int`).
   - Done when: sample equal.
-- [ ] **P2-20.3 Goldens + fuzz**
+- [x] **P2-20.3 Goldens + fuzz**
   - Steps: sample streams; `cargo-fuzz`.
   - Done when: fuzz green, goldens committed.
+  - Note (deferred): goldens committed (real libaom 3.12.1 output, vector 22) + fuzz green (9.9M clean ASan+LSan runs); CI wiring deferred (no CI workflow runs any cargo-fuzz target today; workflow edits out of scope). Recipe + reason in `docs/tests/obs-video-bitstream-av1-fuzz.md`. Follow-up: add the CI fuzz job when workflow-edit authority exists.
 
 ### P2-21 Caption support
 
