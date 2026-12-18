@@ -474,20 +474,21 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-23 Output delay buffer
 
-- [ ] **P2-23.1 Queue**
+- [x] **P2-23.1 Queue**
   - Files: `libobs/obs-output-delay.c` (209).
   - Steps: port the `process_delay` queue per R72: copy each arriving packet with `ts = clock`, release the front while `now - ts > active_delay_ns` (strictly greater, unsigned), drain **only when a packet arrives** (no timer).
   - Spec: S-041 §5.6 R70–R75.
   - Vectors: encoutput `dl_start`, `dl_stop_drop`, `dl_force_stop`.
   - Pitfalls: Q-9 — a delayed stop never completes without further packets (no timer). Q-8 — `force_stop` of a delayed output emits the `stop` signal twice.
   - Done when: delay of N seconds measured.
-- [ ] **P2-23.2 Reconnect** — `OBS_OUTPUT_DELAY_PRESERVE`
+- [x] **P2-23.2 Reconnect** — `OBS_OUTPUT_DELAY_PRESERVE`
   - Steps: port the PRESERVE path (R72/R75): while reconnecting the front entry is not released and `active_delay_ns = now - front.ts` (the delay grows with the outage).
   - Spec: S-041 R72, R75.
   - Vectors: encoutput `dl_reconnect_preserve`, `dl_reconnect_nopreserve`.
   - Done when: test.
 - [ ] **P2-23.3 Smoke** — 20 s delay recording.
   - Done when: 20 s delay recording smoke passes.
+  - Note (deferred): the 20 s delay *recording* smoke needs the full output/recording pipeline (P4-23/P5 — the output object + file/mux output); substituted by the simulated 20 s measured-delay test (`delay_of_20_seconds_measured`) + the five `dl_*` C-oracle vectors. The literal smoke lands with the pipeline owners. Follow-up: P4-23/P5.
 
 ### P2-24 Interleaving
 

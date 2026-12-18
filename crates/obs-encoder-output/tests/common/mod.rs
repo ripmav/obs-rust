@@ -53,8 +53,9 @@
 // The harness is the union of the in-scope command loops of this crate's
 // replay test files; each test binary drives only a subset (the
 // packet-path replays carry no pause commands, the pause replay no
-// audio-ish ones), so the per-binary-unused methods/fields are structural,
-// not dead weight (the C runner is one binary for the whole area).
+// audio-ish ones, the delay replays the output-level dl_* commands), so
+// the per-binary-unused methods/fields are structural, not dead weight
+// (the C runner is one binary for the whole area).
 #![allow(dead_code)]
 
 //! Not modeled (panics with the owning subtask): `aframe` (the audio
@@ -68,6 +69,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+
+pub mod delay;
 
 use obs_encoder_output::packet::EncoderPacket;
 use obs_encoder_output::packet_path::{CallbackSink, EncoderType, PacketPathState, SeiSource};
