@@ -1,0 +1,18 @@
+[package]
+name = "obs-output-caption"
+description = "OBS output closed captions: the obs-output.c caption queue + SEI injection (Phase 2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# P2-21.2/.3: every protocol primitive (the CEA-708 packer, the SEI
+# builder, the caption frame) comes from the P2-21.1 libcaption port; the
+# AV1 branch's metadata OBU is the P2-20 `metadata_obu` port. The crate
+# itself is pure state + byte assembly — no other dependencies.
+obs-caption = { path = "../obs-caption" }
+obs-video-bitstream = { path = "../obs-video-bitstream" }

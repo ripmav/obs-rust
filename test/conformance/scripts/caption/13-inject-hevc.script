@@ -1,0 +1,25 @@
+# The HEVC injection path (P2-21.3 done-when: the golden SEI bytes): the
+# same cc-data composition as 12-inject-avc + the HEVC assembly
+# (obs-output.c:1538-1552 start-code detection + 1638-1655): the 3-byte
+# start code (only the first NAL uses the 4-byte form), the 2-byte NAL
+# unit header with the SEI NAL type (40 — suffix SEI) swapped in (the
+# original header's last bit kept: first = (40 << 1) | (h0 & 1)), and the
+# SEI payload minus the AVC SEI NAL byte (data[0] == 6). The ORIG token is
+# the original packet bytes — the start code + the NAL unit header are read
+# from it (offset 3 for the 3-byte form, 4 for the 4-byte form).
+echo inject-hevc
+
+# a 4-byte-start-code packet: the header is read at offset 4
+inject_hevc 0000000126010020 009420 00942f 0094ae 00942c
+
+# a 3-byte-start-code packet: the header is read at offset 3
+inject_hevc 00000126010020 009420 00942f
+
+# a header with the low bit set (the C keeps it in the swapped header)
+inject_hevc 00000001270100 009420
+
+# every packet filtered: the empty T.35 packet render through the HEVC form
+inject_hevc 00000001400100 019420 008080
+
+# the printable phrase (the same message as 12-inject-avc's second case)
+inject_hevc 0000000126010020 00c8e5 00ecec 00ef20 0057ef 00f2ec 006420

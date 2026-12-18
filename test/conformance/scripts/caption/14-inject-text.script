@@ -1,0 +1,31 @@
+# The caption-text injection path (P2-21.2 done-when + the P2-21.3 SEI
+# goldens for the text route): caption_text_new's snprintf truncation into
+# the CAPTION_LINE_BYTES + 1 buffer (obs-output.c:3131-3145),
+# caption_frame_from_text (wrap at 32 characters, at most 15 rows),
+# sei_from_caption_frame, sei_render and the H.264 packet assembly —
+# transcribed in gen/caption_runner.c over the REAL libcaption primitives.
+# The ORIG token is the original packet bytes (preserved in front of the
+# SEI; "-" = empty).
+echo inject-text
+
+# a short text (one row)
+inject_text 65b8049a "Hello"
+
+# wrapping (> 32 characters → two rows)
+inject_text 65b8049a "The quick brown fox jumps over the lazy dog and keeps on running"
+
+# the truncation: 140 ASCII bytes → the node keeps the first 128 (the C's
+# snprintf bound; the tail is ASCII, so the port's character-boundary
+# deviation does not arise)
+inject_text 65b8049a "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890"
+
+# the empty text (the flush sentinel still emits a packet — as
+# 10-frame-text pins)
+inject_text 65b8049a ""
+
+# an unencodable character (U+4F60 via UTF-8) consumes a column but writes
+# nothing
+inject_text 65b8049a "A\xe4\xbd\xa0B"
+
+# an empty original packet
+inject_text - "Hello"

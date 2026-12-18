@@ -656,6 +656,14 @@ name = "obs-netutil"
 version = "0.1.0"
 
 [[package]]
+name = "obs-output-caption"
+version = "0.1.0"
+dependencies = [
+ "obs-caption",
+ "obs-video-bitstream",
+]
+
+[[package]]
 name = "obs-properties"
 version = "0.1.0"
 dependencies = [
