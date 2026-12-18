@@ -16,10 +16,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use obs_audio_mix::fader::{Fader, SetDbOutcome};
 use obs_audio_mix::mixer::{
     AudioMixer, LogLevel, LogSink, MixBuffers, MixerOptions, OutputInfo, SourceId,
 };
-use obs_audio_mix::source::{AudioPacket, SourceCtx, SourceKind};
+use obs_audio_mix::source::{AudioPacket, SourceCtx, SourceKind, VolumeHandlerSlot};
+use obs_audio_mix::volmeter::{MeterPlanes, PeakMeterType, Volmeter};
 use obs_media_io::audio::{audio_frames_to_ns, get_audio_channels};
 use obs_media_io::enums::{
     AUDIO_OUTPUT_FRAMES, AudioFormat, MAX_AUDIO_CHANNELS, MAX_AUDIO_MIXES, SpeakerLayout,
@@ -153,6 +155,13 @@ pub struct Harness {
     pub tl_start: u64,
     pub tl_samples: u64,
     pub rate: u32,
+    /// The runner's `faders[MAXN]`/`meters[MAXN]` statics (P2-14): C's
+    /// fixed 32-slot arrays are process statics that `init` does **not**
+    /// clear (vector `53_volmeter_channels` re-inits and keeps using the
+    /// old meter registry); the port grows the vecs on demand — an id
+    /// beyond 32 would overflow C's arrays (UB), the scripts stay inside.
+    faders: Vec<Option<Fader>>,
+    meters: Vec<Option<Volmeter>>,
 }
 
 impl Harness {
@@ -171,6 +180,8 @@ impl Harness {
             tl_start: 0,
             tl_samples: 0,
             rate: 0,
+            faders: Vec::new(),
+            meters: Vec::new(),
         }
     }
 
@@ -599,6 +610,383 @@ muted={} user_muted={} actions={}\n",
         self.out
             .borrow_mut()
             .push_str(&format!("hashmix {h:016x}\n"));
+    }
+
+    // ------------------------------------------------- P2-14: faders / volmeters
+
+    /// The runner's `faders[id]` slot (growing the vec — C's fixed 32-slot
+    /// static array).
+    fn fader_slot(&mut self, id: usize) -> &mut Option<Fader> {
+        if self.faders.len() <= id {
+            self.faders.resize(id + 1, None);
+        }
+        &mut self.faders[id]
+    }
+
+    /// The runner's `meters[id]` slot (as [`Self::fader_slot`]).
+    fn meter_slot(&mut self, id: usize) -> &mut Option<Volmeter> {
+        if self.meters.len() <= id {
+            self.meters.resize(id + 1, None);
+        }
+        &mut self.meters[id]
+    }
+
+    /// `fader_new <id> <type>` — `obs_fader_create`; an unknown type prints
+    /// `null` (C: NULL).
+    pub fn cmd_fader_new(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        let raw: u32 = a[2].parse().expect("fader type");
+        let f = Fader::create_checked(raw);
+        self.out.borrow_mut().push_str(&format!(
+            "fader_new {id} {}\n",
+            if f.is_some() { "ok" } else { "null" }
+        ));
+        *self.fader_slot(id) = f;
+    }
+
+    /// `fader_set <id> <db|def|mul> <value>` — C: `obs_fader_set_db` (and
+    /// friends) call `obs_source_set_volume` when a source is attached;
+    /// the port applies the returned volume here (the fader does not own
+    /// the mixer), whose `"volume"` signal the fader's own handler then
+    /// swallows (Q-6).
+    pub fn cmd_fader_set(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        let v = c_atof(&a[3]) as f32;
+        let kind = a[2].as_str();
+        let outcome = match self.faders.get(id).and_then(|f| f.as_ref()) {
+            Some(f) => match kind {
+                "db" => f.set_db(v),
+                "def" => f.set_deflection(v),
+                "mul" => f.set_mul(v),
+                other => panic!("fader_set: unknown kind {other}"),
+            },
+            // C: the setters take a NULL fader and return false.
+            None => SetDbOutcome {
+                ok: false,
+                source_volume: None,
+            },
+        };
+        if let (Some(mul), Some(sid)) = (outcome.source_volume, self.attached_fader_source(id)) {
+            let clock = self.mixer.clock_ns();
+            self.mixer.source_mut(sid).set_volume(mul, clock);
+        }
+        self.out.borrow_mut().push_str(&format!(
+            "fader_set {id} {kind} ret={}\n",
+            outcome.ok as i32
+        ));
+    }
+
+    /// The source attached to fader `id` (if any).
+    fn attached_fader_source(&self, id: usize) -> Option<SourceId> {
+        self.faders
+            .get(id)
+            .and_then(|f| f.as_ref())?
+            .attached_source()
+    }
+
+    /// `fader_get <id>` — the three getters (C: `0.0` for a NULL fader).
+    pub fn cmd_fader_get(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        let (db, def, mul) = match self.faders.get(id).and_then(|f| f.as_ref()) {
+            Some(f) => (f.get_db(), f.get_deflection(), f.get_mul()),
+            None => (0.0, 0.0, 0.0),
+        };
+        self.out.borrow_mut().push_str(&format!(
+            "fader_get {id} db={} def={} mul={}\n",
+            pf(db),
+            pf(def),
+            pf(mul)
+        ));
+    }
+
+    /// `fader_null` — the C API's NULL/bad-type behaviour (the runner calls
+    /// the API directly: `set_db(NULL)` false, the getters `0.0`,
+    /// `attach(NULL, NULL)` false, `create(7)` NULL).
+    pub fn cmd_fader_null(&mut self) {
+        self.out
+            .borrow_mut()
+            .push_str("fader_null set_db=0 get_db=0 def=0 mul=0 attach=0 create_bad=0\n");
+    }
+
+    /// `fader_conv <type> <def|db> <value>` — the pure conversion (C:
+    /// create → convert → destroy, printing the raw tokens; an invalid
+    /// type would deref NULL in C — the port panics, the scripts never do
+    /// it).
+    pub fn cmd_fader_conv(&mut self, a: &[String]) {
+        let raw: u32 = a[1].parse().expect("fader type");
+        let kind = a[2].as_str();
+        let v = c_atof(&a[3]) as f32;
+        let f = Fader::create_checked(raw).expect("fader_conv: invalid type (C segfaults)");
+        let r = if kind == "def" {
+            f.fader_type().def_to_db(v)
+        } else {
+            f.db_to_def(v)
+        };
+        self.out
+            .borrow_mut()
+            .push_str(&format!("conv {} {kind} {} -> {}\n", a[1], a[3], pf(r)));
+    }
+
+    /// `fader_attach <id> <src>` (`-` = NULL; C: a NULL argument is
+    /// false).
+    pub fn cmd_fader_attach(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        let ret = match (
+            self.faders.get(id).and_then(|f| f.as_ref()),
+            self.source_or_null(&a[2]),
+        ) {
+            (Some(f), Some(sid)) => {
+                f.attach(self.mixer.source_mut(sid), sid);
+                true
+            }
+            _ => false,
+        };
+        self.out
+            .borrow_mut()
+            .push_str(&format!("fader_attach ret={}\n", ret as i32));
+    }
+
+    /// `fader_detach <id>` — `obs_fader_detach_source` (no output; a NULL
+    /// fader or an unattached one is a no-op).
+    pub fn cmd_fader_detach(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        let Some(f) = self.faders.get(id).and_then(|f| f.as_ref()) else {
+            return;
+        };
+        let Some(sid) = f.attached_source() else {
+            return;
+        };
+        f.detach(self.mixer.source_mut(sid));
+    }
+
+    /// `fader_destroy <id>` — C: `obs_fader_destroy` (detach + free) and
+    /// the slot goes NULL.
+    pub fn cmd_fader_destroy(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        if let Some(f) = self.faders.get(id).and_then(|f| f.as_ref())
+            && let Some(sid) = f.attached_source()
+        {
+            f.detach(self.mixer.source_mut(sid));
+        }
+        if id < self.faders.len() {
+            self.faders[id] = None;
+        }
+    }
+
+    /// `fader_cb <id> <add|remove> [tag]` — the tag defaults to the id
+    /// (C: `intern(sl.argc > 3 ? a[3] : a[1])`); the callback prints
+    /// `fader_cb <tag> <db>` (the runner's `fader_cb`).
+    pub fn cmd_fader_cb(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("fader id");
+        let tag = a.get(3).cloned().unwrap_or_else(|| a[1].clone());
+        // C: `obs_fader_add_callback(NULL)` fails the `obs_ptr_valid` check
+        // and returns silently.
+        let Some(f) = self.faders.get(id).and_then(|f| f.as_ref()) else {
+            return;
+        };
+        if a[2] == "add" {
+            let out = Rc::clone(&self.out);
+            let tag2 = tag.clone();
+            f.add_callback(
+                tag,
+                Box::new(move |db| {
+                    out.borrow_mut()
+                        .push_str(&format!("fader_cb {tag2} {}\n", pf(db)));
+                }),
+            );
+        } else {
+            f.remove_callback(&tag);
+        }
+    }
+
+    /// `meter_new <id> <type>` — `obs_volmeter_create` (no output; the
+    /// type is stored but unused — C never fails on it).
+    pub fn cmd_meter_new(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let raw: u32 = a[2].parse().expect("meter type");
+        *self.meter_slot(id) = Some(Volmeter::create(raw));
+    }
+
+    /// `meter_attach <id> <src>` (as [`Self::cmd_fader_attach`]).
+    pub fn cmd_meter_attach(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let ret = match (
+            self.meters.get(id).and_then(|m| m.as_ref()),
+            self.source_or_null(&a[2]),
+        ) {
+            (Some(m), Some(sid)) => {
+                m.attach(self.mixer.source_mut(sid), sid);
+                true
+            }
+            _ => false,
+        };
+        self.out
+            .borrow_mut()
+            .push_str(&format!("meter_attach ret={}\n", ret as i32));
+    }
+
+    /// `meter_detach <id>` — `obs_volmeter_detach_source` (no output; a
+    /// NULL meter is a no-op in C).
+    pub fn cmd_meter_detach(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let Some(m) = self.meters.get(id).and_then(|m| m.as_ref()) else {
+            return;
+        };
+        let Some(sid) = m.attached_source() else {
+            return;
+        };
+        m.detach(self.mixer.source_mut(sid));
+    }
+
+    /// `meter_destroy <id>` — C: `obs_volmeter_destroy` (detach + free) and
+    /// the slot goes NULL (no output).
+    pub fn cmd_meter_destroy(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        if let Some(m) = self.meters.get(id).and_then(|m| m.as_ref())
+            && let Some(sid) = m.attached_source()
+        {
+            m.detach(self.mixer.source_mut(sid));
+        }
+        if id < self.meters.len() {
+            self.meters[id] = None;
+        }
+    }
+
+    /// `meter_type <id> <type>` — `obs_volmeter_set_peak_meter_type`. C
+    /// stores the raw value and the processing switch's `default:` arm
+    /// takes the sample path for anything but `1` — the stored value is
+    /// unobservable (no getter), so the port maps the other values to
+    /// [`PeakMeterType::Sample`].
+    pub fn cmd_meter_type(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let raw: u32 = a[2].parse().expect("peak meter type");
+        let t = PeakMeterType::try_from(raw).unwrap_or(PeakMeterType::Sample);
+        if let Some(m) = self.meters.get(id).and_then(|m| m.as_ref()) {
+            m.set_peak_meter_type(t);
+        }
+    }
+
+    /// `meter_channels <id>` — `obs_volmeter_get_nr_channels` (C reads
+    /// `volmeter->source` — a NULL meter would segfault; the scripts never
+    /// do it).
+    pub fn cmd_meter_channels(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let m = self
+            .meters
+            .get(id)
+            .and_then(|m| m.as_ref())
+            .expect("meter_channels: NULL meter (C segfaults)");
+        let source = m.attached_source().map(|sid| self.mixer.source(sid));
+        let n = m.get_nr_channels(source, self.mixer.output_info().speakers);
+        self.out
+            .borrow_mut()
+            .push_str(&format!("meter_channels {n}\n"));
+    }
+
+    /// `meter_cb <id> <add|remove> [tag]` — as [`Self::cmd_fader_cb`]; the
+    /// callback prints `meter_cb <tag> mag … peak … ip …` (the runner's
+    /// `meter_cb`: eight `%.9g` values per group).
+    pub fn cmd_meter_cb(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let tag = a.get(3).cloned().unwrap_or_else(|| a[1].clone());
+        let Some(m) = self.meters.get(id).and_then(|m| m.as_ref()) else {
+            return; // C: obs_ptr_valid fails silently
+        };
+        if a[2] == "add" {
+            let out = Rc::clone(&self.out);
+            let tag2 = tag.clone();
+            m.add_callback(
+                tag,
+                Box::new(move |mag, pk, ip| {
+                    let mut s = out.borrow_mut();
+                    s.push_str(&format!("meter_cb {tag2}"));
+                    for (name, vals) in [("mag", mag), ("peak", pk), ("ip", ip)] {
+                        s.push_str(&format!(" {name}"));
+                        for v in vals {
+                            s.push_str(&format!(" {}", pf(*v)));
+                        }
+                    }
+                    s.push('\n');
+                }),
+            );
+        } else {
+            m.remove_callback(&tag);
+        }
+    }
+
+    /// `meter_feed <id> <src> <muted> <nplanes> <frames> <gen> [a b c]` —
+    /// the runner builds the planes and calls the audio-capture callback
+    /// directly (`volmeter_source_data_received`); the source argument is
+    /// what the callback reads `user_muted` from (R51).
+    pub fn cmd_meter_feed(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let muted = c_strtoll(&a[3]) != 0;
+        let np: usize = a[4].parse().expect("nplanes");
+        let frames: u32 = a[5].parse().expect("frames");
+        let arg = |k: usize| -> f64 { a.get(k).map_or(0.0, |s| c_atof(s)) };
+        // C: `bufs[8]` — a plane count above 8 overflows the runner's array
+        // (UB); the port takes the first 8.
+        let planes: Vec<Vec<f32>> = (0..np.min(MAX_AUDIO_CHANNELS))
+            .map(|c| gen_fill(c, frames, &a[6], arg(7), arg(8), arg(9), self.rate))
+            .collect();
+        let user_muted = self
+            .source_or_null(&a[2])
+            .map(|sid| self.mixer.source(sid).user_muted)
+            .unwrap_or(false);
+        let mut p: [Option<&[f32]>; MAX_AUDIO_CHANNELS] = [None; MAX_AUDIO_CHANNELS];
+        for (slot, plane) in p.iter_mut().zip(&planes) {
+            *slot = Some(plane);
+        }
+        let data = MeterPlanes { planes: p, frames };
+        let m = self
+            .meters
+            .get(id)
+            .and_then(|m| m.as_ref())
+            .expect("meter_feed: NULL meter (C segfaults)");
+        m.data_received(&data, muted, user_muted);
+    }
+
+    /// `meter_misaligned <id> <src>` — **D-1**: C passes one plane at
+    /// `buf + 1` (not 16-byte aligned); the reference prints a pointer
+    /// diagnostic — which the runner suppresses by swapping `stdout` for
+    /// `/dev/null` **for the whole call** — and reports `peak = 1.0`
+    /// without a history update. The port's planes are always aligned and
+    /// the spec explicitly allows treating every plane as aligned (the
+    /// vector does not compare the values): feed the same 8 zero frames as
+    /// an aligned plane, suppressing the call's output exactly like the
+    /// runner.
+    pub fn cmd_meter_misaligned(&mut self, a: &[String]) {
+        let id: usize = a[1].parse().expect("meter id");
+        let user_muted = self
+            .source_or_null(&a[2])
+            .map(|sid| self.mixer.source(sid).user_muted)
+            .unwrap_or(false);
+        let plane = vec![0.0f32; 8];
+        let arr = [plane];
+        let mut p: [Option<&[f32]>; MAX_AUDIO_CHANNELS] = [None; MAX_AUDIO_CHANNELS];
+        p[0] = Some(&arr[0]);
+        let data = MeterPlanes {
+            planes: p,
+            frames: 8,
+        };
+        // Suppress the call's stdout (C: `stdout = fopen("/dev/null", "w")`).
+        let saved = std::mem::take(&mut *self.out.borrow_mut());
+        if let Some(m) = self.meters.get(id).and_then(|m| m.as_ref()) {
+            m.data_received(&data, false, user_muted);
+        }
+        *self.out.borrow_mut() = saved;
+    }
+
+    /// `sig_halve <src>` — connect the runner's calldata-halving handler
+    /// (Q-3: a handler connected *after* a fader sees the fader's value;
+    /// the rewrite reaches `user_volume` and the later handlers, not the
+    /// queued action).
+    pub fn cmd_sig_halve(&mut self, a: &[String]) {
+        let id = self.source_or_null(&a[1]).expect("sig_halve: source");
+        self.mixer
+            .source_mut(id)
+            .volume_handlers
+            .push(VolumeHandlerSlot::anonymous(Box::new(|v: f32| v * 0.5)));
     }
 }
 

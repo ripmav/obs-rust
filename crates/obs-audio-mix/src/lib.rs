@@ -17,13 +17,23 @@
 //!   "the source buffers are supplied by a fake source here") — the
 //!   `obs_source_audio_render` dispatch (R23–R26), the volume/action
 //!   machinery (R17–R21, R28/R29 — ported for the P2-13.3 Q-1 pitfall),
-//!   and the ingestion stand-in (`obs_source_output_audio` R01–R16 minus
-//!   the deferred kernels).
+//!   the `"volume"`/`"destroy"` signal connections + the audio-capture
+//!   callbacks (R14/R22 — ported for P2-14's volmeter), and the ingestion
+//!   stand-in (`obs_source_output_audio` R01–R16 minus the deferred
+//!   kernels).
+//! - [`fader`]: the P2-14.1 faders — the cubic / IEC 60268-18 / log
+//!   curves (R45), `set_db`/`set_deflection`/`set_mul` + the clamping
+//!   (R46), `attach_source`/`detach_source` (R47, the Q-6 ignore quirk),
+//!   the `"volume"` handler (R48) and `db_to_def` (R49).
+//! - [`volmeter`]: the P2-14.2/.3 volmeters — `create`/`attach_source`/
+//!   `add_callback`/`set_peak_meter_type` (R50–R55), the sample-peak +
+//!   magnitude processing (the Q-4 quirks) and the §6.2 true-peak
+//!   interpolation (the Whittaker–Shannon coefficients exactly as in the
+//!   C).
 //!
 //! Not ported yet (later subtasks / deferred with reasons): the ingestion
 //! kernels (balance R04, force-mono R05, filters R06 — P2-16/P4-05), the
-//! resampler numerics (R02/R03 hook only — P2-06.2), the capture callbacks
-//! (R14/R22 — P4-05), the faders and volmeters (P2-14), and the real
+//! resampler numerics (R02/R03 hook only — P2-06.2), and the real
 //! `obs_source_t` object-model integration (P4-05).
 //!
 //! The reference sources are the pinned checkout
@@ -33,5 +43,7 @@
 //! (`tests/audiomix_vectors.rs`) pins this crate's output against the
 //! committed C-generated vectors. Matrix: `docs/tests/obs-audio-mix-mixer.md`.
 
+pub mod fader;
 pub mod mixer;
 pub mod source;
+pub mod volmeter;

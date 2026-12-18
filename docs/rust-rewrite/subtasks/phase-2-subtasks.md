@@ -283,26 +283,26 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-14 Fader and meter
 
-- [ ] **P2-14.1 Curves**
+- [x] **P2-14.1 Curves** — **delivered 2026-12-17 (P2-14):** `fader.rs` — the cubic/IEC 60268-18/log curves (R45), `set_db`/`set_deflection`/`set_mul` (R46, Q-6), `attach`/`detach` (R47), the "volume" handler (R48, Q-3), `db_to_def` (R49). Q-5 preserved. Done-when (1001-point golden) met (`46_fader_curve_1001`).
   - Files: `libobs/obs-audio-controls.c` (878).
   - Steps: port the cubic / IEC 60268-18 / log `def_to_db`/`db_to_def` curves (R45), `obs_fader_set_db` (R46), `attach_source` (R47), the "volume" handler (R48), `obs_fader_db_to_def` (R49) to `crates/obs-audio-mix`.
   - Spec: S-032 §5.7 R45–R49.
   - Vectors: audiomix (fader scripts, e.g. `41_fader_curve_iec`).
   - Pitfalls: Q-5 — IEC `db_to_def` is not the inverse of `def_to_db` below −60 dB. Q-6 — `obs_fader_set_db` arms `ignore_next_signal` even with no source, so the first external volume change after a later attach is swallowed.
   - Done when: 1001-point golden.
-- [ ] **P2-14.2 Volmeter peak**
+- [x] **P2-14.2 Volmeter peak** — **delivered 2026-12-17 (P2-14):** `volmeter.rs` — `create`/`attach`/`add_callback`/`set_peak_meter_type` (R50–R55), sample-peak + magnitude with the Q-4 quirks, D-1 (planes aligned). The R14 capture-callback path + R22 `source_muted` on the fake source (a documented P4-05 overlap; P4-05's object model untouched). Done-when (sine input yields expected dB) met.
   - Files: `libobs/obs-audio-controls.c` (878).
   - Steps: port `obs_volmeter_create/attach_source/add_callback`, `obs_volmeter_set_peak_meter_type` (R50–R55), sample-peak and magnitude.
   - Spec: S-032 §5.8 R50–R55.
   - Pitfalls: Q-4 — channel magnitudes beyond the current plane count are never cleared (peaks are); each peak includes the 4-sample history; frames `% 4` trailing samples are not part of the block's own peak.
   - Done when: sine input yields expected dB.
-- [ ] **P2-14.3 True peak**
+- [x] **P2-14.3 True peak** — **delivered 2026-12-17 (P2-14):** `get_true_peak` — the §6.2 Whittaker–Shannon coefficients reproduced exactly (the 4× vs 5× comment disagreement settled by the goldens — bit-exact). Done-when (ITU test signal reading) met.
   - Files: `libobs/obs-audio-controls.c` (878; `get_true_peak`).
   - Steps: port the Whittaker-Shannon oversampling coefficients exactly as in the C (S-032 §6.2).
   - Spec: S-032 §6.2.
   - Pitfalls: the C comments disagree on 4× vs 5× oversampling — reproduce the coefficients exactly; the goldens decide.
   - Done when: ITU test signal reading.
-- [ ] **P2-14.4 Golden**
+- [x] **P2-14.4 Golden** — **delivered 2026-12-17 (P2-14):** `46_fader_curve_1001` (6006 conversions) + the volmeter goldens (50–56) + the harness commands. Done-when (goldens committed and green) met (`run.sh check audiomix` 41/41).
   - Steps: 1001-point curve goldens + volmeter goldens from the audiomix vectors.
   - Vectors: audiomix.
   - Done when: goldens committed and green.
