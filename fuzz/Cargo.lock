@@ -163,6 +163,7 @@ dependencies = [
  "libfuzzer-sys",
  "obs-signal",
  "obs-util",
+ "obs-video-bitstream",
 ]
 
 [[package]]
@@ -181,6 +182,10 @@ dependencies = [
  "crc32fast",
  "libc",
 ]
+
+[[package]]
+name = "obs-video-bitstream"
+version = "0.1.0"
 
 [[package]]
 name = "parking_lot"

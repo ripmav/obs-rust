@@ -348,14 +348,14 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-17 NAL / start-code
 
-- [ ] **P2-17.1 Scanner**
+- [x] **P2-17.1 Scanner**
   - Files: `libobs/obs-nal.c` (66), `libobs/obs-nal.h` (37).
   - Steps: port `obs_nal_find_startcode` per R01–R05 (word-aligned Annex-B scan for `00 00 01`/`00 00 00 01`; the wrapper normalises a 4-byte start code to the 3-byte position) and the `OBS_NAL_PRIORITY` enum to `crates/obs-video-bitstream` (S-012 target crate).
   - Spec: S-012 §5.1 R01–R05, §3.
   - Vectors: nal (19 scripts; `find` command).
   - Pitfalls: Q-1 (S-012) — a start code ending in the last 3 bytes is not found; those bytes stay in the previous NAL (scripts `02`, `04`, `05`).
   - Done when: vectors.
-- [ ] **P2-17.2 Emulation-prevention edges**
+- [x] **P2-17.2 Emulation-prevention edges**
   - Files: `libobs/obs-nal.c` (66).
   - Steps: the C scanner is naive: it does **not** skip `00 00 03 xx` sequences, so pin its behaviour with EPB bytes present in the vectors (EPB stripping belongs to the SPS path, P2-18, S-012 R34).
   - Spec: S-012 Q-1, R34.
@@ -363,6 +363,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Done when: vectors.
 - [ ] **P2-17.3 Fuzz** target.
   - Done when: fuzz target runs clean in CI.
+  - Note (deferred): target done + runs clean (54.7M ASan runs, 0 artifacts); CI wiring deferred (no CI workflow runs any cargo-fuzz target today; workflow edits out of scope). Recipe + reason: `docs/tests/obs-video-bitstream-nal-fuzz.md`. Follow-up: add the CI fuzz job when workflow-edit authority exists.
 
 ### P2-18 AVC
 
