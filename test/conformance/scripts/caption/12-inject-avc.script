@@ -1,0 +1,36 @@
+# The cc-data injection path (P2-21.2/.3 done-whens: CEA-608 bytes equal +
+# the golden H.264 SEI bytes): the obs-output.c add_caption composition —
+# the 3-byte CC-packet drain + filter ("only send cea 608": the low 2 bits
+# of byte 0 are the CC type, only field 1 passes; the 0x8080 padding, the
+# zero word and the parity-invalid word are skipped), the cea708 pack +
+# render into the itu-t-t35 SEI message, sei_render and the H.264 packet
+# assembly (the original packet bytes preserved + 00 00 00 01 + the SEI) —
+# transcribed in gen/caption_runner.c over the REAL libcaption primitives.
+# The packets are the CEA-708 CC packets obs_output_caption queues (the
+# 3-byte deque items); the words are the parity-encoded forms the encoders
+# emit.
+echo inject-avc
+
+# baseline: the vector-11 control-word set — the rendered message matches
+# 11-encode's c7add (b50031474139340344fffc9420fc942ffc94aefc942cff)
+inject_avc 65b8049a 009420 00942f 0094ae 00942c
+
+# a parity-encoded printable phrase ("Hello World ")
+inject_avc 65b8049a 00c8e5 00ecec 00ef20 0057ef 00f2ec 006420
+
+# the filter: field-2 (type 1), type 2, type 3, the 0x8080 padding, the
+# zero word and the parity-invalid word (0x9421) are all skipped — only
+# the two valid field-1 words are packed
+inject_avc 65b8049a 019420 029420 039420 008080 000000 009421 009420 00942f
+
+# every packet filtered: the cea708 still renders (the empty T.35 packet —
+# b50031474139340340ffff) into the SEI message
+inject_avc 65b8049a 019420 008080 000000 009421
+
+# the 31-entry cap end to end: 33 valid words — cea708_add_cc_data drops
+# the last two (the render carries 31 entries, as 11-encode's cea708_cap
+# pins at the packet level)
+inject_avc 65b8049a 00c180 00c101 00c102 00c183 00c104 00c185 00c186 00c107 00c108 00c189 00c18a 00c10b 00c18c 00c10d 00c10e 00c18f 00c110 00c191 00c192 00c113 00c194 00c115 00c116 00c197 00c198 00c119 00c11a 00c19b 00c11c 00c19d 00c19e 00c11f 00c120
+
+# an empty original packet (out->data empty): the injection still appends
+inject_avc - 009420

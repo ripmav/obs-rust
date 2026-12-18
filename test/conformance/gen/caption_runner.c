@@ -40,6 +40,20 @@
  *   caption_clear                 the clear SEI (rendered message hex)
  *   frame_to_sei "TEXT"           from_text + from_caption_frame (the OBS
  *                                 injection path) — per-message hex
+ *   inject_avc ORIG PACKET...     the cc-data injection path (P2-21.2/.3):
+ *                                 obs-output.c add_caption transcribed —
+ *                                 drain + filter + cea708 pack +
+ *                                 sei_render + the H.264 packet assembly;
+ *                                 prints the cc count, the per-message
+ *                                 hex, the SEI hex and the packet hex
+ *   inject_hevc ORIG PACKET...    the same for the HEVC assembly (the
+ *                                 3-byte start code + the swapped NAL unit
+ *                                 header + the SEI payload minus the AVC
+ *                                 SEI NAL byte)
+ *   inject_text ORIG "TEXT"       the caption-text injection path
+ *                                 (caption_text_new truncation +
+ *                                 from_text + sei_from_caption_frame +
+ *                                 sei_render + the H.264 packet)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -554,6 +568,267 @@ static void cmd_frame_to_sei(int argc, char **argv)
 	sei_free(&sei);
 }
 
+/* ---- P2-21.2/.3: the OBS output caption-injection path ----
+ *
+ * The composition below is transcribed line-by-line from
+ * libobs/obs-output.c: the cc-data drain + filter + cea708 pack
+ * (add_caption, 1565-1602), the caption-text path (1604-1613) with the
+ * caption_text_new truncation (3131-3145), the sei_render step
+ * (1616-1619) and the per-codec packet assembly (1621-1670). obs-output.c
+ * itself cannot link standalone (it is the whole output object — P4-23),
+ * so the runner transcribes the composition and calls the REAL libcaption
+ * primitives for every protocol byte (eia608_parity_varify, cea708_init /
+ * add_cc_data / render, caption_frame_from_text, sei_from_caption_frame,
+ * sei_message_new / append, sei_render). The Rust port
+ * (crates/obs-output-caption) replays these scripts byte-for-byte.
+ *
+ * The early-return paths of add_caption (priority > 1, an uninitialized
+ * track, the HEVC start-code miss) produce no bytes — they are pinned by
+ * the port's unit tests, not here. The runner guards the C's unchecked
+ * reads (memcmp lengths, the header offsets): a short packet aborts the
+ * run (a script defect — the C would read out of bounds).
+ */
+
+#define INJ_CAPTION_LINE_CHARS (32)                          /* obs-internal.h:1177 */
+#define INJ_CAPTION_LINE_BYTES (4 * INJ_CAPTION_LINE_CHARS)  /* obs-internal.h:1178 */
+#define INJ_SEI_BUF_SIZE (8192) /* one T.35 message renders ≤ ~150 bytes;
+                                 * the text path a few hundred */
+
+/* sei_render into the caller's buffer (the C's
+ * `data = bmalloc(sei_render_size(&sei)); size = sei_render(&sei, data)`);
+ * aborts if the render would overflow the buffer. Returns the size. */
+static size_t inj_sei_render(sei_t *sei, uint8_t *buf, size_t buf_size)
+{
+	size_t need = sei_render_size(sei);
+	if (need > buf_size) {
+		fprintf(stderr, "inject: sei_render needs %zu bytes (buffer %zu)\n", need, buf_size);
+		exit(2);
+	}
+	return sei_render(sei, buf);
+}
+
+/* The cc-data drain loop (obs-output.c:1571-1597), verbatim: each argv
+ * token from `first` on is one 3-byte CC packet (the deque item); the
+ * filter skips non-field-1 packets, the 0x8080 padding, the zero word and
+ * the parity-invalid words, then packs field-1 into the cea708. */
+static void inj_drain_cc_data(cea708_t *cea708, int argc, char **argv, int first)
+{
+	for (int i = first; i < argc; i++) {
+		size_t len;
+		uint8_t *d = script_parse_hex(argv[i], &len);
+		if (len != 3) {
+			fprintf(stderr, "inject: need 3 bytes at %s\n", argv[i]);
+			exit(2);
+		}
+		if ((d[0] & 0x3) != 0) {
+			/* only send cea 608 */
+			free(d);
+			continue;
+		}
+		uint16_t captionData = d[1];
+		captionData = captionData << 8;
+		captionData += d[2];
+		/* padding */
+		if (captionData == 0x8080) {
+			free(d);
+			continue;
+		}
+		if (captionData == 0) {
+			free(d);
+			continue;
+		}
+		if (!eia608_parity_varify(captionData)) {
+			free(d);
+			continue;
+		}
+		cea708_add_cc_data(cea708, 1, d[0] & 0x3, captionData);
+		free(d);
+	}
+}
+
+/* The SEI message list dump: one `<tag> msg <type> <hex>` line per
+ * message (obs-output.c builds exactly one message on the cc-data path;
+ * the text path can build several — sei_from_caption_frame). */
+static void inj_dump_messages(const char *tag, sei_t *sei)
+{
+	for (sei_message_t *m = sei_message_head(sei); m; m = sei_message_next(m)) {
+		printf("%s msg %u ", tag, (unsigned)sei_message_type(m));
+		print_hex(sei_message_data(m), sei_message_size(m));
+		putchar('\n');
+	}
+}
+
+/* The cc-data SEI build shared by inject_avc / inject_hevc: drain the
+ * packets into a fresh cea708 (cea708_init 0 — "set up a new popon
+ * frame"), pack the rendered T.35 packet into one user-data-registered-
+ * itu-t-t35 SEI message (obs-output.c:1565-1603). */
+static void inj_build_cc_sei(sei_t *sei, cea708_t *cea708, int argc, char **argv, int first)
+{
+	cea708_init(cea708, 0);
+	inj_drain_cc_data(cea708, argc, argv, first);
+
+	sei_message_t *msg = sei_message_new(sei_type_user_data_registered_itu_t_t35, 0, CEA608_MAX_SIZE);
+	msg->size = (size_t)cea708_render(cea708, sei_message_data(msg), sei_message_size(msg));
+	sei_message_append(sei, msg);
+}
+
+static void cmd_inject_avc(int argc, char **argv)
+{
+	size_t orig_len;
+	uint8_t *orig = script_parse_hex(argv[1], &orig_len);
+
+	sei_t sei;
+	sei_init(&sei, 0.0);
+	cea708_t cea708;
+	inj_build_cc_sei(&sei, &cea708, argc, argv, 2);
+
+	printf("avc cc=%u\n", (unsigned)cea708.user_data.cc_count);
+	inj_dump_messages("avc", &sei);
+
+	uint8_t data[INJ_SEI_BUF_SIZE];
+	size_t size = inj_sei_render(&sei, data, sizeof(data));
+	printf("avc sei ");
+	print_hex(data, size);
+	putchar('\n');
+
+	/* The H.264 assembly (obs-output.c:1640-1644): the 4-byte start code
+	 * + the SEI, appended after the original packet bytes (out_data keeps
+	 * out->data in front; the bmalloc refcount prefix is not observable
+	 * in the final out->data). */
+	static const uint8_t nal_start[4] = {0, 0, 0, 1};
+	uint8_t inj[4 + INJ_SEI_BUF_SIZE];
+	memcpy(inj, nal_start, 4);
+	memcpy(inj + 4, data, size);
+	printf("avc pkt n=%zu ", orig_len + 4 + size);
+	print_hex(orig, orig_len);
+	print_hex(inj, 4 + size);
+	putchar('\n');
+
+	sei_free(&sei);
+	free(orig);
+}
+
+static void cmd_inject_hevc(int argc, char **argv)
+{
+	size_t orig_len;
+	uint8_t *orig = script_parse_hex(argv[1], &orig_len);
+
+	static const uint8_t nal_start[4] = {0, 0, 0, 1};
+	/* The start-code detection (obs-output.c:1538-1552) — the runner
+	 * guards the memcmp lengths (the C reads out of bounds on a short
+	 * buffer). A miss is add_caption's early return (no bytes) — a script
+	 * defect here, so abort. */
+	size_t start;
+	if (orig_len >= 3 && memcmp(orig, nal_start + 1, 3) == 0) {
+		start = 3;
+	} else if (orig_len >= 4 && memcmp(orig, nal_start, 4) == 0) {
+		start = 4;
+	} else {
+		fprintf(stderr, "inject: no annex-b start code\n");
+		exit(2);
+	}
+	if (orig_len < start + 2) {
+		fprintf(stderr, "inject: short packet (no NAL unit header)\n");
+		exit(2);
+	}
+	uint8_t hevc_nal_header[2];
+	hevc_nal_header[0] = orig[start];
+	hevc_nal_header[1] = orig[start + 1];
+
+	sei_t sei;
+	sei_init(&sei, 0.0);
+	cea708_t cea708;
+	inj_build_cc_sei(&sei, &cea708, argc, argv, 2);
+
+	printf("hevc cc=%u\n", (unsigned)cea708.user_data.cc_count);
+	inj_dump_messages("hevc", &sei);
+
+	uint8_t data[INJ_SEI_BUF_SIZE];
+	size_t size = inj_sei_render(&sei, data, sizeof(data));
+	printf("hevc sei ");
+	print_hex(data, size);
+	putchar('\n');
+
+	/* The HEVC assembly (obs-output.c:1638-1655): only the SEIs use the
+	 * 3-byte start code; the 2-byte NAL unit header keeps the original's
+	 * last bit + the SEI NAL type (40 — suffix SEI) swapped in; the
+	 * payload skips the AVC SEI NAL byte (data[0] == 6). The C's
+	 * `size - 1` underflows on an empty render (unreachable: the cc-data
+	 * path always carries one message); the guard aborts instead. */
+	if (size < 2) {
+		fprintf(stderr, "inject: empty SEI render\n");
+		exit(2);
+	}
+	uint8_t inj[3 + 2 + INJ_SEI_BUF_SIZE];
+	size_t n = 0;
+	inj[n++] = nal_start[1];
+	inj[n++] = nal_start[2];
+	inj[n++] = nal_start[3];
+	uint8_t first_byte = (uint8_t)((40 << 1) | (0x01 & hevc_nal_header[0]));
+	inj[n++] = first_byte;
+	inj[n++] = hevc_nal_header[1];
+	memcpy(inj + n, data + 1, size - 1);
+	n += size - 1;
+	printf("hevc pkt n=%zu ", orig_len + n);
+	print_hex(orig, orig_len);
+	print_hex(inj, n);
+	putchar('\n');
+
+	sei_free(&sei);
+	free(orig);
+}
+
+static void cmd_inject_text(int argc, char **argv)
+{
+	size_t orig_len;
+	uint8_t *orig = script_parse_hex(argv[1], &orig_len);
+	const char *text = argv[2];
+
+	/* caption_text_new (obs-output.c:3131): bzalloc + the snprintf
+	 * truncation into the CAPTION_LINE_BYTES + 1 buffer. */
+	struct {
+		char text[INJ_CAPTION_LINE_BYTES + 1];
+	} node;
+	memset(&node, 0, sizeof(node)); /* bzalloc */
+	snprintf(node.text, INJ_CAPTION_LINE_BYTES + 1, "%.*s", (int)strlen(text), text);
+
+	caption_frame_t f;
+	frame_new(&f);
+	caption_frame_from_text(&f, (const utf8_char_t *)node.text);
+
+	sei_t sei;
+	sei_init(&sei, 0.0);
+	sei_from_caption_frame(&sei, &f);
+
+	size_t nmsg = 0;
+	for (sei_message_t *m = sei_message_head(&sei); m; m = sei_message_next(m))
+		nmsg++;
+	/* The frame timestamp (sei.timestamp after from_caption_frame — the
+	 * C's -1.0) is pinned by 10-frame-text's f2s lines; not repeated. */
+	printf("txt nmsg=%zu\n", nmsg);
+	inj_dump_messages("txt", &sei);
+
+	uint8_t data[INJ_SEI_BUF_SIZE];
+	size_t size = inj_sei_render(&sei, data, sizeof(data));
+	printf("txt sei ");
+	print_hex(data, size);
+	putchar('\n');
+
+	/* The H.264 packet form (obs-output.c:1640-1644) — the text path
+	 * feeds the same sei_render. */
+	static const uint8_t nal_start[4] = {0, 0, 0, 1};
+	uint8_t inj[4 + INJ_SEI_BUF_SIZE];
+	memcpy(inj, nal_start, 4);
+	memcpy(inj + 4, data, size);
+	printf("txt pkt n=%zu ", orig_len + 4 + size);
+	print_hex(orig, orig_len);
+	print_hex(inj, 4 + size);
+	putchar('\n');
+
+	sei_free(&sei);
+	free(orig);
+}
+
 int main(int argc, char **argv)
 {
 	FILE *f = harness_open(argc, argv);
@@ -606,6 +881,15 @@ int main(int argc, char **argv)
 		} else if (!strcmp(c, "frame_to_sei")) {
 			script_need(&sl, 2);
 			cmd_frame_to_sei(sl.argc, sl.argv);
+		} else if (!strcmp(c, "inject_avc")) {
+			script_need(&sl, 3);
+			cmd_inject_avc(sl.argc, sl.argv);
+		} else if (!strcmp(c, "inject_hevc")) {
+			script_need(&sl, 3);
+			cmd_inject_hevc(sl.argc, sl.argv);
+		} else if (!strcmp(c, "inject_text")) {
+			script_need(&sl, 3);
+			cmd_inject_text(sl.argc, sl.argv);
 		} else {
 			fprintf(stderr, "script: line %d: unknown command '%s'\n", sl.lineno, c);
 			return 2;

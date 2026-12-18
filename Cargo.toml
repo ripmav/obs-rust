@@ -19,6 +19,7 @@ members = [
     "crates/obs-audio-mix",
     "crates/obs-video-bitstream",
     "crates/obs-caption",
+    "crates/obs-output-caption",
     "crates/obs-graphics",
     "crates/obs-core",
     "crates/obs-cplatform",

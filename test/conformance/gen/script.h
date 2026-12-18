@@ -20,7 +20,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SCRIPT_MAX_TOKENS 32
+/* P2-21.2: the caption inject scripts' 31-entry-cap case carries 35 tokens
+ * (command + ORIG + 33 CC packets) — the capacity is the only thing the
+ * change touches (tokenisation of every existing line is unchanged; no
+ * CI-run script line carries more than 32 tokens — the one longer line in
+ * the tree, glbackend/16_shader_params, is in the EGL/GL-excluded area). */
+#define SCRIPT_MAX_TOKENS 64
 #define SCRIPT_MAX_LINE 8192
 
 struct script_line {
