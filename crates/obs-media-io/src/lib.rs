@@ -7,6 +7,13 @@
 //!   struct mirrors plugins build against (P2-01.1, S-013 R01).
 //! - [`audio`]: the `audio-io.h` static-inline audio helpers (P2-01.2,
 //!   S-013 R07–R09).
+//! - [`audio_output`]: the `audio-io.c` core — the `audio_thread` loop, the
+//!   mixes, the per-input buffering and the live input modification
+//!   (P2-08.1/.2/.3/.4, S-044 R70–R90; Q-2/Q-3/Q-5/Q-6 reproduced, D-4/D-5
+//!   required). The `Clock` seam is minimal by design (P2-10.1 promotes it);
+//!   the resampler is the P2-06.1 trait (the swresample factory is deferred
+//!   with P2-06.2); the RT audit is deferred (P2-08.5, blocked on the P2-12
+//!   harness).
 //! - [`fourcc`]: `video_format_from_fourcc` from `video-fourcc.c`
 //!   (P2-01.3, S-013 R06).
 //! - [`matrices`]: the 54 YUV→RGB conversion tables and the
@@ -74,6 +81,7 @@
 
 pub mod audio;
 pub mod audio_math;
+pub mod audio_output;
 pub mod clock;
 pub mod convert;
 pub mod enums;
@@ -86,3 +94,8 @@ pub mod resampler;
 pub mod scaler;
 pub mod spsc;
 pub mod video_output;
+
+/// The shared test-side counting allocator (P2-08 audio + P2-09 video);
+/// compiled for the lib-test target only.
+#[cfg(test)]
+pub(crate) mod test_alloc;

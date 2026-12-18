@@ -145,30 +145,30 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-08 `audio-io` core
 
-- [ ] **P2-08.1 Thread loop**
+- [x] **P2-08.1 Thread loop** — **delivered 2026-12-15 (P2-08):** the `audio_thread` loop ported into `crates/obs-media-io/src/audio_output.rs` (`Inner::run`): `samples += 1024`, absolute-counter due time (`start + frames_to_ns(rate, samples)`), `Clock::sleep_until` seam, late tick → no skip. 60 s @ 48 kHz = 2812 ticks / 2 879 488 samples pinned (the 44100 Hz tick-1 truncation pitfall noted). Done-when (exact sample count) met.
   - Files: `libobs/media-io/audio-io.c` (455), `libobs/media-io/audio-io.h` (228).
   - Steps: port the `audio_thread` loop per R80 into `crates/media-io` module `audio_output`: `samples += 1024` (`AUDIO_OUTPUT_FRAMES`), `due = start + frames_to_ns(rate, samples)` (integer arithmetic), `Clock::sleep_until(due)` seam; time derived from the absolute sample counter, not "now + interval".
   - Spec: S-044 §5.10 R80–R86.
   - Vectors: avio (26 scripts, lock-step fake clock).
   - Pitfalls: R80 — `frames_to_ns` truncates (44100 Hz tick 1 = 23219954 ns); a late tick returns immediately and later ticks run back to back (no skipping).
   - Done when: simulated 60 s run produces exact sample count.
-- [ ] **P2-08.2 Inputs and mixes**
+- [x] **P2-08.2 Inputs and mixes** — **delivered 2026-12-15 (P2-08):** `connect(mix, conv, cb, param)` ported (R74–R77): 6 mix buffers (`MAX_AUDIO_MIXES`), `(mix, cb, param)` identity, R75 defaulting, R76 per-input resampler (differ-check + ERROR log). Done-when (connect/disconnect while running does not drop data) met.
   - Files: `libobs/media-io/audio-io.c` (455).
   - Steps: port `audio_output_connect(mix, conv, cb, param)` (R74–R77): 6 mix buffers (`MAX_AUDIO_MIXES`), identity `(mix, cb, param)`, conversion with UNKNOWN fields defaulted (R75), per-input resampler when (format, rate, speakers) differ (R76).
   - Spec: S-044 §5.9 R74–R77.
   - Done when: connect/disconnect while running does not drop data.
-- [ ] **P2-08.3 Buffering**
+- [x] **P2-08.3 Buffering** — **delivered 2026-12-15 (P2-08):** per-input buffer handling + `audio_output_get_block_size` ported (§5.8): per-tick zeroing of all 6 clamped buffers + mixes table (NULL beyond planes, R86), clamp regions (Q-3), unclamped copies, D-4 NULL-safe getters. Done-when (matches C trace) met via inline pins transcribed from the avio vectors; the byte-exact replay harness is a documented follow-up (G1).
   - Files: `libobs/media-io/audio-io.c` (455).
   - Steps: port the per-input buffer handling and `audio_output_get_block_size` (S-044 §5.8).
   - Spec: S-044 §5.8.
   - Done when: matches C trace.
-- [ ] **P2-08.4 Live modification**
+- [x] **P2-08.4 Live modification** — **delivered 2026-12-15 (P2-08):** add/remove inputs from other threads (snapshot-under-lock / callback-outside-lock); delivery last→first with index re-read (R83); `audio_reentrancy` order 3,3,2 reproduced; loom model of the input-list discipline (`tests/audio_output_loom.rs`, P1-22.3 test-double precedent). Done-when (loom test) met.
   - Files: `libobs/media-io/audio-io.c` (455).
   - Steps: add/remove inputs from other threads without locks on the tick path; delivery runs from the last input to the first with the index re-read after each callback (R83).
   - Spec: S-044 R83, Q-2.
   - Pitfalls: Q-2 — removing an input with a *lower* index than the running one shifts the list and the running input is called again (vector `audio_reentrancy`: inputs [1,2,3], 3 disconnects 1 → order 3,3,2).
   - Done when: loom test.
-- [ ] **P2-08.5 RT audit**
+- [ ] **P2-08.5 RT audit** — **DEFERRED:** needs the P2-12 `assert_no_alloc` harness (does not exist yet); the no-tick-alloc invariant is held by construction (stack `u32` mask + counting-allocator regression test) + documented.
   - Steps: preallocate all buffers at connect; run the tick under the P2-12 harness.
   - Spec: S-044 §7 (concurrency).
   - Done when: passes the P2-12 `assert_no_alloc` harness.
