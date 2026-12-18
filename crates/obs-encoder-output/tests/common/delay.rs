@@ -32,17 +32,16 @@
 //! - the `set_delay`/`state`/`queue`/`info` inspection lines (the
 //!   runner's formats).
 //!
-//! The **interleaver** (P2-24) is behind the [`DelayHost::delay_callback`]
-//! seam: the harness's delivery sink records the released packets (the
-//! delay release rule is the delay buffer's — fully ported) but does not
-//! model `interleave_packets`' internals (start index, pruning, sorting,
-//! the send gating, `total_frames`). Once a delivery has happened, the
+//! The **interleaver** (P2-24) is now modeled for real: the harness's
+//! `FakeOutputHost` owns a real `Interleaver` that `delay_callback` feeds
+//! the released packets into, and `InterleaveSink::send_packet` reproduces
+//! the C runner's `plugin out … pkt` delivery line. So the
 //! interleaver-dependent lines (`state`/`queue` with interleaver fields,
-//! the `plugin out … pkt` lines, the delivery-dependent `log info`
-//! lines) are **not reproducible** — the `dl_start`/`dl_stop_drop`
-//! replays exclude them explicitly (the committed vector's lines,
-//! verbatim, with the reason); the `dl_force_stop`/`dl_reconnect_*`
-//! scripts never deliver, so they replay byte-for-byte in full.
+//! the `plugin out … pkt` lines, the delivery-dependent `log info` lines)
+//! **are** reproducible — the `dl_start`/`dl_stop_drop` replays compare
+//! the full committed vector byte-for-byte (the P2-23 exclusions are
+//! gone); `dl_force_stop`/`dl_reconnect_*` never deliver, so they also
+//! replay in full.
 //!
 //! Modeled C behaviour (each pinned by the vectors):
 //!
@@ -79,6 +78,9 @@ use std::rc::Rc;
 use obs_encoder_output::delay::{
     DelayHost, DelayOutput, EncoderPacketTime, LogLevel, OutputSignal, PluginStart, PluginStop,
 };
+use obs_encoder_output::interleave::{
+    InterleaveCtx, InterleaveEncoder, InterleaveHost, Interleaver,
+};
 use obs_encoder_output::packet::EncoderPacket;
 use obs_encoder_output::packet_path::{CallbackSink, EncoderType, PacketPathState};
 
@@ -90,6 +92,10 @@ const OBS_OUTPUT_VIDEO: u32 = 1;
 const OBS_OUTPUT_AUDIO: u32 = 2;
 const OBS_OUTPUT_AV: u32 = 3;
 const OBS_OUTPUT_ENCODED: u32 = 4;
+/// C: `OBS_OUTPUT_MULTI_TRACK` / `OBS_OUTPUT_MULTI_TRACK_AUDIO` (obs-output.h:30,32).
+const OBS_OUTPUT_MULTI_TRACK_AUDIO: u32 = 1 << 4;
+/// C: `OBS_OUTPUT_MULTI_TRACK_VIDEO` (obs-output.h:33).
+const OBS_OUTPUT_MULTI_TRACK_VIDEO: u32 = 1 << 6;
 
 // ── the shared fake core (gen/encoutput_runner.c's tables + the stubs) ─────
 
@@ -119,13 +125,17 @@ pub struct EncEntry {
     frame_size: usize,
     /// The ported packet-path state (the production code under test).
     pp: PacketPathState,
+    /// C: `encoder->active` (set by the first `obs_encoder_start` —
+    /// `start_video/audio_encoders`; cleared by the stop/shutdown —
+    /// `stop_encoders`). The `encstate` line's `active` field.
+    active: bool,
     /// The outbox the encoder's callback pushes into (the C's callback
     /// chain: `send_off_encoder_packet` → the output's `process_delay`;
     /// the harness routes the outbox to the owning output's
     /// [`DelayOutput::process_delay`] — the C's callback fires inside
     /// `send_off`; the port drains it right after, observationally
-    /// identical for the `dl_*` scripts — no line interleaves with the
-    /// fan-out).
+    /// identical for the `dl_*`/`il_*` scripts — no line interleaves with
+    /// the fan-out).
     outbox: Rc<RefCell<Vec<EncoderPacket>>>,
 }
 
@@ -173,30 +183,17 @@ pub struct DelayCore {
     pub encs: BTreeMap<String, EncEntry>,
     /// The per-output attached encoders (slot order).
     pub attached: BTreeMap<String, Vec<AttachedEnc>>,
-    /// The per-output `interleaver_max_batch_size` (R50 — the
-    /// `calculate_batch_size` accumulation, Q-7).
-    pub batch: BTreeMap<String, usize>,
-    /// The per-output delivered packets (the `delay_callback` sink —
-    /// the harness's interleaver-touched marker + the behaviour tests'
-    /// delivery record; the payload is copied at callback time — see
-    /// [`DeliveredPacket`]).
+    /// The per-output delay-RELEASED packets (the `delay_callback` sink —
+    /// the behaviour tests' delay-release record + the harness's
+    /// interleaver-touched marker; the payload is copied at callback time
+    /// — see [`DeliveredPacket`]). The interleaver's own sends are the
+    /// `plugin out … pkt` trace lines (P2-24).
     pub delivered: BTreeMap<String, Vec<DeliveredPacket>>,
     /// The encoders the end thread destroyed (the harness drains after
     /// each settle — the C's `obs_encoder_shutdown` resets the
     /// packet-path state + the plugin data; the port resets the pp and
     /// re-registers the callback).
     pub destroyed: Vec<String>,
-}
-
-/// C: `util_mul_div64` (util/util_uint64.h:23) — `num * mul / div`
-/// (the exact result; the C's MSVC path is a 128-bit divide, the
-/// portable path avoids the overflow — the u128 port is identical for
-/// every value the batch path sees).
-fn util_mul_div64(num: u64, mul: u64, div: u64) -> u64 {
-    // The batch inputs are 1e9-scale; the product fits u128 with room
-    // (and the C's exact path has the same bound).
-    let r = u128::from(num) * u128::from(mul) / u128::from(div);
-    u64::try_from(r).expect("util_mul_div64 result fits u64")
 }
 
 /// The fake output host (the [`DelayHost`] impl — the C's
@@ -218,6 +215,20 @@ pub struct FakeOutputHost {
     /// The plugin-create state per encoder (`obs_encoder_initialize`
     /// → `info.create`; cleared by `obs_encoder_shutdown`).
     initialized: BTreeMap<String, bool>,
+    /// The real interleaver (P2-24 — `crate::interleave::Interleaver`):
+    /// the C's `struct obs_output` interleaver fields (the interleaved
+    /// queue, the received flags, the offsets, the highest timestamps,
+    /// the batch size, `total_frames`, the frame-timing queues). The
+    /// harness reads its state for the `state`/`queue` lines + routes the
+    /// arriving packets to it (the C's encoder callback).
+    interleaver: Interleaver,
+    /// C: `output->active` — mirrored from the `activate`/`deactivate`
+    /// signals (the only transitions; the interleaver calls never
+    /// interleave with them — the single-threaded model). The C's
+    /// `interleave_packets` reads `active(output)` off the object; the
+    /// host supplies it here (the emit path uses the real
+    /// [`DelayOutput::state`]).
+    active: bool,
 }
 
 impl FakeOutputHost {
@@ -229,6 +240,70 @@ impl FakeOutputHost {
             autobegin,
             autoend: true,
             initialized: BTreeMap::new(),
+            interleaver: Interleaver::new(),
+            active: false,
+        }
+    }
+
+    /// Route an arriving packet to the interleaver (the C's encoder
+    /// callback — `interleave_packets` for AV outputs; the emit path's
+    /// non-delay branch). `active` is the C's `active(output)` (the
+    /// caller reads it off the [`DelayOutput::state`]).
+    pub fn encoded_packet_arrived(
+        &mut self,
+        packet: &mut EncoderPacket,
+        packet_time: Option<&EncoderPacketTime>,
+        active: bool,
+    ) {
+        let ctx = InterleaveCtx { active };
+        let mut sink = InterleaveSink::new(&self.core, &self.name);
+        self.interleaver
+            .interleave_packets(packet, packet_time, &ctx, &mut sink);
+    }
+
+    /// The interleaver's state snapshot for the `state`/`queue` lines.
+    pub fn interleaver(&self) -> &Interleaver {
+        &self.interleaver
+    }
+
+    /// Attach the encoder configs the interleaver reads (the C's
+    /// `obs_output_set_video_encoder2`/`obs_output_set_audio_encoder` —
+    /// the slot attach). Called by the harness's `set_venc`/`set_aenc`.
+    pub fn set_interleave_encoders(&mut self, video: &[AttachedEnc], audio: &[AttachedEnc]) {
+        for slot in 0..obs_encoder_output::interleave::MAX_OUTPUT_VIDEO_ENCODERS {
+            let cfg = video
+                .iter()
+                .find(|e| e.idx == slot)
+                .map(|e| self.interleave_encoder_cfg(e, true));
+            self.interleaver.set_video_encoder(slot, cfg);
+        }
+        for slot in 0..obs_encoder_output::interleave::MAX_OUTPUT_AUDIO_ENCODERS {
+            let cfg = audio
+                .iter()
+                .find(|e| e.idx == slot)
+                .map(|e| self.interleave_encoder_cfg(e, false));
+            self.interleaver.set_audio_encoder(slot, cfg);
+        }
+    }
+
+    /// The [`InterleaveEncoder`] config of one attached encoder (the C
+    /// reads the fields off the `obs_encoder_t`).
+    fn interleave_encoder_cfg(&self, e: &AttachedEnc, video: bool) -> InterleaveEncoder {
+        let (tb_num, tb_den) = self
+            .core
+            .borrow()
+            .encs
+            .get(&e.name)
+            .map_or((0, 0), |enc| (enc.tb_num, enc.tb_den));
+        let media = self.core.borrow().media;
+        InterleaveEncoder {
+            timebase_num: tb_num,
+            timebase_den: tb_den,
+            framesize: if video { 0 } else { e.frame_size },
+            sample_rate: if video { 0 } else { media.sample_rate },
+            // The C's default `frame_rate_divisor = 1` (obs-encoder.c:148;
+            // no il_*/dl_* script sets one).
+            divisor: 1,
         }
     }
 
@@ -264,6 +339,92 @@ impl FakeOutputHost {
             self.initialized.insert(name, true);
         }
         true
+    }
+
+    /// Whether an encoder is initialized (the C's `encoder->initialized`
+    /// — the `encstate` line's `init` field).
+    pub fn is_initialized(&self, enc: &str) -> bool {
+        self.initialized.get(enc).copied().unwrap_or(false)
+    }
+
+    /// Mark one type's attached encoders active/inactive (the C's
+    /// `obs_encoder_start` / `obs_encoder_shutdown` — the `encoder->active`
+    /// field the `encstate` line prints).
+    fn set_encoders_active(&mut self, video: bool, active: bool) {
+        let names: Vec<String> = self.attached(video).into_iter().map(|e| e.name).collect();
+        let mut core = self.core.borrow_mut();
+        for name in names {
+            if let Some(enc) = core.encs.get_mut(&name) {
+                enc.active = active;
+            }
+        }
+    }
+}
+
+/// The interleaver's host (the C's `struct obs_output` surface
+/// `interleave_packets`/`send_interleaved` drive): the delivery sink (the
+/// runner's `fout_packet`/`print_pkt` — the `plugin out … pkt` line) +
+/// the blog sink. Held by the path that routes a packet to the
+/// interleaver (it borrows the shared core + the output name — never the
+/// interleaver itself, so no re-entrant borrow).
+struct InterleaveSink {
+    core: Rc<RefCell<DelayCore>>,
+    name: String,
+}
+
+impl InterleaveSink {
+    fn new(core: &Rc<RefCell<DelayCore>>, name: &str) -> Self {
+        Self {
+            core: Rc::clone(core),
+            name: name.to_string(),
+        }
+    }
+}
+
+impl InterleaveHost for InterleaveSink {
+    fn output_name(&self) -> &str {
+        &self.name
+    }
+
+    fn send_packet(&mut self, packet: &mut EncoderPacket) {
+        // C: output->info.encoded_packet(output->context.data, &out) →
+        // the runner's fout_packet → print_pkt (the `plugin out … pkt`
+        // line). The payload is alive for the call (the interleaved
+        // queue entry's owner drops only after this returns).
+        let t = if packet.encoder_type == EncoderType::Video {
+            'V'
+        } else {
+            'A'
+        };
+        let b0 = if packet.size > 0 && !packet.data.is_null() {
+            // SAFETY: the packet contract (S-041 §3.3): `data` points at
+            // `size` readable bytes for the duration of the call (the
+            // C's print_pkt reads `p->data[0]` the same way).
+            unsafe { *packet.data }
+        } else {
+            0
+        };
+        self.core.borrow_mut().trace.push(format!(
+            "plugin out {} pkt {t}{} pts={} dts={} usec={} kf={} size={} tb={}/{} b0={b0:02x}",
+            self.name,
+            packet.track_idx,
+            packet.pts,
+            packet.dts,
+            packet.dts_usec,
+            i64::from(packet.keyframe),
+            packet.size,
+            packet.timebase_num,
+            packet.timebase_den,
+        ));
+    }
+
+    fn log(&mut self, level: LogLevel, msg: String) {
+        // C: blog → the harness's log handler (gen/harness.h): "log
+        // <level> <message>".
+        self.core
+            .borrow_mut()
+            .trace
+            .push(format!("log {} {msg}", level.name()));
     }
 }
 
@@ -369,11 +530,14 @@ impl DelayHost for FakeOutputHost {
     fn start_audio_encoders(&mut self, _via_delay: bool) {
         // C: obs_encoder_start per audio encoder — no observable line;
         // the packet routing gate is the output's delay_active (the
-        // harness's cmd_emit).
+        // harness's cmd_emit). The C's obs_encoder_start sets
+        // `encoder->active` (the encstate line's `active` field).
+        self.set_encoders_active(false, true);
     }
 
     fn start_video_encoders(&mut self, _via_delay: bool) {
         // C: obs_encoder_start per video encoder — as above.
+        self.set_encoders_active(true, true);
     }
 
     fn stop_encoders(&mut self) {
@@ -401,6 +565,10 @@ impl DelayHost for FakeOutputHost {
             if let Some(init) = self.initialized.get_mut(&e.name) {
                 *init = false;
             }
+            // C: obs_encoder_shutdown clears `encoder->active`.
+            if let Some(enc) = core.encs.get_mut(&e.name) {
+                enc.active = false;
+            }
         }
     }
 
@@ -411,65 +579,46 @@ impl DelayHost for FakeOutputHost {
     }
 
     fn calculate_batch_size(&mut self) {
-        // C: calculate_batch_size (obs-output.c:2711 — R50/Q-7; P2-24
-        // owns the production interleaver port, the fake core computes
-        // the spec'd formula the vectors pin: 5 for 30 fps + 1024 @
-        // 48 kHz, accumulated (no reset — Q-7) to 10 across the
-        // dl_force_stop restart).
+        // C: calculate_batch_size (obs-output.c:2711 — R50/Q-7): the
+        // production formula lives in the interleaver (P2-24 —
+        // crate::interleave::Interleaver::calculate_batch_size): the
+        // intervals per attached encoder, L = largest, `batch +=
+        // floor(2L/interval_i)` (never reset — Q-7) + the debug log.
+        // The vectors pin 5 for 30 fps + 1024 @ 48 kHz, accumulated to
+        // 10 across the dl_force_stop restart / 15 across three starts
+        // (il_batch_accumulates).
         let media = self.core.borrow().media;
-        let attached = self
-            .core
-            .borrow()
-            .attached
-            .get(&self.name)
-            .cloned()
-            .unwrap_or_default();
+        let mut sink = InterleaveSink::new(&self.core, &self.name);
+        self.interleaver
+            .calculate_batch_size(&mut sink, media.fps_num, media.fps_den);
+    }
 
-        let mut largest: u64 = 0;
-        let mut intervals: Vec<u64> = Vec::new();
-        for e in &attached {
-            let interval = if e.video {
-                // util_mul_div64(1e9, fps_den * divisor, fps_num) —
-                // divisor 1 (no enc_divisor in the dl scripts).
-                util_mul_div64(
-                    1_000_000_000,
-                    u64::from(media.fps_den),
-                    u64::from(media.fps_num),
-                )
-            } else {
-                util_mul_div64(
-                    1_000_000_000,
-                    u64::try_from(e.frame_size).expect("frame_size"),
-                    u64::from(media.sample_rate),
-                )
-            };
-            intervals.push(interval);
-            largest = largest.max(interval);
-        }
+    fn reset_packet_data(&mut self) {
+        // C: reset_packet_data (obs-output.c:2462 — R40): the
+        // interleaver's packet-state reset (P2-24).
+        self.interleaver.reset();
+    }
 
-        let mut core = self.core.borrow_mut();
-        let batch = core.batch.entry(self.name.clone()).or_insert(0);
-        for interval in &intervals {
-            // floor(2L / interval_i), added (Q-7: no reset). An interval
-            // of 0 contributes nothing (the D-2 guard — no frame_size/
-            // sample_rate zero in the dl scripts).
-            if *interval != 0 {
-                *batch += usize::try_from((largest * 2) / interval).expect("batch fits usize");
-            }
-        }
-        let total = *batch;
-        drop(core);
-        self.log(
-            LogLevel::Debug,
-            format!(
-                "Maximum interleaver batch size for '{}' calculated to be {total} packets",
-                self.name
-            ),
-        );
+    fn total_frames(&self) -> u32 {
+        // C: output->total_frames — the interleaver's counter (P2-24).
+        self.interleaver.total_frames()
+    }
+
+    fn reset_total_frames(&mut self) {
+        // C: output->total_frames = 0 (obs-output.c:2770).
+        self.interleaver.reset_total_frames();
     }
 
     fn signal(&mut self, sig: OutputSignal) {
         // C: the signal-handler fan-out (the runner's sig_cb formats).
+        // The `active` mirror (the C's interleave_packets reads
+        // active(output) off the object — the delay path supplies it from
+        // here; the emit path uses the real DelayOutput::state).
+        match sig {
+            OutputSignal::Activate => self.active = true,
+            OutputSignal::Deactivate => self.active = false,
+            _ => {}
+        }
         let line = match sig {
             OutputSignal::Stop { code } => {
                 let err = self.last_error().unwrap_or("-");
@@ -490,38 +639,26 @@ impl DelayHost for FakeOutputHost {
 
     fn log(&mut self, level: LogLevel, msg: String) {
         // C: blog → the harness's log handler (gen/harness.h):
-        // "log <level> <message>".
-        // The "Total frames output" line (log_frame_info) carries the
-        // interleaver's total_frames (send_interleaved — P2-24): once a
-        // delivery has happened the value is not reproducible — the
-        // line is suppressed (the dl_stop_drop replay excludes the C's
-        // "Total frames output: 1"). The drawn-frames line is the fake
-        // core's counters (0 in the dl scope) — always reproducible.
-        if msg.starts_with(&format!("Output '{}': Total frames output:", self.name))
-            && self
-                .core
-                .borrow()
-                .delivered
-                .get(&self.name)
-                .is_some_and(|v| !v.is_empty())
-        {
-            return;
-        }
+        // "log <level> <message>". The "Total frames output" line
+        // (log_frame_info) carries the interleaver's total_frames
+        // (send_interleaved — P2-24): the counter is real now (the host
+        // reads it off the interleaver), so the line is reproducible.
         self.push(format!("log {} {msg}", level.name()));
     }
 
     fn delay_callback(
         &mut self,
         packet: &mut EncoderPacket,
-        _packet_time: Option<&EncoderPacketTime>,
+        packet_time: Option<&EncoderPacketTime>,
     ) {
         // C: output->delay_callback — the stored real callback
-        // (interleave_packets for AV outputs). The interleaver (P2-24)
-        // is not modelled: record the delivery (the harness's
-        // interleaver-touched marker + the behaviour tests' record).
-        // The payload is copied HERE: `packet.data` points into the
-        // queued packet's refcount block, which `process_delay_data`
-        // drops right after this call returns.
+        // (interleave_packets for AV outputs, P2-24).
+        //
+        // The release record (the harness's `delivered` — the behaviour
+        // tests' delay-release assertions + the interleaver-touched
+        // marker): the payload is copied HERE — `packet.data` points
+        // into the queued packet's refcount block, which
+        // `process_delay_data` drops right after this call returns.
         let payload = if packet.size == 0 {
             Vec::new()
         } else {
@@ -541,6 +678,12 @@ impl DelayHost for FakeOutputHost {
                 keyframe: packet.keyframe,
                 payload,
             });
+        // Route the released packet to the real interleaver (the C's
+        // interleave_packets — the delay path's delivery; the C reads
+        // active(output) off the object — the host's mirror; the delay
+        // release only happens while capturing, which implies active).
+        let active = self.active;
+        self.encoded_packet_arrived(packet, packet_time, active);
     }
 }
 
@@ -653,18 +796,6 @@ impl DelayHarness {
         self.core.borrow().trace.clone()
     }
 
-    /// Whether the output's interleaver has been touched (a delivery
-    /// happened — the `state`/`queue` lines with interleaver fields are
-    /// no longer reproducible; P2-24).
-    #[must_use]
-    pub fn interleaver_touched(&self, out: &str) -> bool {
-        self.core
-            .borrow()
-            .delivered
-            .get(out)
-            .is_some_and(|v| !v.is_empty())
-    }
-
     // ── key=value parsing (the runner's kv/kvl) ──────────────────────────
 
     fn kv(a: &[String], from: usize, key: &str) -> Option<String> {
@@ -692,6 +823,8 @@ impl DelayHarness {
                 "audio" => f |= OBS_OUTPUT_AUDIO,
                 "av" => f |= OBS_OUTPUT_AV,
                 "encoded" => f |= OBS_OUTPUT_ENCODED,
+                "multi_a" => f |= OBS_OUTPUT_MULTI_TRACK_AUDIO,
+                "multi_v" => f |= OBS_OUTPUT_MULTI_TRACK_VIDEO,
                 other => panic!("unknown flag {other}"),
             }
         }
@@ -830,6 +963,7 @@ impl DelayHarness {
                 tb_den,
                 frame_size,
                 pp,
+                active: false,
                 outbox,
             },
         );
@@ -905,6 +1039,24 @@ impl DelayHarness {
             "{} {out_name} idx={idx} -> video_slots={vm:02x} audio_slots={am:02x}",
             if video { "set_venc" } else { "set_aenc" }
         ));
+        // The interleaver's encoder table (the C's
+        // obs_output_set_video_encoder2/obs_output_set_audio_encoder
+        // store the encoder pointer in the slot — P2-24 reads the config
+        // off it).
+        let attached = self
+            .core
+            .borrow()
+            .attached
+            .get(&out_name)
+            .cloned()
+            .unwrap_or_default();
+        let video_list: Vec<AttachedEnc> = attached.iter().filter(|e| e.video).cloned().collect();
+        let audio_list: Vec<AttachedEnc> = attached.iter().filter(|e| !e.video).cloned().collect();
+        let oi = self.find_out(&out_name);
+        self.outs[oi]
+            .1
+            .host_mut()
+            .set_interleave_encoders(&video_list, &audio_list);
     }
 
     /// `set_delay OUT SEC [FLAGS]` — the runner's branch (the delay
@@ -1072,22 +1224,55 @@ impl DelayHarness {
         };
         assert!(pp_ok, "send_off_encoder_packet failed");
 
-        // Route to the owning output's process_delay (the C's callback
-        // fires inside send_off; the drain is observationally identical
-        // for the dl scripts).
+        // Route to the owning output (the C's callback chain: the
+        // encoder's registered callback is the output's — process_delay
+        // with a delay armed, interleave_packets otherwise; the C's
+        // callback fires inside send_off, the port drains it right after
+        // — observationally identical for these scripts).
         let packets: Vec<EncoderPacket> = ob.borrow_mut().drain(..).collect();
+        // The runner's emit_packet queues one frame-timing record per
+        // video packet (R09 content — out of S-041 scope, §1.2; the C's
+        // send_off_encoder_packet finds + erases it from the encoder's
+        // array and hands it to the callback — the port feeds it to the
+        // interleaver directly, which pushes it to the output's per-track
+        // queue; the keyframe gate's swallow loses it, as in C).
+        let ept = if video {
+            Some(EncoderPacketTime {
+                pts: p.pts,
+                cts: 1,
+                ..EncoderPacketTime::default()
+            })
+        } else {
+            None
+        };
+        // The C's get_encoder_index (obs-output.c:1409 — the encoder's
+        // position in the output's arrays): the harness knows the
+        // attachment; interleave_packets stamps it on the packet.
+        let track_idx = self.track_of(&out_name, &enc_name);
         for mut pkt in packets {
+            pkt.track_idx = track_idx;
             let oi = self.find_out(&out_name);
             let st = self.outs[oi].1.state();
+            let flags = self.outs[oi].1.flags();
+            let av = flags & (OBS_OUTPUT_VIDEO | OBS_OUTPUT_AUDIO)
+                == OBS_OUTPUT_VIDEO | OBS_OUTPUT_AUDIO;
             if st.delay_active {
                 // The encoders' callback is process_delay
-                // (hook_data_capture armed it).
-                self.outs[oi].1.process_delay(&mut pkt, None);
+                // (hook_data_capture armed it); the delay buffer routes
+                // the released packet to the interleaver (delay_callback).
+                self.outs[oi].1.process_delay(&mut pkt, ept.as_ref());
             } else if st.active {
-                panic!(
-                    "{out_name}: a packet arrived at a non-delay active output — \
-                     the interleaver delivery is P2-24's surface (the dl_* scripts \
-                     are delay outputs)"
+                assert!(
+                    av,
+                    "{out_name}: a packet arrived at a non-AV encoded output — \
+                     the default_encoded_callback path is P4-23's surface"
+                );
+                // The encoders' callback is interleave_packets (the C's
+                // AV encoded callback — P2-24).
+                self.outs[oi].1.host_mut().encoded_packet_arrived(
+                    &mut pkt,
+                    ept.as_ref(),
+                    st.active,
                 );
             }
             // Else: the C's encoder has no callback yet (pre-start) —
@@ -1095,24 +1280,154 @@ impl DelayHarness {
         }
     }
 
+    /// The encoder's track index on the output (the C's
+    /// `get_encoder_index` — the slot of `enc` in `out`'s attach list).
+    fn track_of(&self, out: &str, enc: &str) -> usize {
+        self.core
+            .borrow()
+            .attached
+            .get(out)
+            .and_then(|list| list.iter().find(|e| e.name == enc))
+            .map_or(0, |e| e.idx)
+    }
+
+    /// `enc_start_ts ENC NS` — the runner's test hook poking the encoder's
+    /// start timestamp (the C's `get_enc(name)->start_ts = ...`; the
+    /// `il_gating_keyframe`/`il_prune_*` scripts use it to shift an
+    /// encoder's packets in time).
+    pub fn cmd_enc_start_ts(&mut self, a: &[String]) {
+        let enc_name = a[1].clone();
+        let start_ts: u64 = a[2].parse().expect("start_ts");
+        let mut core = self.core.borrow_mut();
+        core.encs
+            .get_mut(&enc_name)
+            .expect("encoder exists")
+            .pp
+            .start_ts = start_ts;
+    }
+
+    /// `encstate ENC` — the runner's inspection line (the encoder's
+    /// object-ish fields: `init`/`active` (the fake core's tracks),
+    /// `first_received`/`start_ts`/`offset_usec`/`frames` (the real
+    /// [`PacketPathState`]), `cur_pts` (the frame path's counter — never
+    /// advanced by the emit-driven scripts), `callbacks` (the registered
+    /// packet-path callbacks), `paired` (the AV pairing model — below),
+    /// `outputs` (the attached-output count)).
+    pub fn cmd_encstate(&mut self, a: &[String]) {
+        let enc_name = a[1].clone();
+        let out_name = self.out_of_enc(&enc_name);
+        let oi = self.find_out(&out_name);
+        let (init, active, first_received, start_ts, offset_usec, frames, callbacks) = {
+            let core = self.core.borrow();
+            let e = core.encs.get(&enc_name).expect("encoder exists");
+            let init = self.outs[oi].1.host().is_initialized(&enc_name);
+            (
+                init,
+                e.active,
+                e.pp.first_received,
+                e.pp.start_ts,
+                e.pp.offset_usec,
+                e.pp.encoded_frames,
+                e.pp.callbacks.len(),
+            )
+        };
+        // `cur_pts` — the frame path's counter (R06(d)/R07); the emit
+        // path never advances it (the C's emit_packet bypasses
+        // do_encode) → 0 in every replayed script.
+        let cur_pts: i64 = 0;
+        // `paired` — the C's pair_encoders (obs-output.c:2608 — the
+        // FIRST video encoder pairs with every unpaired audio encoder at
+        // begin_data_capture): the first video encoder's paired count =
+        // the attached audio count; an audio encoder's = 1 (the first
+        // video); a non-first video encoder's = 0. (The fake core never
+        // re-pairs; the il_*/dl_* scripts attach one output per encoder.)
+        let paired = self.paired_count(&enc_name);
+        // `outputs` — the attached-output count (obs_encoder_add_output
+        // at set time).
+        let outputs = self
+            .core
+            .borrow()
+            .attached
+            .values()
+            .filter(|list| list.iter().any(|e| e.name == enc_name))
+            .count();
+        self.core.borrow_mut().trace.push(format!(
+            "encstate {enc_name} init={} active={} first_received={} start_ts={} offset_usec={} \
+             cur_pts={} frames={} callbacks={} paired={} outputs={}",
+            i64::from(init),
+            i64::from(active),
+            i64::from(first_received),
+            start_ts,
+            offset_usec,
+            cur_pts,
+            frames,
+            callbacks,
+            paired,
+            outputs,
+        ));
+    }
+
+    /// The `paired_encoders.num` model (the C's pair_encoders — see
+    /// [`DelayHarness::cmd_encstate`]).
+    fn paired_count(&self, enc: &str) -> usize {
+        let (video, out) = {
+            let core = self.core.borrow();
+            let e = core.encs.get(enc);
+            let video = e.is_some_and(|e| e.video);
+            let out = self.out_of_enc(enc);
+            (video, out)
+        };
+        let attached = self
+            .core
+            .borrow()
+            .attached
+            .get(&out)
+            .cloned()
+            .unwrap_or_default();
+        let audio_count = attached.iter().filter(|e| !e.video).count();
+        let video_count = attached.iter().filter(|e| e.video).count();
+        if video {
+            // The FIRST video encoder pairs with every audio encoder;
+            // the others pair with nothing.
+            let first_video = attached
+                .iter()
+                .find(|e| e.video)
+                .map(|e| e.name.clone())
+                .unwrap_or_default();
+            if first_video == enc { audio_count } else { 0 }
+        } else if video_count > 0 {
+            // An audio encoder pairs with the first video encoder.
+            1
+        } else {
+            0
+        }
+    }
+
     /// `state OUT` — the runner's inspection line (the delay + output
-    /// fields; the interleaver fields are reproducible only while the
-    /// interleaver is untouched — P2-24).
+    /// fields + the interleaver's fields — all real: the interleaver is
+    /// the production [`Interleaver`] behind the host seam, P2-24).
     pub fn cmd_state(&mut self, a: &[String]) {
         let name = a[1].clone();
         let oi = self.find_out(&name);
-        if self.interleaver_touched(&name) {
-            // The interleaver state diverged from the harness's stub
-            // (deliveries happened — P2-24's surface); the C's line
-            // carries its fields. Excluded from the replays.
-            return;
-        }
         let st = self.outs[oi].1.state();
-        let batch = self.core.borrow().batch.get(&name).copied().unwrap_or(0);
+        let (queued, recv_v0, recv_v1, recv_a, hi_a, hi_v0, voff, aoff, batch) = {
+            let il = self.outs[oi].1.host().interleaver();
+            (
+                il.queued(),
+                il.received_video(0),
+                il.received_video(1),
+                il.received_audio(),
+                il.highest_audio_ts(),
+                il.highest_video_ts(0),
+                il.video_offset(0),
+                il.audio_offset(0),
+                il.interleaver_max_batch_size(),
+            )
+        };
         self.core.borrow_mut().trace.push(format!(
             "state {name} active={} data_active={} delay_active={} delay_capturing={} \
              reconnecting={} stopping={} stop_code={} total_frames={} delay_ns={} refs={} \
-             queued=0 recv_v=00 recv_a=0 hi_a=0 hi_v0={} voff=0 aoff=0 batch={batch} \
+             queued={queued} recv_v={}{} recv_a={} hi_a={hi_a} hi_v0={hi_v0} voff={voff} aoff={aoff} batch={batch} \
              retries={} cur_ms={}",
             i64::from(st.active),
             i64::from(st.data_active),
@@ -1124,26 +1439,32 @@ impl DelayHarness {
             st.total_frames,
             st.delay_ns,
             st.refs,
-            i64::MIN,
+            i64::from(recv_v0),
+            i64::from(recv_v1),
+            i64::from(recv_a),
             st.retries,
             st.cur_msec,
         ));
     }
 
     /// `queue OUT` — the runner's inspection line (the interleaved list
-    /// + `delayq`; reproducible only while the interleaver is untouched).
+    /// and `delayq`; the interleaved list is the real interleaver's, from
+    /// [`Interleaver`], P2-24).
     pub fn cmd_queue(&mut self, a: &[String]) {
         let name = a[1].clone();
         let oi = self.find_out(&name);
-        if self.interleaver_touched(&name) {
-            // As cmd_state — the interleaved list is P2-24's.
-            return;
-        }
         let delayq = self.outs[oi].1.queue_len();
-        self.core
-            .borrow_mut()
-            .trace
-            .push(format!("queue {name} n=0 delayq={delayq}:"));
+        let entries = self.outs[oi].1.host().interleaver().queue_entries();
+        let mut line = format!("queue {name} n={} delayq={delayq}:", entries.len());
+        for (encoder_type, track, dts_usec) in entries {
+            let c = if encoder_type == EncoderType::Video {
+                'V'
+            } else {
+                'A'
+            };
+            line.push_str(&format!(" {c}{track}@{dts_usec}"));
+        }
+        self.core.borrow_mut().trace.push(line);
     }
 
     /// `info OUT` — the runner's inspection line (no interleaver
