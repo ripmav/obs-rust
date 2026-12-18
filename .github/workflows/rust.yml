@@ -5,12 +5,15 @@ on:
   # must run the same pipeline (P0-09).
   # Docs-only changes (docs/**, odd/**, *.md) are excluded: they run the
   # markdown format check only (workflows/markdown.yml).
+  # Workflow-only changes (.github/workflows/**) are excluded too: they
+  # alter CI itself, not the code under test.
   pull_request:
     paths:
       - "**"
       - "!docs/**"
       - "!odd/**"
       - "!**/*.md"
+      - "!.github/workflows/**"
   push:
     branches: [main]
     paths:
@@ -18,6 +21,7 @@ on:
       - "!docs/**"
       - "!odd/**"
       - "!**/*.md"
+      - "!.github/workflows/**"
   workflow_dispatch:
 
 concurrency:
