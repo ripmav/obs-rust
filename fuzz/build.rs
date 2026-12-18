@@ -23,6 +23,10 @@
 //   (the HEVC helpers and the serializer they build on — no bitstream.c:
 //   obs-hevc.c has no bit-reader path). Same bmem stubs + obsconfig.h
 //   stand-in as `avc`.
+// - `av1` (P2-20.3): `libobs/obs-av1.c` (the AV1 OBU helpers — no
+//   serializer: the OBU framing is length-based, not Annex-B). Same bmem
+//   stubs (`bzalloc`/`DARRAY` come over `obs.h` → `util/bmem.h` /
+//   `util/darray.h`) + obsconfig.h stand-in as `avc`/`hevc`.
 
 fn main() {
     let libobs = "../libobs";
@@ -35,6 +39,7 @@ fn main() {
         .file(format!("{libobs}/obs-nal.c"))
         .file(format!("{libobs}/obs-avc.c"))
         .file(format!("{libobs}/obs-hevc.c"))
+        .file(format!("{libobs}/obs-av1.c"))
         .file(format!("{libobs}/util/array-serializer.c"))
         .file(format!("{libobs}/util/bitstream.c"))
         .include("c")
@@ -57,6 +62,8 @@ fn main() {
     println!("cargo:rerun-if-changed={libobs}/obs-avc.h");
     println!("cargo:rerun-if-changed={libobs}/obs-hevc.c");
     println!("cargo:rerun-if-changed={libobs}/obs-hevc.h");
+    println!("cargo:rerun-if-changed={libobs}/obs-av1.c");
+    println!("cargo:rerun-if-changed={libobs}/obs-av1.h");
     println!("cargo:rerun-if-changed={libobs}/util/array-serializer.c");
     println!("cargo:rerun-if-changed={libobs}/util/array-serializer.h");
     println!("cargo:rerun-if-changed={libobs}/util/bitstream.c");

@@ -1,6 +1,6 @@
 [package]
 name = "obs-rust-fuzz"
-description = "cargo-fuzz targets (P1-02.4: dstr, P1-20.3: calldata, P2-17.3: nal start-code, P2-18.4: AVC, P2-19.3: HEVC — random inputs vs the C reference)."
+description = "cargo-fuzz targets (P1-02.4: dstr, P1-20.3: calldata, P2-17.3: nal start-code, P2-18.4: AVC, P2-19.3: HEVC, P2-20.3: AV1 — random inputs vs the C reference)."
 version = "0.0.0"
 edition = "2024"
 license = "GPL-2.0-or-later"
@@ -40,3 +40,7 @@ path = "fuzz_targets/avc.rs"
 [[bin]]
 name = "hevc"
 path = "fuzz_targets/hevc.rs"
+
+[[bin]]
+name = "av1"
+path = "fuzz_targets/av1.rs"
