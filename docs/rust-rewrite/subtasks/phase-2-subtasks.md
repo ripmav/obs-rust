@@ -335,12 +335,12 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-16 Audio volume/pan/mono kernels
 
-- [ ] **P2-16.1 Kernels**
+- [x] **P2-16.1 Kernels**
   - Files: `libobs/obs-source.c` (6070) — `apply_audio_volume` (line 5335), `multiply_output_audio` (5252), `process_audio_balancing` (4000), `downmix_to_mono_planar` (3980). P4-05 owns the file; fake buffers here.
   - Steps: port the four as pure functions over fake buffers: per-mix gain, sine-law pan matrix, mono downmix (and the mixer-mask buffer clearing in `process_audio_source_tick`).
   - Note: no spec covers these obs-source kernels (S-032 covers the mixer/fader side) — port by reading the C.
   - Done when: golden on stereo and 5.1 buffers.
-- [ ] **P2-16.2 Benchmark**
+- [x] **P2-16.2 Benchmark**
   - Steps: criterion bench vs the C baseline (P0-17).
   - Done when: bench report committed.
 

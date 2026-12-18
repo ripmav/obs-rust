@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+# P2-16.2: the audio-kernels bench vs the C baseline (the P0-17 harness;
+# test/ref-bench/ref-bench.c `audio_kernels`).
+[[bench]]
+name = "p216_kernels"
+harness = false
+
 [lints]
 workspace = true
 
@@ -13,3 +19,7 @@ workspace = true
 # S-032 depends on S-013: `util_mul_div64`, `audio_frames_to_ns`,
 # `ns_to_audio_frames`, the format enums and the channel-count helpers.
 obs-media-io = { path = "../obs-media-io" }
+
+[dev-dependencies]
+# P2-16.2: the criterion report + --gate JSON (the p017.rs contract).
+criterion = "0.8.2"

@@ -90,6 +90,59 @@ audio_mix 26.76–27.28e3 (±1.0%), Rust matmul4 14.82–14.84 (±0.05%),
 scene_render 2259/2259/2259 (±0.0%) — all within the ±3% P0-17.2
 Done-when bar.
 
+## P2-16 audio kernels (P2-16.2)
+
+The P2-16.2 bench: the four ported obs-source audio kernels
+(`apply_audio_volume`/`multiply_output_audio`, `process_audio_balancing`
+(sine law), `downmix_to_mono_planar` (5.1) and the
+`process_audio_source_tick` mask block) vs the C baseline — the
+`audio_kernels` workload added to `test/ref-bench/ref-bench.c` (verbatim
+kernel copies, the `mix_audio` precedent) and mirrored by
+`crates/obs-audio-mix/benches/p216_kernels.rs` (criterion + `--gate`
+JSON). One pass = the stereo 6-mix gain (vol 0.5) + the stereo
+1024-frame sine balance (0.25) + the 5.1 1024-frame downmix + the stereo
+6-mix mask replicate, with the destructive kernels' inputs restored per
+pass by copying precomputed ramp planes (the `deque_peek_front`
+production shape; the restore is part of both sides' measured pass and
+uses the same primitive — an earlier recompute-based restore measured a
+2× LLVM-vs-GCC mod-256 strength-reduction artifact, not the kernels).
+
+**Not baseline-tracked:** the workload has no `test/ref-bench/baseline.json`
+entry (the P0-17.4 baseline follows its own re-baseline protocol — the
+WP-41/WP-46 runner-drift history; `compare.py` ignores current-side
+benches without baseline entries, so the CI gate is unaffected). The
+numbers below are the P2-16.2 report; a CI re-baseline can adopt the
+workload later if the maintainers want it tracked.
+
+Local numbers (host aarch64 — Raspberry Pi 5, governor `performance`,
+30-run medians, same machine + day as the table above):
+
+| side                       | ns/op per pass | stability (3 runs)         |
+| -------------------------- | :------------: | -------------------------- |
+| C (ref-bench)              |     8.30e3     | 8314 / 8297 / 8296 (±0.2%) |
+| Rust (p216_kernels --gate) |     7.76e3     | 7778 / 7759 / 7741 (±0.5%) |
+
+Ratio Rust/C ≈ **0.93** — the Rust kernels are ~7% faster than the C
+baseline on this machine (within the ±3% run-to-run stability bar on
+both sides; the gap is consistent across runs). The per-kernel picture
+(scratch per-kernel breakdown, same machine): the mask pass is
+memcpy/memset-bound and identical on both sides (1186/1186 ns); the
+pure-arithmetic gain/downmix kernels are at parity or slightly faster
+from Rust; the balance kernel is at parity (both compilers hoist the
+loop-invariant `sinf`). The C side runs `-O3` (build.sh), the Rust side
+the cargo bench profile (opt-level 3), both x86_64/aarch64-baseline ISA
+(no `-march=native`) — the same comparability contract as P0-17.
+
+Reproduce:
+
+```sh
+LIBOBS=/path/to/obs-studio/libobs OUT=/tmp/ref-bench bash test/ref-bench/build.sh
+/tmp/ref-bench --bench audio_kernels --runs 30          # C side
+cargo bench -p obs-audio-mix --bench p216_kernels -- --gate   # Rust side
+python3 test/ref-bench/compare.py test/ref-bench/baseline.json \
+  --current /tmp/ref-bench.json --no-fail               # gate check (audio_kernels untracked)
+```
+
 ## Machine spec
 
 ### CI (source of the committed baseline)
