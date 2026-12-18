@@ -1,0 +1,60 @@
+# CEA-608 word classification + decode sweep (P2-21.1, D-18). Pins the
+# eia608_dump classification order (parity -> pad -> basicna -> specialna
+# -> westeu -> xds -> midrowchange -> norpak -> preamble -> control ->
+# unhandled), the charmap decode (to_utf8), the preamble/control field
+# decode and the full 128-entry parity table.
+#
+# Words are the parity-encoded forms the encoders emit; the RAW (parity-
+# broken) forms pin the parity-reject path. The preamble words with a
+# non-zero col/4 or a style/underline bit are parity-INVALID by
+# construction (the C's row_pramble ORs the x-bits in after the parity)
+# — pinned here, see the vectors.
+echo word-classification-sweep
+parity_table
+parity 0000
+parity 8080
+parity c1c2
+parity 9142
+
+# --- parity rejects (raw words with broken parity bits)
+eia608 0000 ffff 4142 1234
+
+# --- padding
+eia608 8080
+
+# --- basicna pairs (upper/lower/space/digit combos, charmap edges)
+eia608 c1c2 6162 c120 6120 c1e0 20c1 c180 6180 dada b031
+
+# --- specialna (the punctuation set)
+eia608 91b0 9131 9132 91bf
+
+# --- westeu (extended characters — replace-previous)
+eia608 9220 92a1 922f
+
+# --- xds (bits only in 0x0F0F & ~0x7070: 0..3 + bit 11)
+eia608 808f
+eia608 0880
+eia608 088f
+
+# --- midrowchange (style/underline transitions)
+eia608 9120 91a2 9129 912f
+
+# --- norpak
+eia608 97a4 97a8
+
+# --- preambles: row/col family (col 0..28 step 4) and row/style family
+eia608 9140 91e0 9240 92e0 1540 15e0 1640 16e0 9740 97e0 1040 1340 13e0 9440 94e0
+eia608 9140 9142 9144 9146 9148 914a 914c 914e
+eia608 9140 9141 9142 9143 9144 9145 9146 9147 9148 9149 914a 914b 914c 914d
+
+# --- controls: the full command set
+eia608 9420 94a1 94a2 9423 94a4 9425 9426 94a7 9429 942a 94ab 942c 94ad 94ae 942f
+eia608 9720 97a1 97a2 9723
+# control with the channel bits (cc=1 → TDS, cc=2 → field 2)
+eia608 1c20
+eia608 1520
+eia608 97a1
+
+# --- unclassified (parity-valid, matches no class — status stays unchanged)
+eia608 1620
+eia608 8020

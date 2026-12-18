@@ -1,0 +1,103 @@
+echo pop-on-session
+w 0 9420 ok
+w 1 9140 ok
+w 2 c845 ok
+w 3 4c4c ok
+w 4 4f20 ok
+w 5 574f ok
+w 6 524c ok
+w 7 c480 ok
+state row=0 col=11 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=c480
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 0 0 48
+cell back 0 1 0 0 45
+cell back 0 2 0 0 4c
+cell back 0 3 0 0 4c
+cell back 0 4 0 0 4f
+cell back 0 5 0 0 20
+cell back 0 6 0 0 57
+cell back 0 7 0 0 4f
+cell back 0 8 0 0 52
+cell back 0 9 0 0 4c
+cell back 0 10 0 0 44
+w 0 9420 ok
+w 1 9242 error
+w 2 d345 ok
+w 3 434f ok
+w 4 cec4 ok
+w 5 2052 ok
+w 6 4f57 ok
+state row=14 col=10 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=4f57
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 14 0 0 0 53
+cell back 14 1 0 0 45
+cell back 14 2 0 0 43
+cell back 14 3 0 0 4f
+cell back 14 4 0 0 4e
+cell back 14 5 0 0 44
+cell back 14 6 0 0 20
+cell back 14 7 0 0 52
+cell back 14 8 0 0 4f
+cell back 14 9 0 0 57
+w 0 9420 ok
+w 1 9140 ok
+w 2 c1c2 ok
+w 3 43c4 ok
+w 4 94a1 ready
+w 5 5880 ok
+w 6 942f ready
+state row=0 col=4 sty=0 uln=0 rup=0 write=back status=ready ts=1.000000 cc=942f
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 41424358
+cell front 0 0 0 0 41
+cell front 0 1 0 0 42
+cell front 0 2 0 0 43
+cell front 0 3 0 0 58
+w 0 9420 ok
+w 1 9140 ok
+w 2 c1c2 ok
+w 3 43c4 ok
+w 4 94a4 ready
+w 5 942f ready
+state row=0 col=4 sty=0 uln=0 rup=0 write=back status=ready ts=1.000000 cc=942f
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 41424344
+cell front 0 0 0 0 41
+cell front 0 1 0 0 42
+cell front 0 2 0 0 43
+cell front 0 3 0 0 44
+w 0 9420 ok
+w 1 9140 ok
+w 2 c74f ok
+w 3 ce45 ok
+w 4 94ae ok
+w 5 942f ready
+state row=0 col=4 sty=0 uln=0 rup=0 write=back status=ready ts=1.000000 cc=942f
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+w 0 d0c1 ok
+w 1 49ce ok
+w 2 5445 ok
+w 3 c480 ok
+w 4 942c ready
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=ready ts=1.000000 cc=942c
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+w 0 9420 ok
+w 1 9723 ok
+w 2 54c1 ok
+w 3 c280 ok
+state row=14 col=6 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=c280
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 14 3 0 0 54
+cell back 14 4 0 0 41
+cell back 14 5 0 0 42
+w 0 ce4f ok
+w 1 cd4f ok
+w 2 c445 ok
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=ok ts=1.000000 cc=c445
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -

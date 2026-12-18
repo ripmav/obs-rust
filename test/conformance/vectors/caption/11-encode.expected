@@ -1,0 +1,45 @@
+echo encode-side
+c7add cc=4 b50031474139340344fffc9420fc942ffc94aefc942cff
+cap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 0 0
+c7add cc=31 b5003147413934035ffffcc180fcc101fcc102fcc183fcc104fcc185fcc186fcc107fcc108fcc189fcc18afcc10bfcc18cfcc10dfcc10efcc18ffcc110fcc191fcc192fcc113fcc194fcc115fcc116fcc197fcc198fcc119fcc11afcc19bfcc11cfcc19dfcc19eff
+clr n=1
+clr msg 4 b50031474139340346fffc942ffc942ffc94aefc94aefc942cfc942cff
+h264 ok
+country=181 provider=49 ident=47413934 type=3 dtvlen=0 flags=44 em=ff cc=4
+cc 0 1 0 9420
+cc 1 1 0 942f
+cc 2 1 0 94ae
+cc 3 1 0 942c
+h264 ok
+country=181 provider=49 ident=47413934 type=3 dtvlen=0 flags=5f em=ff cc=31
+cc 0 1 0 c180
+cc 1 1 0 c101
+cc 2 1 0 c102
+cc 3 1 0 c183
+cc 4 1 0 c104
+cc 5 1 0 c185
+cc 6 1 0 c186
+cc 7 1 0 c107
+cc 8 1 0 c108
+cc 9 1 0 c189
+cc 10 1 0 c18a
+cc 11 1 0 c10b
+cc 12 1 0 c18c
+cc 13 1 0 c10d
+cc 14 1 0 c10e
+cc 15 1 0 c18f
+cc 16 1 0 c110
+cc 17 1 0 c191
+cc 18 1 0 c192
+cc 19 1 0 c113
+cc 20 1 0 c194
+cc 21 1 0 c115
+cc 22 1 0 c116
+cc 23 1 0 c197
+cc 24 1 0 c198
+cc 25 1 0 c119
+cc 26 1 0 c11a
+cc 27 1 0 c19b
+cc 28 1 0 c11c
+cc 29 1 0 c19d
+cc 30 1 0 c19e

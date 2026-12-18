@@ -1,0 +1,35 @@
+# Style/preamble CEA-608 sessions (P2-21.1): row/column + row/style
+# preambles for every row, underline bits, midrow style changes,
+# specialna punctuation and westeu replace-previous words. Pins the
+# preamble column-quirk (the col bits land in the STYLE slot on decode
+# — the 0x10 column marker is masked off by & 0x001E — so columns never
+# round-trip through parse_preamble; rows do) and the westeu
+# replace-previous semantics (the new char lands on the previous cell).
+echo style-sessions
+
+# every row via a row/column preamble + one char (3 sessions of 5 rows
+# — the script tokenizer caps a line at 32 tokens)
+cc 1.0 9420 9140 c180 9420 91e0 c280 9420 9240 4380 9420 92e0 c480 9420 1540 4580
+cc 1.0 9420 15e0 4680 9420 1640 c780 9420 16e0 c880 9420 9740 4980 9420 97e0 4a80
+cc 1.0 9420 1040 cb80 9420 1340 4c80 9420 13e0 cd80 9420 9440 ce80 9420 94e0 4f80
+
+# column preambles: col 0..28 step 4 (the col bits land in the style
+# slot — the cursor column stays 0)
+cc 1.0 9420 9140 c180 9420 9142 c180 9420 9144 c180 9420 9146 c180 9420 9148 c180 9420 914a c180 9420 914c c180 9420 914e c180
+
+# underline + style preambles (row/style family)
+cc 1.0 9420 9140 c180 9420 9141 c180 9420 9142 c180 9420 9143 c180 9420 9144 c180 9420 9145 c180 9420 9146 c180 9420 9147 c180
+cc 1.0 9420 9148 c180 9420 9149 c180 9420 914a c180 9420 914b c180 9420 914c c180 9420 914d c180
+
+# midrow style changes within a row
+cc 1.0 9420 9140 c180 91a8 c280 9123 4380
+
+# specialna punctuation (duplicate-skip: the same specialna twice in a
+# row is skipped the second time)
+cc 1.0 9420 9140 91b0 9131 9132 91b0
+
+# westeu replace-previous: CAFE + Á overwrites the E
+cc 1.0 9420 9140 43c1 4680 4580 9220
+
+# westeu at the row start (backspace at col 0 → col 0, write over col 0)
+cc 1.0 9420 9140 9220 c180

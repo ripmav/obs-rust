@@ -1,0 +1,46 @@
+# SEI → frame decode pipeline (P2-21.1): T.35 registered user-data SEI
+# messages (the caption carriers) parsed and decoded into the frame —
+# the decode half of the OBS path (obs-output.c). Pins the ATSC/GA94
+# layout, the H.264 parse branches (zero country/provider skip, the
+# DirecTV length, type 4/5 no-ops), the H.262 form, the parse-error
+# tolerance (the C ignores the parse status and decodes whatever was
+# parsed), the GA94 gate and the READY timestamp re-arm.
+echo sei-to-frame
+
+# ATSC/GA94 T.35: pop-on + 'CAPTIONS' + EOC
+sei_to_frame 0420b50031474139340347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# DTG1 identifier → nothing decoded (the GA94 gate)
+sei_to_frame 0420b50031445447310347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# country 0 / provider 0: the extra byte skip, type code stays 0
+sei_to_frame 041c0000000047fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# DirecTV provider (47): the length byte, no identifier
+sei_to_frame 041db5002f030047fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# type code 4: the C's empty branch — user_data keeps the init
+sei_to_frame 0420b50031474139340447fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# type code 5: likewise a no-op
+sei_to_frame 0420b50031474139340547fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# truncated T.35 payload: the parse error is ignored, whatever
+# was parsed decodes (nothing here → frame untouched)
+sei_to_frame 0401b580 1.5
+
+# H.262 user-data pair (GA94 + type 3 + structure)
+cea708_h262 474139340347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff
+
+# H.264 parse dump: country/provider/identifier/type/flags/count
+cea708_h264 b50031474139340347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff
+
+# two T.35 messages in one SEI: the second continues the first
+# (the Cea708 is initialized ONCE before the message loop)
+sei_to_frame 0420b50031474139340347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff041ab50031474139340345fffc9420fc1540fccd4ffc5245fc942fff80 2.5
+
+# non-T.35 messages are skipped by to_caption_frame
+sei_to_frame 050378797a0420b50031474139340347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff80 1.5
+
+# cea708_h264_frame: parse + frame decode in one step
+cea708_h264_frame b50031474139340347fffc9420fc9140fc43c1fcd054fc494ffcced3fc942fff 3.0

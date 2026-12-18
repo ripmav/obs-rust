@@ -1,0 +1,16 @@
+# XDS sessions (P2-21.1): XDS packets ride the CEA-608 data channel;
+# while a packet is open (xds.state) the frame decodes every word
+# through the XDS machine, not the caption path. Pins the class/type
+# word, the content pairs, the 0x8F checksum word, the 32-byte overflow
+# error and the interception of text words.
+echo xds-sessions
+
+# a full packet: class/type word, two content pairs, checksum
+cc 1.0 9420 808f c1c2 43c4 8fda
+
+# text words are intercepted while the packet is open (nothing on screen)
+cc 1.0 9420 0880 58d9 da80
+
+# overflow: 17 content words (34 bytes) past the 32-byte buffer → error,
+# state reset; a fresh word starts a new packet
+cc 1.0 9420 808f 1080 1001 1002 1083 1004 1085 1086 1007 1008 1089 108a 100b 108c 100d 100e 108f 1010 8f8f 8f91

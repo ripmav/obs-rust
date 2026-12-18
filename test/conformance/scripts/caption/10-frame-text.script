@@ -1,0 +1,26 @@
+# Frame text paths (P2-21.1): caption_frame_from_text (the obs-output.c
+# caption-text entry — per-line whitespace skip, wrap at 32 characters,
+# at most 15 rows, unencodable characters consume a column) and
+# caption_frame_to_text (front buffer → CRLF-joined lines, leading
+# whitespace skipped, trailing kept). Then the full OBS round trip:
+# from_text → from_caption_frame → SEI render → parse → decode → text.
+echo frame-text
+
+# wrap + whitespace skip
+frame_to_sei "The quick brown fox jumps over the lazy dog and keeps on running"
+
+# multiline (the C's from_text treats \n as a line break — wrap_length
+# stops at newlines)
+frame_to_sei "FIRST LINE\nSECOND LINE\nTHIRD LINE"
+
+# leading/trailing whitespace + tabs
+frame_to_sei "   \tSPACED\t   "
+
+# unencodable characters (CJK) consume a column but write nothing
+frame_to_sei "A\u4f60B"
+
+# over-long text (> 15 rows): rows beyond 15 are dropped
+frame_to_sei "ROW00\nROW01\nROW02\nROW03\nROW04\nROW05\nROW06\nROW07\nROW08\nROW09\nROW10\nROW11\nROW12\nROW13\nROW14\nROW15\nROW16\nROW17\nROW18\nROW19"
+
+# empty text: the flush sentinel still emits one packet
+frame_to_sei ""

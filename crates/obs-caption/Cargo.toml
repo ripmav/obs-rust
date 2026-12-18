@@ -1,0 +1,17 @@
+[package]
+name = "obs-caption"
+description = "CEA-608/708 closed captions: the libcaption port (D-18, Phase 2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# P2-21.1: libcaption is self-contained C (libc only) — the port needs no
+# dependencies either. The character tables are generated from the pinned C
+# headers (see src/charmap.rs); the UTF-8 helpers are the libcaption ones
+# (src/utf8.rs), not the libobs util/utf8.c family.
+
