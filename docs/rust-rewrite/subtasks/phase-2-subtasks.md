@@ -438,15 +438,17 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Steps: port the CEA-608/708 parser (`caption_*`/`sei_*` surface) to a Rust crate; decode against the C build's output as conformance vectors (the parser is stateful protocol logic — pin the full session, not just the happy path).
   - Done when: Rust decode equals C on the vector set.
   - Note: ported to the new zero-dep crate `crates/obs-caption`; 11 C-generated vectors (`test/conformance/vectors/caption/`) replay byte-for-byte via the C-oracle harness (`run.sh check caption`). The encode-side libcaption surface (from_caption_frame/clear, cea708 render, sei_render) is ported + vectorised here (same C files); the OBS output wiring / queue / SEI injection is P2-21.2/.3.
-- [ ] **P2-21.2 Encode path**
+- [x] **P2-21.2 Encode path**
   - Files: `libobs/obs-output.c` (3340; the caption queue), `libobs/obs.h` (2734; `obs_output_output_caption_text1/2`, `obs_output_caption` at lines 2159–2162).
   - Steps: port the caption queue and the `obs_output_output_caption_text1/2` entry points with a fake output (the file itself is P4-23).
   - Note: S-041 §1.2 excludes captions from the spec — port by reading the C.
   - Done when: CEA-608 bytes equal.
-- [ ] **P2-21.3 SEI injection**
+  - Note: ported to the new crate `crates/obs-output-caption` against the fake `CaptionOutput` (per-track `Mutex`, deadlock-free; the full `obs-output.c` output object is P4-23). CEA-608 bytes equal — vectors `12/13/14` replay byte-for-byte via the C-oracle harness; the encoder-assignment `active`/identity/MULTI_TRACK gates are P4-23 output-vtable concerns (documented).
+- [x] **P2-21.3 SEI injection**
   - Files: `libobs/obs-output.c` (3340; `add_caption`).
   - Steps: golden the injected SEI bytes for H.264/HEVC and the ITU-T T35 metadata OBU for AV1.
   - Done when: golden SEI bytes in H.264/HEVC, ITU-T T35 metadata OBU for AV1.
+  - Note: `add_caption` ported faithfully (codec dispatch, CC-queue drain+filter → Cea708 → T.35 SEI, per-codec assembly). Goldens created: scripts `12/13/14` + C-generated vectors (the runner transcribes `add_caption` line-by-line over the real libcaption primitives; existing 11 vectors byte-identical); the AV1 T.35 metadata OBU golden pinned by a unit test (C-oracle-backed derivation chain). A differential fuzz target over the `inject_*` commands is a follow-up (the done-whens are byte-equality + goldens).
 
 ## E. Packet queues and delay
 
