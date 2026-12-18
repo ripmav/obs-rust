@@ -433,10 +433,11 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-21 Caption support
 
-- [ ] **P2-21.1 Port libcaption** (D-18, confirmed 2026-11-06)
+- [x] **P2-21.1 Port libcaption** (D-18, confirmed 2026-11-06)
   - Files: `deps/libcaption/` (≈7,465 lines across `caption/` + `src/`; ported to Rust — `deps/libcaption` dies in P7-04).
   - Steps: port the CEA-608/708 parser (`caption_*`/`sei_*` surface) to a Rust crate; decode against the C build's output as conformance vectors (the parser is stateful protocol logic — pin the full session, not just the happy path).
   - Done when: Rust decode equals C on the vector set.
+  - Note: ported to the new zero-dep crate `crates/obs-caption`; 11 C-generated vectors (`test/conformance/vectors/caption/`) replay byte-for-byte via the C-oracle harness (`run.sh check caption`). The encode-side libcaption surface (from_caption_frame/clear, cea708 render, sei_render) is ported + vectorised here (same C files); the OBS output wiring / queue / SEI injection is P2-21.2/.3.
 - [ ] **P2-21.2 Encode path**
   - Files: `libobs/obs-output.c` (3340; the caption queue), `libobs/obs.h` (2734; `obs_output_output_caption_text1/2`, `obs_output_caption` at lines 2159–2162).
   - Steps: port the caption queue and the `obs_output_output_caption_text1/2` entry points with a fake output (the file itself is P4-23).
