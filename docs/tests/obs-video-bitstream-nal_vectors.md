@@ -2,7 +2,10 @@
 
 - Test file / issue: `crates/obs-video-bitstream/tests/nal_vectors.rs`;
   the unit tests live inline in `crates/obs-video-bitstream/src/nal.rs`
-  (out of the checker's mechanical scope, listed here for completeness)
+  (out of the checker's mechanical scope, listed here for completeness);
+  the shared replay harness lives in
+  `crates/obs-video-bitstream/tests/common/mod.rs` (the P2-18
+  `avc_vectors.rs` replay uses the same harness)
 - Task: P2-17.1 (scanner) + P2-17.2 (naive EPB behaviour)
 - Golden files: none — the committed C-generated conformance vectors
   (`test/conformance/vectors/nal/01-startcode-basic.expected`,
@@ -11,14 +14,17 @@
   the goldens; the replay compares byte-for-byte.
 
 The replay port of the C runner's script loop
-(`gen/nal_runner.c` + `gen/script.h`) restricted to the P2-17 commands
-(`echo`, `find`, `avc_find`, `trail`, `rep`, `cat`, `buf`); the avc/hevc/
-av1 commands of scripts 03–19 abort the replay with a clear message (they
-are P2-18…P2-20 scope). `trail N` is accepted and ignored (R03: the result
-is alignment-independent; the C runner only uses it to shift the input's
-address). `avc_find` routes to the same function — the C
-`obs_avc_find_startcode` is a thin wrapper over `obs_nal_find_startcode`
-(`obs-avc.c:50`).
+(`gen/nal_runner.c` + `gen/script.h`) is the shared harness of
+`tests/common/mod.rs` (plumbing: `echo`, `buf`, `cat`, `rep`, `trail` +
+the P2-17 `find`/`avc_find` commands); this file's handler accepts only
+the find commands — the avc scripts (03–07, 16, 19) are replayed by
+`avc_vectors.rs` (P2-18, matrix `obs-video-bitstream-avc_vectors.md`),
+the hevc/av1 scripts (08–15, 17, 18) belong to P2-19/P2-20 and abort the
+replay here with a clear message. `trail N` is accepted and ignored
+(R03: the result is alignment-independent; the C runner only uses it to
+shift the input's address). `avc_find` routes to the same function — the
+C `obs_avc_find_startcode` is a thin wrapper over
+`obs_nal_find_startcode` (`obs-avc.c:50`).
 
 | Case                                                 | Input                                                                                                                                                                                                     | Expected                                                                                                                                                                                | Platforms             | Status |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ------ |
@@ -67,6 +73,7 @@ Notes:
   word scan would read up to `end - 2`), so the port clamps instead. The
   one script case with `END = len + 1` (`find aabbccddeeff000001aa 0 11`)
   reads no extra byte in C and is pinned by the replay.
-- Scripts `03`–`19` (avc/hevc/av1 commands) stay with P2-18…P2-20; the
-  harness rejects them explicitly so a future scope creep fails loudly
-  instead of silently skipping.
+- Scripts `03`–`07`/`16`/`19` (the avc commands) are replayed by
+  `avc_vectors.rs` (P2-18); scripts `08`–`15`/`17`/`18` (hevc/av1) stay
+  with P2-19/P2-20. This file's handler rejects them explicitly so a
+  future scope creep fails loudly instead of silently skipping.
