@@ -492,24 +492,27 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-24 Interleaving
 
-- [ ] **P2-24.1 Interleave/send**
+- [x] **P2-24.1 Interleave/send**
   - Files: `libobs/obs-output.c` (3340; the interleave part).
   - Steps: port `interleave_packets` (R41–R43: keyframe gate, drop-before-insert, insert order), `send_interleaved` (R48–R49: at most two packets per arrival), `find_first_packet_type_idx` (start index R46), `apply_ept_offsets` (R47: video offset = first PTS, audio offset = first dts only if `dts > 0`).
   - Spec: S-041 §5.4 R40–R50.
   - Vectors: encoutput `il_start_basic`, `il_offsets`, `il_steady_state`, `il_multitrack_*`.
   - Pitfalls: R43 — at equal `dts_usec` a video packet goes before ANY queued packet unless both are video and the new track index is greater; audio keeps arrival order. Q-2 — after start, `dts_usec` is recomputed from `dts` alone (no `start_ts`).
   - Done when: trace equal.
-- [ ] **P2-24.2 Congestion**
+  - Note: delivered (branch `feat/p2-24-interleaving`); module `interleave` in `crates/obs-encoder-output`; done-when met (the `il_*` vector replays, byte-for-byte vs the C-generated vectors).
+- [x] **P2-24.2 Congestion**
   - Files: `libobs/obs-output.c` (3340).
   - Steps: port the drop paths `discard_to_idx` (R41/R46), `discard_unused_audio_packets` (R47), `prune_premature_packets`/`prune_interleaved_packets` (R45) and backpressure `calculate_batch_size` → `interleaver_max_batch_size` (R50).
   - Spec: S-041 §5.4 R45, R47, R50.
   - Vectors: encoutput `il_prune_far_audio`, `il_prune_two_audio_tracks`, `il_batch_accumulates`, `il_batch_overflow`.
   - Pitfalls: Q-5 — with several audio tracks the prune decision uses the *last* track's gap, not the largest. Q-4b — the start-up prune discards `[0, max_idx]` inclusive of the offending audio packet. Q-7 — `interleaver_max_batch_size` is never reset: 5, 10, 15 over three starts of the same output.
   - Done when: scripted congestion test.
-- [ ] **P2-24.3 Golden traces**
+  - Note: delivered; done-when met (the `il_prune_*`/`il_batch_*` replays + the congestion unit tests; Q-5/Q-4b/Q-7 pinned).
+- [x] **P2-24.3 Golden traces**
   - Steps: commit the interleaver queue traces as goldens.
   - Vectors: encoutput.
   - Done when: golden traces match.
+  - Note: delivered; the 11 `il_*` replays ARE the golden traces (byte-for-byte vs the C-generated vectors). The P2-23 `dl_start`/`dl_stop_drop` exclusions are removed — all 5 `dl_*` vectors replay in full.
 
 ## F. Integration
 
