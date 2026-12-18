@@ -19,6 +19,10 @@
 //   no stub needed). `obs-avc.c` includes `obs.h`, which pulls the
 //   CMake-generated `obsconfig.h` — the conformance suite's stand-in in
 //   `test/conformance/gen/` provides it (the same include run.sh uses).
+// - `hevc` (P2-19.3): `libobs/obs-hevc.c` + `libobs/util/array-serializer.c`
+//   (the HEVC helpers and the serializer they build on — no bitstream.c:
+//   obs-hevc.c has no bit-reader path). Same bmem stubs + obsconfig.h
+//   stand-in as `avc`.
 
 fn main() {
     let libobs = "../libobs";
@@ -30,6 +34,7 @@ fn main() {
         .file(format!("{libobs}/callback/calldata.c"))
         .file(format!("{libobs}/obs-nal.c"))
         .file(format!("{libobs}/obs-avc.c"))
+        .file(format!("{libobs}/obs-hevc.c"))
         .file(format!("{libobs}/util/array-serializer.c"))
         .file(format!("{libobs}/util/bitstream.c"))
         .include("c")
@@ -50,6 +55,8 @@ fn main() {
     println!("cargo:rerun-if-changed={libobs}/obs-nal.h");
     println!("cargo:rerun-if-changed={libobs}/obs-avc.c");
     println!("cargo:rerun-if-changed={libobs}/obs-avc.h");
+    println!("cargo:rerun-if-changed={libobs}/obs-hevc.c");
+    println!("cargo:rerun-if-changed={libobs}/obs-hevc.h");
     println!("cargo:rerun-if-changed={libobs}/util/array-serializer.c");
     println!("cargo:rerun-if-changed={libobs}/util/array-serializer.h");
     println!("cargo:rerun-if-changed={libobs}/util/bitstream.c");
