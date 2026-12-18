@@ -1,0 +1,77 @@
+echo sei-to-frame
+sf ready
+text 43415054494f4e53
+state row=0 col=8 sty=0 uln=0 rup=0 write=back status=ready ts=1.500000 cc=942f
+cell front 0 0 0 0 43
+cell front 0 1 0 0 41
+cell front 0 2 0 0 50
+cell front 0 3 0 0 54
+cell front 0 4 0 0 49
+cell front 0 5 0 0 4f
+cell front 0 6 0 0 4e
+cell front 0 7 0 0 53
+sf ok
+text -
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=error ts=-1.000000 cc=0000
+sf ok
+text -
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=error ts=-1.000000 cc=0000
+sf ok
+text -
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=error ts=-1.000000 cc=0000
+sf ok
+text -
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=error ts=-1.000000 cc=0000
+sf ok
+text -
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=error ts=-1.000000 cc=0000
+sf ok
+text -
+state row=14 col=0 sty=0 uln=0 rup=0 write=none status=error ts=-1.000000 cc=0000
+h262 ok
+country=181 provider=49 ident=47413934 type=3 dtvlen=0 flags=47 em=ff cc=7
+cc 0 1 0 9420
+cc 1 1 0 9140
+cc 2 1 0 43c1
+cc 3 1 0 d054
+cc 4 1 0 494f
+cc 5 1 0 ced3
+cc 6 1 0 942f
+h264 ok
+country=181 provider=49 ident=47413934 type=3 dtvlen=0 flags=47 em=ff cc=7
+cc 0 1 0 9420
+cc 1 1 0 9140
+cc 2 1 0 43c1
+cc 3 1 0 d054
+cc 4 1 0 494f
+cc 5 1 0 ced3
+cc 6 1 0 942f
+sf ready
+text 4d4f5245
+state row=4 col=4 sty=0 uln=0 rup=0 write=back status=ready ts=2.500000 cc=942f
+cell front 4 0 0 0 4d
+cell front 4 1 0 0 4f
+cell front 4 2 0 0 52
+cell front 4 3 0 0 45
+sf ready
+text 43415054494f4e53
+state row=0 col=8 sty=0 uln=0 rup=0 write=back status=ready ts=1.500000 cc=942f
+cell front 0 0 0 0 43
+cell front 0 1 0 0 41
+cell front 0 2 0 0 50
+cell front 0 3 0 0 54
+cell front 0 4 0 0 49
+cell front 0 5 0 0 4f
+cell front 0 6 0 0 4e
+cell front 0 7 0 0 53
+h264f ready
+text 43415054494f4e53
+state row=0 col=8 sty=0 uln=0 rup=0 write=back status=ready ts=3.000000 cc=942f
+cell front 0 0 0 0 43
+cell front 0 1 0 0 41
+cell front 0 2 0 0 50
+cell front 0 3 0 0 54
+cell front 0 4 0 0 49
+cell front 0 5 0 0 4f
+cell front 0 6 0 0 4e
+cell front 0 7 0 0 53

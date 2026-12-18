@@ -1,0 +1,26 @@
+# Pop-on CEA-608 sessions (P2-21.1): POP ON → preambles → text →
+# corrections → END OF CAPTION, plus the erase commands. Pins the full
+# caption_frame_decode state machine on stateful sessions (the
+# done-when's 'service changes, roll-up, padding' requirement): the
+# back buffer staging, the EOC pop, the erase pair, and the correction
+# no-ops (backspace/delete-to-EOR do NOT erase — the pinned-C quirk).
+echo pop-on-session
+
+# basic session: two rows of text, EOC pops the staging buffer
+cc 1.0 9420 9140 c845 4c4c 4f20 574f 524c c480
+cc 1.0 9420 9242 d345 434f cec4 2052 4f57
+
+# corrections: backspace moves the column but erases nothing; delete-
+# to-EOR is a total no-op; the next character overwrites
+cc 1.0 9420 9140 c1c2 43c4 94a1 5880 942f
+cc 1.0 9420 9140 c1c2 43c4 94a4 942f
+
+# the erase pair clears both buffers; paint-on displays immediately
+cc 1.0 9420 9140 c74f ce45 94ae 942f
+cc 1.0 d0c1 49ce 5445 c480 942c
+
+# tabs position the text; tab3 then a char
+cc 1.0 9420 9723 54c1 c280
+
+# text before any mode: dropped (status ok, nothing written)
+cc 1.0 ce4f cd4f c445

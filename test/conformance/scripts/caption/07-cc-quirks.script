@@ -1,0 +1,35 @@
+# Decoder-quirk sessions (P2-21.1): the behaviours the unit tests and
+# the C probe pinned, on stateful sessions: parity errors (the
+# timestamp is NOT updated), padding (status ok, timestamp kept), the
+# duplicate-control skip (observable through the status: a repeated
+# backspace returns ok instead of ready; identical tab words likewise
+# advance the column only once), unclassified words (status
+# unchanged), and the READY-sticky timestamp re-arm.
+echo decoder-quirks
+
+# parity error then padding: the timestamp stays at the first accepted
+# word (1234 is the RAW word — parity-invalid; 8080 is padding)
+cc 1.0 9420 1234 8080
+
+# duplicate control: the repeat is skipped (status ok), padding in
+# between does not break the skip, a different control resets it
+cc 1.0 9420 9420 8080 9420 94a1 9420
+
+# the duplicate skip is observable: backspace → ready, repeat → ok
+cc 1.0 9420 94a1 94a1
+
+# unclassified parity-valid words leave the status unchanged
+cc 1.0 9420 1620 8020
+
+# the duplicate-control skip applied to tabs: all eleven 9723 (tab3)
+# words are identical, so only the FIRST is applied (col 0 → 3) and the
+# ten repeats are skipped; the two basicna words 45c4 ("ED") and c745
+# ("GE") are then WRITTEN at cols 3..6 (final col 7) — not dropped
+cc 1.0 9420 9723 9723 9723 9723 9723 9723 9723 9723 9723 9723 9723 45c4 c745
+
+# backspace at col 0 stays at 0
+cc 1.0 9420 94a1 94a1 94a1
+
+# READY-sticky timestamp: after EOC (ready) the next accepted word
+# re-arms the timestamp — the WORD@TS tokens carry their own ts
+cc 1.0 9420@1.0 4649@1.0 52d3@1.0 5480@1.0 942f@1.0 9420@2.5 d345@2.5 434f@2.5 cec4@2.5 942f@2.5

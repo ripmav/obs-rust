@@ -1,0 +1,30 @@
+# UTF-8 helper sweep (P2-21.1): the per-character length/whitespace walk
+# plus wrap_length/line_length/trimmed_length/char_count/string_length/
+# line_count, and the UTF-8 → CEA-608 word matcher (from_utf8 and the
+# chan-0/1 + pair forms). Pins the two C quirks: line_length only sees a
+# newline at position 0 (the unadvanced-pointer call), and trimmed_length
+# drops the final character (the NUL counts as whitespace).
+echo utf8-helpers
+utf8 "Hello, World!"
+utf8 "  leading and trailing  "
+utf8 "tab\there"
+utf8 "line1\nline2"
+utf8 "\n"
+utf8 " "
+utf8 ""
+utf8 "abc"
+utf8 "café ✓"
+utf8 "a\u0301b"
+utf8 "\xc3\xa9\xe2\x9c\x93"
+from_utf8 "A"
+from_utf8 " "
+from_utf8 "ab"
+from_utf8 "AB"
+from_utf8 "0"
+from_utf8 "\xc3\xa9"
+from_utf8 "\xe2\x9c\x93"
+from_utf8 "\xe4\xbd\xa0"
+from_utf8 "A" "B"
+from_utf8 " " "A"
+from_utf8 "\n"
+from_utf8 "\t"

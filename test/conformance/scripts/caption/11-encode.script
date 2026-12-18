@@ -1,0 +1,23 @@
+# Encode-side pins (P2-21.1; the P2-21.2/.3 inputs): cea708_add_cc_data
+# + cea708_render (the T.35 packet layout incl. the trailing 0xFF marker),
+# sei_from_caption_clear (the six-word clear packet) and the rendered
+# forms re-parsed through cea708_parse_h264 (the round trip). These pin
+# the encoder bytes the OBS injection path (P2-21.2/.3) will build on.
+echo encode-side
+
+# a packet with control words only
+cea708_add 1.0 9420 942f 94ae 942c
+
+# the 31-entry cap: 33 adds — the C drops the last two (per-add results
+# 1...1 0 0) and the render carries 31 entries
+cea708_cap
+
+# the clear SEI
+caption_clear
+
+# re-parse the rendered packets (the round trip)
+# the render of the control-word packet, parsed back:
+cea708_h264 b50031474139340344fffc9420fc942ffc94aefc942cff
+
+# a 31-word packet render (the cap): parse back
+cea708_h264 b5003147413934035ffffcc180fcc101fcc102fcc183fcc104fcc185fcc186fcc107fcc108fcc189fcc18afcc10bfcc18cfcc10dfcc10efcc18ffcc110fcc191fcc192fcc113fcc194fcc115fcc116fcc197fcc198fcc119fcc11afcc19bfcc11cfcc19dfcc19eff

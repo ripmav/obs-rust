@@ -1,0 +1,202 @@
+echo style-sessions
+w 0 9420 ok
+w 1 9140 ok
+w 2 c180 ok
+w 3 9420 ok
+w 4 91e0 ok
+w 5 c280 ok
+w 6 9420 ok
+w 7 9240 ok
+w 8 4380 ok
+w 9 9420 ok
+w 10 92e0 ok
+w 11 c480 ok
+w 12 9420 ok
+w 13 1540 ok
+w 14 4580 ok
+state row=4 col=1 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=4580
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 0 0 41
+cell back 1 0 0 0 42
+cell back 2 0 0 0 43
+cell back 3 0 0 0 44
+cell back 4 0 0 0 45
+w 0 9420 ok
+w 1 15e0 ok
+w 2 4680 ok
+w 3 9420 ok
+w 4 1640 ok
+w 5 c780 ok
+w 6 9420 ok
+w 7 16e0 ok
+w 8 c880 ok
+w 9 9420 ok
+w 10 9740 ok
+w 11 4980 ok
+w 12 9420 ok
+w 13 97e0 ok
+w 14 4a80 ok
+state row=9 col=1 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=4a80
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 5 0 0 0 46
+cell back 6 0 0 0 47
+cell back 7 0 0 0 48
+cell back 8 0 0 0 49
+cell back 9 0 0 0 4a
+w 0 9420 ok
+w 1 1040 ok
+w 2 cb80 ok
+w 3 9420 ok
+w 4 1340 ok
+w 5 4c80 ok
+w 6 9420 ok
+w 7 13e0 ok
+w 8 cd80 ok
+w 9 9420 ok
+w 10 9440 ok
+w 11 ce80 ok
+w 12 9420 ok
+w 13 94e0 ok
+w 14 4f80 ok
+state row=14 col=1 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=4f80
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 10 0 0 0 4b
+cell back 11 0 0 0 4c
+cell back 12 0 0 0 4d
+cell back 13 0 0 0 4e
+cell back 14 0 0 0 4f
+w 0 9420 ok
+w 1 9140 ok
+w 2 c180 ok
+w 3 9420 ok
+w 4 9142 error
+w 5 c180 ok
+w 6 9420 ok
+w 7 9144 error
+w 8 c180 ok
+w 9 9420 ok
+w 10 9146 ok
+w 11 c180 ok
+w 12 9420 ok
+w 13 9148 error
+w 14 c180 ok
+w 15 9420 ok
+w 16 914a ok
+w 17 c180 ok
+w 18 9420 ok
+w 19 914c ok
+w 20 c180 ok
+w 21 9420 ok
+w 22 914e error
+w 23 c180 ok
+state row=0 col=2 sty=6 uln=0 rup=0 write=back status=ok ts=1.000000 cc=c180
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 6 0 41
+cell back 0 1 6 0 41
+cell back 0 2 0 0 41
+w 0 9420 ok
+w 1 9140 ok
+w 2 c180 ok
+w 3 9420 ok
+w 4 9141 error
+w 5 c180 ok
+w 6 9420 ok
+w 7 9142 error
+w 8 c180 ok
+w 9 9420 ok
+w 10 9143 ok
+w 11 c180 ok
+w 12 9420 ok
+w 13 9144 error
+w 14 c180 ok
+w 15 9420 ok
+w 16 9145 ok
+w 17 c180 ok
+w 18 9420 ok
+w 19 9146 ok
+w 20 c180 ok
+w 21 9420 ok
+w 22 9147 error
+w 23 c180 ok
+state row=0 col=2 sty=3 uln=0 rup=0 write=back status=ok ts=1.000000 cc=c180
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 3 0 41
+cell back 0 1 3 0 41
+cell back 0 2 0 0 41
+w 0 9420 ok
+w 1 9148 error
+w 2 c180 ok
+w 3 9420 ok
+w 4 9149 ok
+w 5 c180 ok
+w 6 9420 ok
+w 7 914a ok
+w 8 c180 ok
+w 9 9420 ok
+w 10 914b error
+w 11 c180 ok
+w 12 9420 ok
+w 13 914c ok
+w 14 c180 ok
+w 15 9420 ok
+w 16 914d error
+w 17 c180 ok
+state row=0 col=2 sty=6 uln=0 rup=0 write=back status=ok ts=1.000000 cc=c180
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 6 0 41
+cell back 0 1 6 0 41
+cell back 14 0 0 0 41
+w 0 9420 ok
+w 1 9140 ok
+w 2 c180 ok
+w 3 91a8 ok
+w 4 c280 ok
+w 5 9123 ok
+w 6 4380 ok
+state row=0 col=3 sty=1 uln=1 rup=0 write=back status=ok ts=1.000000 cc=4380
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 0 0 41
+cell back 0 1 4 0 42
+cell back 0 2 1 1 43
+w 0 9420 ok
+w 1 9140 ok
+w 2 91b0 ok
+w 3 9131 ok
+w 4 9132 ok
+w 5 91b0 ok
+state row=0 col=4 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=91b0
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 0 0 c2ae
+cell back 0 1 0 0 c2b0
+cell back 0 2 0 0 c2bd
+cell back 0 3 0 0 c2ae
+w 0 9420 ok
+w 1 9140 ok
+w 2 43c1 ok
+w 3 4680 ok
+w 4 4580 ok
+w 5 9220 ok
+state row=0 col=4 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=9220
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 0 0 43
+cell back 0 1 0 0 41
+cell back 0 2 0 0 46
+cell back 0 3 0 0 c381
+w 0 9420 ok
+w 1 9140 ok
+w 2 9220 ok
+w 3 c180 ok
+state row=0 col=2 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=c180
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 0 0 0 0 c381
+cell back 0 1 0 0 41

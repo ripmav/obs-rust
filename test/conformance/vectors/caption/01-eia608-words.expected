@@ -1,0 +1,225 @@
+echo word-classification-sweep
+pt 000 80
+pt 001 01
+pt 002 02
+pt 003 83
+pt 004 04
+pt 005 85
+pt 006 86
+pt 007 07
+pt 008 08
+pt 009 89
+pt 010 8a
+pt 011 0b
+pt 012 8c
+pt 013 0d
+pt 014 0e
+pt 015 8f
+pt 016 10
+pt 017 91
+pt 018 92
+pt 019 13
+pt 020 94
+pt 021 15
+pt 022 16
+pt 023 97
+pt 024 98
+pt 025 19
+pt 026 1a
+pt 027 9b
+pt 028 1c
+pt 029 9d
+pt 030 9e
+pt 031 1f
+pt 032 20
+pt 033 a1
+pt 034 a2
+pt 035 23
+pt 036 a4
+pt 037 25
+pt 038 26
+pt 039 a7
+pt 040 a8
+pt 041 29
+pt 042 2a
+pt 043 ab
+pt 044 2c
+pt 045 ad
+pt 046 ae
+pt 047 2f
+pt 048 b0
+pt 049 31
+pt 050 32
+pt 051 b3
+pt 052 34
+pt 053 b5
+pt 054 b6
+pt 055 37
+pt 056 38
+pt 057 b9
+pt 058 ba
+pt 059 3b
+pt 060 bc
+pt 061 3d
+pt 062 3e
+pt 063 bf
+pt 064 40
+pt 065 c1
+pt 066 c2
+pt 067 43
+pt 068 c4
+pt 069 45
+pt 070 46
+pt 071 c7
+pt 072 c8
+pt 073 49
+pt 074 4a
+pt 075 cb
+pt 076 4c
+pt 077 cd
+pt 078 ce
+pt 079 4f
+pt 080 d0
+pt 081 51
+pt 082 52
+pt 083 d3
+pt 084 54
+pt 085 d5
+pt 086 d6
+pt 087 57
+pt 088 58
+pt 089 d9
+pt 090 da
+pt 091 5b
+pt 092 dc
+pt 093 5d
+pt 094 5e
+pt 095 df
+pt 096 e0
+pt 097 61
+pt 098 62
+pt 099 e3
+pt 100 64
+pt 101 e5
+pt 102 e6
+pt 103 67
+pt 104 68
+pt 105 e9
+pt 106 ea
+pt 107 6b
+pt 108 ec
+pt 109 6d
+pt 110 6e
+pt 111 ef
+pt 112 70
+pt 113 f1
+pt 114 f2
+pt 115 73
+pt 116 f4
+pt 117 75
+pt 118 76
+pt 119 f7
+pt 120 f8
+pt 121 79
+pt 122 7a
+pt 123 fb
+pt 124 7c
+pt 125 fd
+pt 126 fe
+pt 127 7f
+par 0000 8080 0 0000
+par 8080 8080 1 0000
+par c1c2 c1c2 1 4142
+par 9142 91c2 0 1142
+cc 0000 0000 parity - -
+cc ffff 7f7f parity - -
+cc 4142 4142 parity - -
+cc 1234 1234 parity - -
+cc 8080 0000 pad - -
+cc c1c2 4142 basicna 41 42
+cc 6162 6162 basicna 61 62
+cc c120 4120 basicna 41 20
+cc 6120 6120 basicna 61 20
+cc c1e0 4160 basicna 41 c3ba
+cc 20c1 2041 basicna 20 41
+cc c180 4100 basicna 41 -
+cc 6180 6100 basicna 61 -
+cc dada 5a5a basicna 5a 5a
+cc b031 3031 basicna 30 31
+cc 91b0 1130 specialna c2ae -
+cc 9131 1131 specialna c2b0 -
+cc 9132 1132 specialna c2bd -
+cc 91bf 113f specialna c3bb -
+cc 9220 1220 westeu c381 -
+cc 92a1 1221 westeu c389 -
+cc 922f 122f westeu e2809d -
+cc 808f 000f xds - -
+cc 0880 0800 xds - -
+cc 088f 080f xds - -
+cc 9120 1120 midrowchange - - chan=0 style=0 uln=0
+cc 91a2 1122 midrowchange - - chan=0 style=1 uln=0
+cc 9129 1129 midrowchange - - chan=0 style=4 uln=1
+cc 912f 112f midrowchange - - chan=0 style=7 uln=1
+cc 97a4 1724 norpak - -
+cc 97a8 1728 norpak - -
+cc 9140 1140 preamble - - row=0 col=0 style=0 chan=0 uln=0
+cc 91e0 1160 preamble - - row=1 col=0 style=0 chan=0 uln=0
+cc 9240 1240 preamble - - row=2 col=0 style=0 chan=0 uln=0
+cc 92e0 1260 preamble - - row=3 col=0 style=0 chan=0 uln=0
+cc 1540 1540 preamble - - row=4 col=0 style=0 chan=0 uln=0
+cc 15e0 1560 preamble - - row=5 col=0 style=0 chan=0 uln=0
+cc 1640 1640 preamble - - row=6 col=0 style=0 chan=0 uln=0
+cc 16e0 1660 preamble - - row=7 col=0 style=0 chan=0 uln=0
+cc 9740 1740 preamble - - row=8 col=0 style=0 chan=0 uln=0
+cc 97e0 1760 preamble - - row=9 col=0 style=0 chan=0 uln=0
+cc 1040 1040 preamble - - row=10 col=0 style=0 chan=0 uln=0
+cc 1340 1340 preamble - - row=11 col=0 style=0 chan=0 uln=0
+cc 13e0 1360 preamble - - row=12 col=0 style=0 chan=0 uln=0
+cc 9440 1440 preamble - - row=13 col=0 style=0 chan=0 uln=0
+cc 94e0 1460 preamble - - row=14 col=0 style=0 chan=0 uln=0
+cc 9140 1140 preamble - - row=0 col=0 style=0 chan=0 uln=0
+cc 9142 1142 parity - -
+cc 9144 1144 parity - -
+cc 9146 1146 preamble - - row=0 col=0 style=3 chan=0 uln=0
+cc 9148 1148 parity - -
+cc 914a 114a preamble - - row=0 col=0 style=5 chan=0 uln=0
+cc 914c 114c preamble - - row=0 col=0 style=6 chan=0 uln=0
+cc 914e 114e parity - -
+cc 9140 1140 preamble - - row=0 col=0 style=0 chan=0 uln=0
+cc 9141 1141 parity - -
+cc 9142 1142 parity - -
+cc 9143 1143 preamble - - row=0 col=0 style=1 chan=0 uln=1
+cc 9144 1144 parity - -
+cc 9145 1145 preamble - - row=0 col=0 style=2 chan=0 uln=1
+cc 9146 1146 preamble - - row=0 col=0 style=3 chan=0 uln=0
+cc 9147 1147 parity - -
+cc 9148 1148 parity - -
+cc 9149 1149 preamble - - row=0 col=0 style=4 chan=0 uln=1
+cc 914a 114a preamble - - row=0 col=0 style=5 chan=0 uln=0
+cc 914b 114b parity - -
+cc 914c 114c preamble - - row=0 col=0 style=6 chan=0 uln=0
+cc 914d 114d parity - -
+cc 9420 1420 control - - cmd=resume_caption_loading cc=0
+cc 94a1 1421 control - - cmd=backspace cc=0
+cc 94a2 1422 control - - cmd=alarm_off cc=0
+cc 9423 1423 control - - cmd=alarm_on cc=0
+cc 94a4 1424 control - - cmd=delete_to_end_of_row cc=0
+cc 9425 1425 control - - cmd=roll_up_2 cc=0
+cc 9426 1426 control - - cmd=roll_up_3 cc=0
+cc 94a7 1427 control - - cmd=roll_up_4 cc=0
+cc 9429 1429 control - - cmd=resume_direct_captioning cc=0
+cc 942a 142a control - - cmd=text_restart cc=0
+cc 94ab 142b control - - cmd=text_resume_text_display cc=0
+cc 942c 142c control - - cmd=erase_display_memory cc=0
+cc 94ad 142d control - - cmd=carriage_return cc=0
+cc 94ae 142e control - - cmd=erase_non_displayed_memory cc=0
+cc 942f 142f control - - cmd=end_of_caption cc=0
+cc 9720 1720 control - - cmd=tab0 cc=0
+cc 97a1 1721 control - - cmd=tab1 cc=0
+cc 97a2 1722 control - - cmd=tab2 cc=0
+cc 9723 1723 control - - cmd=tab3 cc=0
+cc 1c20 1c20 control - - cmd=resume_caption_loading cc=1
+cc 1520 1520 control - - cmd=resume_caption_loading cc=2
+cc 97a1 1721 control - - cmd=tab1 cc=0
+cc 1620 1620 unhandled - -
+cc 8020 0020 unhandled - -

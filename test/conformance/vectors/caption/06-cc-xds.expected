@@ -1,0 +1,40 @@
+echo xds-sessions
+w 0 9420 ok
+w 1 808f ok
+w 2 c1c2 ok
+w 3 43c4 ok
+w 4 8fda ready
+state row=14 col=0 sty=0 uln=0 rup=0 write=back status=ready ts=1.000000 cc=8fda
+xds state=0 class=0 type=15 size=4 checksum=90 content=41424344
+text -
+w 0 9420 ok
+w 1 0880 ok
+w 2 58d9 ok
+w 3 da80 ok
+state row=14 col=0 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=da80
+xds state=1 class=8 type=0 size=4 checksum=0 content=58595a00
+text -
+w 0 9420 ok
+w 1 808f ok
+w 2 1080 ok
+w 3 1001 ok
+w 4 1002 ok
+w 5 1083 ok
+w 6 1004 ok
+w 7 1085 ok
+w 8 1086 ok
+w 9 1007 ok
+w 10 1008 ok
+w 11 1089 ok
+w 12 108a ok
+w 13 100b ok
+w 14 108c ok
+w 15 100d ok
+w 16 100e ok
+w 17 108f ok
+w 18 1010 error
+w 19 8f8f ok
+w 20 8f91 ready
+state row=14 col=0 sty=0 uln=0 rup=0 write=back status=ready ts=1.000000 cc=8f91
+xds state=0 class=15 type=15 size=0 checksum=17 content=-
+text -

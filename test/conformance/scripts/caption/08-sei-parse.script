@@ -1,0 +1,38 @@
+# SEI payload parse sweep (P2-21.1): multi-payload, the 255-byte type/
+# size accumulation, RBSP emulation-prevention stripping, the truncated
+# and zero-size cases, and the messages-accumulated-before-error
+# behaviour (the C appends as it goes). The hex is the payload AFTER
+# the NAL header byte (sei_parse takes the payload, not the NAL unit).
+echo sei-parse
+
+# single payload: type 4 (T.35), size 3, 'abc', stop bit
+sei_parse 040361626380
+
+# two payloads + stop bit
+sei_parse 0301780502797a80
+
+# zero-size payload (skipped, no message)
+sei_parse 040080
+
+# type/size 255-accumulation: type 259, size 256
+sei_parse ff04ff017171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717171717180
+
+# EPB stripping: 00 00 03 00 11 → 00 00 00 11 (the size byte counts
+# the RBSP length — what sei_render stores)
+sei_parse 0503000003001180
+
+# EPB payload with only the stop bit after it → error (the C's
+# destSize >= sorcSize check)
+sei_parse 05040000030080
+
+# truncated: type byte only (the loop needs 2+ bytes → ok, no messages)
+sei_parse 04
+
+# truncated: type + size, no payload → error (the partial message stays)
+sei_parse 0403
+
+# truncated: payload claims 3 bytes, 2 remain → error (message stays)
+sei_parse 04036162
+
+# empty input → ok, no messages
+sei_parse ""

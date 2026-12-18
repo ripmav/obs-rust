@@ -1,0 +1,158 @@
+echo rollup-sessions
+w 0 9425 ok
+w 1 4c49 ready
+w 2 ce45 ready
+w 3 204f ready
+w 4 ce45 ready
+w 5 94ad ok
+w 6 4c49 ready
+w 7 ce45 ready
+w 8 2054 ready
+w 9 574f ready
+w 10 94ad ok
+w 11 4c49 ready
+w 12 ce45 ready
+w 13 2054 ready
+w 14 c852 ready
+w 15 4545 ready
+state row=14 col=10 sty=0 uln=0 rup=1 write=front status=ready ts=1.000000 cc=4545
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 4c494e452054574f0d0a4c494e45205448524545
+cell front 13 0 0 0 4c
+cell front 13 1 0 0 49
+cell front 13 2 0 0 4e
+cell front 13 3 0 0 45
+cell front 13 4 0 0 20
+cell front 13 5 0 0 54
+cell front 13 6 0 0 57
+cell front 13 7 0 0 4f
+cell front 14 0 0 0 4c
+cell front 14 1 0 0 49
+cell front 14 2 0 0 4e
+cell front 14 3 0 0 45
+cell front 14 4 0 0 20
+cell front 14 5 0 0 54
+cell front 14 6 0 0 48
+cell front 14 7 0 0 52
+cell front 14 8 0 0 45
+cell front 14 9 0 0 45
+w 0 9425 ok
+w 1 9440 ok
+w 2 c1ce ready
+w 3 43c8 ready
+w 4 4f52 ready
+w 5 45c4 ready
+w 6 94ad ok
+w 7 ce45 ready
+w 8 5854 ready
+state row=13 col=4 sty=0 uln=0 rup=1 write=front status=ready ts=1.000000 cc=5854
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 414e43484f5245440d0a4e455854
+cell front 12 0 0 0 41
+cell front 12 1 0 0 4e
+cell front 12 2 0 0 43
+cell front 12 3 0 0 48
+cell front 12 4 0 0 4f
+cell front 12 5 0 0 52
+cell front 12 6 0 0 45
+cell front 12 7 0 0 44
+cell front 13 0 0 0 4e
+cell front 13 1 0 0 45
+cell front 13 2 0 0 58
+cell front 13 3 0 0 54
+w 0 9426 ok
+w 1 94e0 ok
+w 2 c1c1 ready
+w 3 c1c1 ready
+w 4 94ad ok
+w 5 c2c2 ready
+w 6 c2c2 ready
+w 7 94ad ok
+w 8 4343 ready
+w 9 4343 ready
+w 10 94ad ok
+w 11 c4c4 ready
+w 12 c4c4 ready
+state row=14 col=4 sty=0 uln=0 rup=2 write=front status=ready ts=1.000000 cc=c4c4
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 424242420d0a434343430d0a44444444
+cell front 12 0 0 0 42
+cell front 12 1 0 0 42
+cell front 12 2 0 0 42
+cell front 12 3 0 0 42
+cell front 13 0 0 0 43
+cell front 13 1 0 0 43
+cell front 13 2 0 0 43
+cell front 13 3 0 0 43
+cell front 14 0 0 0 44
+cell front 14 1 0 0 44
+cell front 14 2 0 0 44
+cell front 14 3 0 0 44
+w 0 94a7 ok
+w 1 94e0 ok
+w 2 3131 ready
+w 3 3131 ready
+w 4 94ad ok
+w 5 3232 ready
+w 6 3232 ready
+w 7 94ad ok
+w 8 b3b3 ready
+w 9 b3b3 ready
+w 10 94ad ok
+w 11 3434 ready
+w 12 3434 ready
+state row=14 col=4 sty=0 uln=0 rup=3 write=front status=ready ts=1.000000 cc=3434
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 313131310d0a323232320d0a333333330d0a34343434
+cell front 11 0 0 0 31
+cell front 11 1 0 0 31
+cell front 11 2 0 0 31
+cell front 11 3 0 0 31
+cell front 12 0 0 0 32
+cell front 12 1 0 0 32
+cell front 12 2 0 0 32
+cell front 12 3 0 0 32
+cell front 13 0 0 0 33
+cell front 13 1 0 0 33
+cell front 13 2 0 0 33
+cell front 13 3 0 0 33
+cell front 14 0 0 0 34
+cell front 14 1 0 0 34
+cell front 14 2 0 0 34
+cell front 14 3 0 0 34
+w 0 9420 ok
+w 1 94ad ok
+w 2 c146 ok
+w 3 5445 ok
+w 4 5220 ok
+w 5 4352 ok
+state row=14 col=8 sty=0 uln=0 rup=0 write=back status=ok ts=1.000000 cc=4352
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text -
+cell back 14 0 0 0 41
+cell back 14 1 0 0 46
+cell back 14 2 0 0 54
+cell back 14 3 0 0 45
+cell back 14 4 0 0 52
+cell back 14 5 0 0 20
+cell back 14 6 0 0 43
+cell back 14 7 0 0 52
+w 0 9425 ok
+w 1 544f ready
+w 2 d080 ready
+w 3 94ad ok
+w 4 c24f ready
+w 5 5454 ready
+w 6 4fcd ready
+state row=14 col=6 sty=0 uln=0 rup=1 write=front status=ready ts=1.000000 cc=4fcd
+xds state=0 class=0 type=0 size=0 checksum=0 content=-
+text 544f500d0a424f54544f4d
+cell front 13 0 0 0 54
+cell front 13 1 0 0 4f
+cell front 13 2 0 0 50
+cell front 14 0 0 0 42
+cell front 14 1 0 0 4f
+cell front 14 2 0 0 54
+cell front 14 3 0 0 54
+cell front 14 4 0 0 4f
+cell front 14 5 0 0 4d
