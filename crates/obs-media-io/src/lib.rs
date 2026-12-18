@@ -47,6 +47,14 @@
 //!   (P2-09.1/.2/.3/.4/.5, S-044 R01–R62; Q-1/Q-4/Q-7/Q-10 reproduced,
 //!   D-1/D-2/D-3 moot by construction). The swscale-backed scaler is the
 //!   deferred P2-03.2 (the seam is the P2-03.1 `Scaler` trait).
+//! - [`clock`]: the `Clock { now_ns(), sleep_until(ns) }` seam (S-044 §9)
+//!   with the `SystemClock` and the conformance `FakeClock` (P2-10.1); all
+//!   timing code takes `&dyn Clock`.
+//! - [`graphics_loop`]: the `obs-video.c` frame-loop arithmetic —
+//!   `obs_graphics_thread_loop` / `video_sleep` / `stop_requested` /
+//!   `obs_graphics_thread` and the `obs_get_video_frame_time` getters
+//!   (P2-10.2/.3, S-058 §5.1/§5.5/§5.6; R22/R23/R24 + Q-1 reproduced;
+//!   the R11–R19 render pipeline is the Phase-3 graphics seam).
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
@@ -62,10 +70,12 @@
 
 pub mod audio;
 pub mod audio_math;
+pub mod clock;
 pub mod convert;
 pub mod enums;
 pub mod fourcc;
 pub mod frame;
+pub mod graphics_loop;
 pub mod hdr;
 pub mod matrices;
 pub mod resampler;

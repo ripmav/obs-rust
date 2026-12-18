@@ -208,18 +208,18 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-10 Timing and clock
 
-- [ ] **P2-10.1 Clock trait**
+- [x] **P2-10.1 Clock trait** — **delivered 2026-12-16 (P2-10):** the `Clock { now_ns, sleep_until }` trait (S-044 §9 shape) + `SystemClock` + `FakeClock` in `crates/obs-media-io/src/clock.rs`; the graphics frame loop takes `&dyn Clock` throughout. Done-when (all timing code takes `&dyn Clock`) met.
   - Steps: define `Clock { now_ns(), sleep_until(ns) }` with real and fake implementations; all timing code takes `&dyn Clock` (S-044 §9 recommends exactly this seam).
   - Spec: S-044 §9 (implementation notes).
   - Done when: all timing code takes `&dyn Clock`.
-- [ ] **P2-10.2 Frame loop**
+- [x] **P2-10.2 Frame loop** — **delivered 2026-12-16 (P2-10):** the full `obs_graphics_thread_loop` arithmetic ported into `crates/obs-media-io/src/graphics_loop.rs` (R01–R26, Q-1: no mixes → vacuously stopped); the sleep branch reconstructed from the clock per the real `os_sleepto_ns` contract. Done-when (1000-frame fake-clock run equals C trace) met with real-C ground truth.
   - Files: `libobs/obs-video.c` (1200) — `obs_graphics_thread_loop` (line 1094).
   - Steps: port the per-frame arithmetic: next frame time, `video_sleep` (R23: `count = clamped/interval`, `lagged_frames += count - 1`), one-frame-late `vframe_info` (R23), `stop_requested` (R24), fps/avg-frame-time accumulators (R22).
   - Spec: S-058 §5.1, §5.5 R20–R25, §5.6.
   - Vectors: obsvideo (23 scripts).
   - Pitfalls: Q-1 (S-058) — with **no mixes** `stop_requested()` is vacuously true: the loop returns false after one executed frame.
   - Done when: fake-clock run for 1000 frames equals C trace.
-- [ ] **P2-10.3 Drift**
+- [x] **P2-10.3 Drift** — **delivered 2026-12-16 (P2-10):** `obs_get_video_frame_time`/`active_fps`/`average_frame_time_ns` getters + the catch-up drift arithmetic, drift-tested. The `audio_ts` side is deferred with reason (`obs-audio.c` / Phase-4 / P2-13). Done-when (drift test) met (video side).
   - Files: `libobs/obs-video.c` (1200).
   - Steps: port `obs_get_video_frame_time` and the audio↔video offset (`audio_ts`) handling; drift test against the fake clock.
   - Spec: S-058 §5.5.
