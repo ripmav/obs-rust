@@ -376,13 +376,19 @@ jobs:
         run: |
           PR=${{ github.event.pull_request.number }}
           REPO=${{ github.repository }}
+          # <details> keeps the full llvm-cov table out of the PR timeline;
+          # the blank lines around the fence are required for GitHub to
+          # render markdown inside <details>.
           {
             echo "<!-- coverage-summary -->"
-            echo "### Coverage"
+            echo "<details>"
+            echo "<summary>Coverage</summary>"
             echo
             echo '```text'
             cat coverage-summary.txt
             echo '```'
+            echo
+            echo "</details>"
           } > coverage-comment.md
           COMMENT_ID=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
             --jq '.[] | select(.body | contains("<!-- coverage-summary -->")) | .id' \
