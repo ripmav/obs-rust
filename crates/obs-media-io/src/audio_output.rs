@@ -1299,69 +1299,10 @@ pub fn audio_output_close(audio: Option<&AudioOutput>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::alloc::{GlobalAlloc, Layout, System};
     use std::sync::MutexGuard;
     use std::sync::atomic::{AtomicU32, AtomicUsize};
 
-    // ------------------------------------------------- no-alloc tick guard
-
-    /// A counting global allocator (delegating to [`System`]) — the test-side
-    /// counterpart of the P2-12 `assert_no_alloc` harness that P2-08.5
-    /// defers. Counting is gated by [`ALLOC_COUNTING`] (off by default), so
-    /// the other tests of this crate are unaffected; `cargo nextest` runs
-    /// each test in its own process, so the counters never mix across tests
-    /// — the real isolation. Under `cargo test` (one process, tests as
-    /// threads) the `scenario` lock — held directly or via
-    /// `install_scenario` — serialises the guarded test against the other
-    /// scenario tests, `open_validation_r70` takes it too (it allocates),
-    /// and `count_allocs` restores `ALLOC_COUNTING` even if the guarded
-    /// closure panics.
-    pub struct CountingAlloc;
-
-    static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-    static ALLOC_COUNTING: AtomicBool = AtomicBool::new(false);
-
-    // SAFETY: the impl only forwards to `System` (the platform allocator,
-    // which fulfils the `GlobalAlloc` contract) and performs atomic counter
-    // updates that never allocate or fail.
-    unsafe impl GlobalAlloc for CountingAlloc {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            if ALLOC_COUNTING.load(Ordering::Relaxed) {
-                ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            }
-            // SAFETY: delegating to the platform allocator.
-            unsafe { System.alloc(layout) }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            // SAFETY: delegating to the platform allocator.
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
-    #[global_allocator]
-    static COUNTING: CountingAlloc = CountingAlloc;
-
-    /// Run `f` with allocation counting enabled; returns the number of
-    /// allocations `f` performed.
-    fn count_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-        ALLOC_COUNT.store(0, Ordering::Relaxed);
-        ALLOC_COUNTING.store(true, Ordering::Relaxed);
-        // RAII: a panic in `f` must not leave `ALLOC_COUNTING` true
-        // process-wide (every later allocation would be counted); the
-        // guard restores the flag on the unwind path too.
-        struct RestoreCounting;
-        impl Drop for RestoreCounting {
-            fn drop(&mut self) {
-                ALLOC_COUNTING.store(false, Ordering::Relaxed);
-            }
-        }
-        let _restore = RestoreCounting;
-        let out = f();
-        let allocs = ALLOC_COUNT.load(Ordering::Relaxed);
-        drop(_restore);
-        (out, allocs)
-    }
+    use crate::test_alloc::count_allocs;
 
     // ------------------------------------------------------------ helpers
 

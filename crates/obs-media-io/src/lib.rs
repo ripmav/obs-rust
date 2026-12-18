@@ -94,3 +94,8 @@ pub mod resampler;
 pub mod scaler;
 pub mod spsc;
 pub mod video_output;
+
+/// The shared test-side counting allocator (P2-08 audio + P2-09 video);
+/// compiled for the lib-test target only.
+#[cfg(test)]
+pub(crate) mod test_alloc;
