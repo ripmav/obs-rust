@@ -10,6 +10,7 @@
 #include <string.h>
 #include "encoutput_api.h"
 #include "util/threading.h"
+#include "util/util_uint64.h"
 #include "media-io/audio-io.h"
 #include "media-io/video-io.h"
 
@@ -107,6 +108,10 @@ void eo_config_video(uint32_t n, uint32_t d, uint32_t w, uint32_t h)
 	eo_vid.info.format = VIDEO_FORMAT_NV12;
 	if (!obs)
 		obs = bzalloc(sizeof(*obs));
+	/* the real core sets this in obs_video_reset (obs.c:697); the fake core
+	 * mirrors it so the pause path's get_closest_v_ts has a frame interval
+	 * (P2-22.2: pause/unpause is exercised by enc_pause_resume) */
+	obs->video.video_frame_interval_ns = util_mul_div64(1000000000ULL, d, n);
 }
 void eo_config_audio(uint32_t rate)
 {

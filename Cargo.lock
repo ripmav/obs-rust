@@ -596,6 +596,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-encoder-output"
+version = "0.1.0"
+dependencies = [
+ "obs-util",
+]
+
+[[package]]
 name = "obs-ffi"
 version = "0.1.0"
 dependencies = [

@@ -249,6 +249,37 @@ static void nap(void)
 	nanosleep(&ts, NULL);
 }
 
+/* emit/emit_ts: inject one packet through the real send_off_encoder_packet
+ * (for video a frame-timing record is queued first, as do_encode does) and
+ * hand back the packet as the encoder left it (dts_usec/sys_dts_usec set).
+ * The payload is the shared `serial`-filled buffer, as in the C runner. */
+static struct encoder_packet emit_packet(struct script_line *sl)
+{
+	script_need(sl, 5);
+	struct obs_encoder *e = get_enc(sl->argv[1]);
+	struct encoder_packet p = {0};
+	static uint8_t data[256];
+	static uint8_t serial;
+	p.type = e->info.type;
+	p.pts = strtoll(sl->argv[2], NULL, 0);
+	p.dts = strtoll(sl->argv[3], NULL, 0);
+	p.keyframe = atoi(sl->argv[4]) != 0;
+	p.size = sl->argc > 5 ? (size_t)atoi(sl->argv[5]) : 4;
+	p.timebase_num = sl->argc > 7 ? atoi(sl->argv[6]) : (e->info.type == OBS_ENCODER_VIDEO ? e->timebase_num : 1);
+	p.timebase_den = sl->argc > 7 ? atoi(sl->argv[7]) : e->timebase_den;
+	p.encoder = e;
+	if (e->info.type == OBS_ENCODER_VIDEO) {
+		/* do_encode() queues one timing record per submitted frame */
+		struct encoder_packet_time *t = da_push_back_new(e->encoder_packet_times);
+		t->pts = p.pts;
+		t->cts = 1;
+	}
+	memset(data, ++serial, sizeof(data));
+	p.data = data;
+	send_off_encoder_packet(e, true, true, &p);
+	return p;
+}
+
 /* Wait until every thread the reference started has reached a defined resting point. */
 static void settle(void)
 {
@@ -572,28 +603,43 @@ int main(int argc, char **argv)
 			eo_feed_audio((size_t)atoi(sl.argv[1]), strtoull(sl.argv[2], NULL, 0), (uint32_t)atoi(sl.argv[3]));
 		} else if (!strcmp(c, "emit")) {
 			/* emit ENC PTS DTS KF [SIZE [TBNUM TBDEN]] : inject one packet through send_off_encoder_packet */
-			script_need(&sl, 5);
+			emit_packet(&sl);
+		} else if (!strcmp(c, "emit_ts")) {
+			/* emit_ts ENC PTS DTS KF [SIZE [TBNUM TBDEN]] : like emit, then print the
+			   dts_usec/sys_dts_usec that send_off_encoder_packet left on the packet
+			   (P2-22.2: the R08 timestamp pair incl. the pause offset) */
+			struct encoder_packet p = emit_packet(&sl);
+			printf("emit_ts %s usec=%" PRId64 " sys_usec=%" PRId64 "\n", sl.argv[1], p.dts_usec, p.sys_dts_usec);
+		} else if (!strcmp(c, "pause")) {
+			/* pause OUT 0|1 : the real obs_output_pause (the output's pause path —
+			   P4-23's surface; traced here because pause_data is S-041's, P2-22.2) */
+			script_need(&sl, 3);
+			printf("pause %s %s -> %d\n", sl.argv[1], sl.argv[2],
+			       (int)obs_output_pause(get_out(sl.argv[1]), atoi(sl.argv[2]) != 0));
+		} else if (!strcmp(c, "pausestate")) {
+			/* pausestate ENC : the encoder's pause state (the fake input the output
+			   would supply is what pause/pausecheck/pausereset drive) */
+			script_need(&sl, 2);
 			struct obs_encoder *e = get_enc(sl.argv[1]);
-			struct encoder_packet p = {0};
-			static uint8_t data[256];
-			static uint8_t serial;
-			p.type = e->info.type;
-			p.pts = strtoll(sl.argv[2], NULL, 0);
-			p.dts = strtoll(sl.argv[3], NULL, 0);
-			p.keyframe = atoi(sl.argv[4]) != 0;
-			p.size = sl.argc > 5 ? (size_t)atoi(sl.argv[5]) : 4;
-			p.timebase_num = sl.argc > 7 ? atoi(sl.argv[6]) : (e->info.type == OBS_ENCODER_VIDEO ? e->timebase_num : 1);
-			p.timebase_den = sl.argc > 7 ? atoi(sl.argv[7]) : e->timebase_den;
-			p.encoder = e;
-			if (e->info.type == OBS_ENCODER_VIDEO) {
-				/* do_encode() queues one timing record per submitted frame */
-				struct encoder_packet_time *t = da_push_back_new(e->encoder_packet_times);
-				t->pts = p.pts;
-				t->cts = 1;
-			}
-			memset(data, ++serial, sizeof(data));
-			p.data = data;
-			send_off_encoder_packet(e, true, true, &p);
+			pthread_mutex_lock(&e->pause.mutex);
+			printf("pausestate %s paused=%d last_video_ts=%" PRIu64 " ts_start=%" PRIu64 " ts_end=%" PRIu64
+			       " ts_offset=%" PRIu64 "\n",
+			       sl.argv[1], os_atomic_load_bool(&e->paused), e->pause.last_video_ts, e->pause.ts_start,
+			       e->pause.ts_end, e->pause.ts_offset);
+			pthread_mutex_unlock(&e->pause.mutex);
+		} else if (!strcmp(c, "pausecheck")) {
+			/* pausecheck ENC TS : run the real video_pause_check on the encoder's
+			   pause state with the frame timestamp the raw connection would
+			   deliver (P2-22.2: the hold decision, R06(b)) */
+			script_need(&sl, 3);
+			struct obs_encoder *e = get_enc(sl.argv[1]);
+			bool ignore = video_pause_check(&e->pause, strtoull(sl.argv[2], NULL, 0));
+			printf("pausecheck %s ts=%s -> %d\n", sl.argv[1], sl.argv[2], (int)ignore);
+		} else if (!strcmp(c, "pausereset")) {
+			/* pausereset ENC : the real pause_reset (R05's first-callback side effect) */
+			script_need(&sl, 2);
+			pause_reset(&get_enc(sl.argv[1])->pause);
+			printf("pausereset %s done\n", sl.argv[1]);
 		} else if (!strcmp(c, "emit_fail")) {
 			script_need(&sl, 2);
 			struct encoder_packet p = {0};
