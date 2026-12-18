@@ -1,0 +1,16 @@
+[package]
+name = "obs-encoder-output"
+description = "S-041 encoder packet queue: the encoder_packet type, its timestamps and the packet path (Phase 2)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# S-041 P2-22: the packet data block is a bmalloc block ([long refs][payload],
+# S-041 §3.3) — the S-001 bmem port of `crates/obs-util` is the allocator
+# (bmalloc_raw/bfree_raw), matching the C's bmalloc/bfree. No other deps.
+obs-util = { path = "../obs-util" }

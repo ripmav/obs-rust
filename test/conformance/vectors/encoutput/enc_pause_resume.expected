@@ -1,0 +1,74 @@
+log debug encoder 'v' (v) created
+encoder v created tb=1/30
+log debug output 'vo' (vo) created
+output vo created flags=37 reconnect=20/2
+set_venc vo idx=0 -> video_slots=01 audio_slots=00
+plugin out vo start
+plugin enc v create
+log debug Maximum interleaver batch size for 'vo' calculated to be 2 packets
+signal vo activate
+signal vo start
+plugin out vo begin_data_capture -> 1
+signal vo starting
+start vo -> 1
+--- after start: pause_reset ran with the first callback (R05)
+pausestate v paused=0 last_video_ts=0 ts_start=0 ts_end=0 ts_offset=0
+--- packets before any pause: start_ts = 0 (no frames), so dts_usec =
+--- dts_us; the first received packet sets offset_usec = its dts_us
+plugin out vo pkt V0 pts=0 dts=0 usec=0 kf=1 size=4 tb=1/30 b0=01
+emit_ts v usec=0 sys_usec=0
+plugin out vo pkt V0 pts=1 dts=1 usec=33333 kf=0 size=4 tb=1/30 b0=02
+emit_ts v usec=33333 sys_usec=33333
+pausestate v paused=0 last_video_ts=0 ts_start=0 ts_end=0 ts_offset=0
+--- pause at clock 1100000000 (last_video_ts still 0): ts_start =
+--- ((1100000000 + 2*33333333)/33333333)*33333333 = 35*33333333
+signal vo pause
+log info output vo paused
+pause vo 1 -> 1
+pausestate v paused=1 last_video_ts=0 ts_start=1166666655 ts_end=0 ts_offset=0
+--- a frame before ts_start is delivered; a frame at/after it is held
+pausecheck v ts=1133333333 -> 0
+pausecheck v ts=1166666666 -> 1
+--- a packet emitted during the pause: ts_offset is still 0 (it
+--- accumulates at the unpause), so sys == dts
+plugin out vo pkt V0 pts=2 dts=2 usec=66666 kf=0 size=4 tb=1/30 b0=03
+emit_ts v usec=66666 sys_usec=66666
+--- unpause at clock 1166666666 (last_video_ts = 1166666666 from the
+--- held check): ts_end = 1166666666 + 2*33333333, ts_offset += ts_end - ts_start
+signal vo unpause
+log info output vo unpaused
+pause vo 0 -> 1
+pausestate v paused=0 last_video_ts=1166666666 ts_start=1166666655 ts_end=1233333332 ts_offset=66666677
+--- a packet after the unpause: sys_usec = dts_usec + ts_offset/1000
+plugin out vo pkt V0 pts=3 dts=3 usec=100000 kf=0 size=4 tb=1/30 b0=04
+emit_ts v usec=100000 sys_usec=166666
+--- a frame between ts_start and ts_end is still held …
+pausecheck v ts=1199999999 -> 1
+--- … the frame at ts_end is delivered and clears the pause
+pausecheck v ts=1233333332 -> 0
+pausestate v paused=0 last_video_ts=1233333332 ts_start=0 ts_end=0 ts_offset=66666677
+--- frames after the resume are delivered again
+pausecheck v ts=1266666665 -> 0
+--- a second pause/unpause cycle accumulates ts_offset further
+signal vo pause
+log info output vo paused
+pause vo 1 -> 1
+signal vo unpause
+log info output vo unpaused
+pause vo 0 -> 1
+pausestate v paused=0 last_video_ts=1266666665 ts_start=1333333331 ts_end=1366666664 ts_offset=100000010
+--- pause_reset clears everything (R05's first-callback side effect)
+pausereset v done
+pausestate v paused=0 last_video_ts=0 ts_start=0 ts_end=0 ts_offset=0
+--- after the reset: no offset shifts anymore
+plugin out vo pkt V0 pts=4 dts=4 usec=133333 kf=0 size=4 tb=1/30 b0=05
+emit_ts v usec=133333 sys_usec=133333
+signal vo stopping
+plugin out vo stop ts=1300000000
+log info Output 'vo': stopping
+log info Output 'vo': Total frames output: 5
+log info Output 'vo': Total drawn frames: 0
+signal vo stop code=0 last_error=-
+stop vo done
+plugin enc v destroy
+signal vo deactivate

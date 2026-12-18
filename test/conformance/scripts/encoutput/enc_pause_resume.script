@@ -1,0 +1,65 @@
+# P2-22.2 pause/resume trace (S-041 §5.1 R08; pause/unpause is explicitly
+# NOT specified — §1.2/§11 — so this vector is read from the C:
+# obs-encoder.c pause_reset/video_pause_check + obs-output.c
+# get_closest_v_ts/end_pause/obs_encoded_output_pause). The output's pause
+# request lands ts_start on the frame boundary closest to the clock
+# (get_closest_v_ts, anchored on last_video_ts); video_pause_check holds
+# frames with ts >= ts_start (and ts != ts_end) until a frame lands exactly
+# on ts_end (set by the unpause; end_pause accumulates ts_offset), which
+# clears the pause. Packets carry sys_dts_usec = dts_usec + ts_offset/1000
+# (emit_ts prints the pair; ts_offset accumulates at the UNPAUSE, so a
+# packet emitted mid-pause has sys == dts). pausestate/pausecheck/
+# pausereset inspect/drive the encoder-side state directly (the raw-frame
+# pipeline feeding video_pause_check is R06's — enc_flow_sync's scope).
+# Interval: 30 fps → util_mul_div64(1e9, 1, 30) = 33333333.
+video 30 1 1280 720
+venc v size=4
+out vo video,encoded,pause autobegin=1
+set_venc vo v
+clock 1000000000
+start vo
+echo --- after start: pause_reset ran with the first callback (R05)
+pausestate v
+echo --- packets before any pause: start_ts = 0 (no frames), so dts_usec =
+echo --- dts_us; the first received packet sets offset_usec = its dts_us
+emit_ts v 0 0 1
+emit_ts v 1 1 0
+pausestate v
+echo --- pause at clock 1100000000 (last_video_ts still 0): ts_start =
+echo --- ((1100000000 + 2*33333333)/33333333)*33333333 = 35*33333333
+clock 1100000000
+pause vo 1
+pausestate v
+echo --- a frame before ts_start is delivered; a frame at/after it is held
+pausecheck v 1133333333
+pausecheck v 1166666666
+echo --- a packet emitted during the pause: ts_offset is still 0 (it
+echo --- accumulates at the unpause), so sys == dts
+emit_ts v 2 2 0
+echo --- unpause at clock 1166666666 (last_video_ts = 1166666666 from the
+echo --- held check): ts_end = 1166666666 + 2*33333333, ts_offset += ts_end - ts_start
+clock 1166666666
+pause vo 0
+pausestate v
+echo --- a packet after the unpause: sys_usec = dts_usec + ts_offset/1000
+emit_ts v 3 3 0
+echo --- a frame between ts_start and ts_end is still held …
+pausecheck v 1199999999
+echo --- … the frame at ts_end is delivered and clears the pause
+clock 1233333332
+pausecheck v 1233333332
+pausestate v
+echo --- frames after the resume are delivered again
+pausecheck v 1266666665
+echo --- a second pause/unpause cycle accumulates ts_offset further
+clock 1266666665
+pause vo 1
+clock 1300000000
+pause vo 0
+pausestate v
+echo --- pause_reset clears everything (R05's first-callback side effect)
+pausereset v
+pausestate v
+echo --- after the reset: no offset shifts anymore
+emit_ts v 4 4 0
+stop vo

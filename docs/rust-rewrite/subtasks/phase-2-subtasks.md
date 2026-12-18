@@ -454,22 +454,23 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-22 Encoder packet queue
 
-- [ ] **P2-22.1 Packet type**
+- [x] **P2-22.1 Packet type**
   - Files: `libobs/obs-encoder.c` (2286), `libobs/obs-encoder.h` (365).
   - Steps: port the `encoder_packet` struct (S-041 §3.3 field list, refcount in the 8 bytes before `data`), `obs_encoder_packet_create_instance`, `obs_encoder_packet_ref/release` to `crates/obs-encoder-output` (S-041 target crate).
   - Spec: S-041 §3.3, §5.1.
   - Vectors: nal (`layout` command — offsets of `struct encoder_packet`), encoutput (33 scripts).
   - Done when: ABI layout test.
-- [ ] **P2-22.2 Timestamps**
+- [x] **P2-22.2 Timestamps**
   - Files: `libobs/obs-encoder.c` (2286).
   - Steps: port the `dts_usec` computation (`start_ts / 1000 + dts_us - offset_usec`) and `sys_dts_usec = dts_usec + pause.ts_offset / 1000` (S-041 §5.1 R08); port `pause_data` (`ts_start`/`ts_end`/`ts_offset`), `video_pause_check_internal`, `pause_reset` from the C.
   - Spec: S-041 §5.1 R08 (dts formula); §1.2/§11 — pause/unpause is explicitly **not** specified, port it by reading the C.
   - Note: `encoder->paused` is set by the output (P4-23) — fake input here.
   - Done when: pause/resume trace equal.
-- [ ] **P2-22.3 Queue tests**
+- [x] **P2-22.3 Queue tests**
   - Steps: queue traces for the packet path (keyframe gate, hold-back).
   - Vectors: encoutput `enc_packet_path`, `enc_hold_bframes`, `enc_flow_sync`.
   - Done when: traces equal the vectors.
+  - Note: delivered (branch `feat/p2-22-encoder-queue`). P2-22.1/.2 done-whens met (ABI layout test via nal `23-packet-layout` + `tests/packet_layout.rs`; pause/resume trace via `enc_pause_resume` + `tests/pause_vectors.rs`). P2-22.3: `enc_packet_path` + `enc_hold_bframes` replay byte-for-byte; **`enc_flow_sync` deferred to P4-22** (its trace needs the audio pipeline R07 + paired-encoder gating R06(a) + interleaver start-up offsets P2-24 — outside the packet-path scope). Follow-up: add nal/encoutput to `test/conformance/ci-areas.txt` (CI-config decision).
 
 ### P2-23 Output delay buffer
 

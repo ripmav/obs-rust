@@ -1,0 +1,6 @@
+# S-041 P2-22.1: the ABI layout of struct encoder_packet (obs-encoder.h,
+# S-041 §3.3) — sizeof + every field offset the rewrite must reproduce.
+# The refcount of the reference-counted packet data lives in the 8 bytes
+# (sizeof(long)) BEFORE `data` (bmalloc block: [long refs][payload]), so it
+# is outside the struct; the layout command prints the struct itself.
+layout
