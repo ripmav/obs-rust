@@ -506,6 +506,23 @@ int main(int argc, char **argv)
 			printf("%s %s -> ", a[1], a[2]);
 			pf(!strcmp(a[1], "mul_to_db") ? obs_mul_to_db(v) : obs_db_to_mul(v));
 			printf("\n");
+		} else if (!strcmp(cmd, "hash_mixes")) {
+			/* P2-13.5 golden: FNV-1a-64 over the active region of the mix
+			 * buffers (little-endian float bytes); the Rust replay hashes
+			 * the same bytes (tests/common/mod.rs). */
+			size_t channels = audio_output_get_channels(obs->audio.audio);
+			uint64_t h = 0xcbf29ce484222325ULL;
+			for (int m = 0; m < MAX_AUDIO_MIXES; m++)
+				for (size_t c = 0; c < channels; c++)
+					for (int i = 0; i < AUDIO_OUTPUT_FRAMES; i++) {
+						float v = mixbuf[m][c][i];
+						const uint8_t *b = (const uint8_t *)&v;
+						for (size_t k = 0; k < sizeof(v); k++) {
+							h ^= b[k];
+							h *= 0x100000001b1ULL;
+						}
+					}
+			printf("hashmix %016" PRIx64 "\n", h);
 		} else {
 			fprintf(stderr, "script: line %d: unknown command %s\n", sl.lineno, cmd);
 			return 2;

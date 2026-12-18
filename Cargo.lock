@@ -560,6 +560,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-audio-mix"
+version = "0.1.0"
+dependencies = [
+ "obs-media-io",
+]
+
+[[package]]
 name = "obs-bpm"
 version = "0.1.0"
 

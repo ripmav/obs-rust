@@ -16,6 +16,7 @@ members = [
     "crates/obs-hotkey-names",
     "crates/obs-signal",
     "crates/obs-media-io",
+    "crates/obs-audio-mix",
     "crates/obs-graphics",
     "crates/obs-core",
     "crates/obs-cplatform",
