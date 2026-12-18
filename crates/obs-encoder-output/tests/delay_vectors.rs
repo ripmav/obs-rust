@@ -8,8 +8,7 @@
 //! against the committed C-generated vectors
 //! (`test/conformance/vectors/encoutput/dl_*.expected`, generated from
 //! the pinned C toolchain driving the real `obs-output.c` +
-//! `obs-output-delay.c`) — the delay-observable lines **byte-for-byte**,
-//! in order.
+//! `obs-output-delay.c`) — **every** line, byte-for-byte, in order.
 //!
 //! Scope (the P2-23 done-whens):
 //!
@@ -34,17 +33,22 @@
 //!   pins the unchanged delay (2000000000, `active_delay` 2) + the
 //!   outage packets consumed-and-dropped (no delivery).
 //!
-//! The **interleaver** (P2-24) is behind the [`DelayHost::delay_callback`]
-//! seam: `dl_start`/`dl_stop_drop` deliver packets (the release rule is
-//! the delay buffer's — fully ported; what `interleave_packets` does
-//! with them — the send gating, `total_frames`, the interleaved list —
-//! is P2-24). The lines that depend on it are **excluded explicitly**
-//! (the committed vector's lines, verbatim — `EXCLUDED` below, with the
-//! reason); everything else compares byte-for-byte. The
-//! `dl_force_stop`/`dl_reconnect_*` scripts never deliver, so they
-//! replay in full. The unit tests (`src/delay.rs`) +
-//! `tests/delay_behavior.rs` pin the mechanics value-wise (the measured
-//! delay, Q-8/Q-9, PRESERVE growth) without the vector's object surface.
+//! The **interleaver** (P2-24, [`obs_encoder_output::interleave`]) is
+//! wired behind the [`DelayHost::delay_callback`] seam: the released
+//! packets route to the real interleaver, so the delivery lines
+//! (`plugin out … pkt`), the `total_frames` counter, the `state`
+//! line's interleaver fields (`queued`/`recv_*`/`hi_*`/`voff`/`aoff`/
+//! `batch`) and the `queue` line's interleaved list are all real —
+//! `dl_start`/`dl_stop_drop` replay **in full** now (the P2-23
+//! exclusions are gone: the V0 delivery, the post-delivery `state`
+//! lines, the `queue` line and the `Total frames output` line all
+//! compare byte-for-byte against the C oracle's output). The
+//! `dl_force_stop`/`dl_reconnect_*` scripts never deliver (the
+//! interleaver stays untouched — the `state`/`queue` lines carry the
+//! reset state, R40). The unit tests (`src/delay.rs`) +
+//! `tests/delay_behavior.rs` pin the delay mechanics value-wise (the
+//! measured delay, Q-8/Q-9, PRESERVE growth); the interleaver's own
+//! vectors (`il_*`) replay in `tests/interleave_vectors.rs`.
 
 mod common;
 
@@ -80,8 +84,8 @@ fn replay(name: &str) -> String {
             "info" => h.cmd_info(&a),
             other => panic!(
                 "{name}.script line {lineno}: command {other} is outside the \
-                 P2-23 delay replay scope (the interleaver / output object / \
-                 audio pipeline belong to P2-24/P4-22/P4-23 — see \
+                 delay replay scope (the output object / audio pipeline belong \
+                 to P4-22/P4-23 — see \
                  docs/tests/obs-encoder-output-delay_vectors.md)"
             ),
         }
@@ -90,85 +94,47 @@ fn replay(name: &str) -> String {
     h.output()
 }
 
-/// The done-when compare: the replay equals the committed vector minus
-/// the explicitly excluded lines (the interleaver-dependent content —
-/// P2-24), byte-for-byte and in order. The exclusions are the vector's
-/// own lines (verbatim — the compare catches any accidental divergence
-/// in everything else).
-fn compare(name: &str, excluded: &[&str]) {
+/// The done-when compare: the replay equals the committed C-generated
+/// vector **in full** — every line, byte-for-byte and in order (the
+/// interleaver is real now: P2-24's `interleave` module sits behind the
+/// `delay_callback` seam, so the delivery/state/queue/Total-frames lines
+/// compare too).
+fn compare(name: &str) {
     let actual = replay(name);
     let actual: Vec<&str> = actual.lines().collect();
     let full = DelayHarness::expected(name);
-    let expected: Vec<&str> = full
-        .iter()
-        .map(String::as_str)
-        .filter(|l| !excluded.contains(l))
-        .collect();
+    let expected: Vec<&str> = full.iter().map(String::as_str).collect();
     assert_eq!(
         actual, expected,
         "{name}: the replayed delay trace differs from the committed \
          C-generated vector"
     );
-    // The filter must not be vacuous.
     assert!(
         !expected.is_empty(),
-        "{name}: the filtered vector is empty — the filter or the vector changed"
+        "{name}: the vector is empty — the replay or the vector changed"
     );
-    // Every exclusion must actually appear in the vector (a stale
-    // exclusion list is caught here).
-    for ex in excluded {
-        assert!(
-            full.iter().any(|l| l == ex),
-            "{name}: the excluded line is not in the committed vector: {ex}"
-        );
-    }
 }
 
 /// P2-23.1 — `dl_start`: the release-rule boundaries (strictly greater;
 /// the START message releases one nanosecond past the delay), the queued
-/// packets releasing in order, R70's getters. Excluded: the
-/// interleaver-dependent lines (the V0 delivery + the two post-delivery
-/// `state` lines + the `queue` line — P2-24).
+/// packets releasing in order, R70's getters — **in full**, including the
+/// interleaver's lines (the V0 delivery at the equal-`dts_usec` tie-break,
+/// the post-delivery `state` lines + the interleaved `queue` list —
+/// P2-24's interleaver, now real).
 #[test]
 fn vector_dl_start() {
-    compare(
-        "dl_start",
-        &[
-            // The interleaver's send of the first video packet
-            // (interleave_packets → send_interleaved — P2-24).
-            "plugin out o pkt V0 pts=0 dts=0 usec=0 kf=1 size=4 tb=1/30 b0=02",
-            // The post-delivery state lines (queued/recv/hi fields —
-            // P2-24's interleaver state; the delay fields they carry are
-            // pinned by the pre-delivery state lines + the info line).
-            "state o active=1 data_active=1 delay_active=1 delay_capturing=1 reconnecting=0 stopping=0 stop_code=0 total_frames=1 delay_ns=2000000000 refs=0 queued=1 recv_v=10 recv_a=1 hi_a=0 hi_v0=0 voff=0 aoff=0 batch=5 retries=0 cur_ms=0",
-            "state o active=1 data_active=1 delay_active=1 delay_capturing=1 reconnecting=0 stopping=0 stop_code=0 total_frames=1 delay_ns=2000000000 refs=0 queued=3 recv_v=10 recv_a=1 hi_a=42666 hi_v0=0 voff=0 aoff=0 batch=5 retries=0 cur_ms=0",
-            // The interleaved list (P2-24).
-            "queue o n=3 delayq=1: A0@0 A0@21333 A0@42666",
-        ],
-    );
+    compare("dl_start");
 }
 
 /// P2-23.1 — `dl_stop_drop`: the delayed stop (Q-9: nothing happens at
 /// `stop` until a later packet arrives; the STOP releases with the stop
 /// request's timestamp 3500000000; the packets behind it are dropped by
-/// the end thread's cleanup — R73). Excluded: the V0 delivery + the
-/// delivery-dependent `Total frames output` line + the two final state
-/// lines (P2-24's interleaver state).
+/// the end thread's cleanup — R73) — **in full**, including the V0
+/// delivery + the `Total frames output: 1` line + the final state lines
+/// (P2-24's interleaver state, now real).
 #[test]
 fn vector_dl_stop_drop() {
-    compare(
-        "dl_stop_drop",
-        &[
-            "plugin out o pkt V0 pts=0 dts=0 usec=0 kf=1 size=4 tb=1/30 b0=02",
-            // total_frames is the interleaver's counter (send_interleaved
-            // — P2-24); the drawn-frames line (0) compares.
-            "log info Output 'o': Total frames output: 1",
-            // The final state lines (queued/recv/hi/total_frames —
-            // P2-24's interleaver state; delay_active/delay_ns/refs = 0
-            // are pinned by the info line + the unit tests).
-            "state o active=0 data_active=0 delay_active=0 delay_capturing=0 reconnecting=0 stopping=0 stop_code=0 total_frames=1 delay_ns=0 refs=0 queued=3 recv_v=10 recv_a=1 hi_a=42666 hi_v0=0 voff=0 aoff=0 batch=5 retries=0 cur_ms=0",
-        ],
-    );
+    compare("dl_stop_drop");
 }
 
 /// P2-23.1 — `dl_force_stop`: the force path in full (R74: the queue
@@ -177,17 +143,18 @@ fn vector_dl_stop_drop() {
 /// Q-7: 5 → 10). Byte-for-byte, no exclusions.
 #[test]
 fn vector_dl_force_stop() {
-    compare("dl_force_stop", &[]);
+    compare("dl_force_stop");
 }
 
 /// P2-23.2 — `dl_reconnect_preserve`: the PRESERVE path (R72/R75: the
 /// front entry not released while reconnecting, `active_delay_ns = now −
 /// front.ts` — 3999999999, `active_delay` 3; `delay_restart_refs` 1 → 0
 /// across the restart; `reconnect_success`; the buffer intact).
-/// Byte-for-byte, no exclusions (the script never delivers).
+/// Byte-for-byte, no exclusions (the script never delivers — the
+/// interleaver stays at the reset state, R40).
 #[test]
 fn vector_dl_reconnect_preserve() {
-    compare("dl_reconnect_preserve", &[]);
+    compare("dl_reconnect_preserve");
 }
 
 /// P2-23.2 — `dl_reconnect_nopreserve`: without PRESERVE the active
@@ -196,5 +163,5 @@ fn vector_dl_reconnect_preserve() {
 /// Byte-for-byte, no exclusions.
 #[test]
 fn vector_dl_reconnect_nopreserve() {
-    compare("dl_reconnect_nopreserve", &[]);
+    compare("dl_reconnect_nopreserve");
 }

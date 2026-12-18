@@ -76,11 +76,17 @@
 //! # Deliberately not ported here (with the owning surface)
 //!
 //! - the interleaver (`interleave_packets`, `send_interleaved`, pruning,
-//!   offsets, `calculate_batch_size`'s production home) — P2-24; the
-//!   stored real callback ([`DelayHost::delay_callback`] — the C's
-//!   `output->delay_callback`, `interleave_packets` for AV outputs /
-//!   `default_encoded_callback` otherwise) is a host method, so the delay
-//!   buffer hands released packets to the host's delivery sink;
+//!   offsets, `calculate_batch_size`'s production home) — landed as
+//!   [`crate::interleave`] (P2-24); the stored real callback
+//!   ([`DelayHost::delay_callback`] — the C's `output->delay_callback`,
+//!   `interleave_packets` for AV outputs / `default_encoded_callback`
+//!   otherwise) is a host method, so the delay buffer hands released
+//!   packets to the host's delivery sink (the conformance harness routes
+//!   them to the real [`crate::interleave::Interleaver`]); the
+//!   interleaver's output-side hooks are host methods too
+//!   ([`DelayHost::reset_packet_data`] — R40, and
+//!   [`DelayHost::total_frames`] / [`DelayHost::reset_total_frames`] —
+//!   the counter lives with the interleaver);
 //! - the encoder/output object lifetimes, media connections and the
 //!   signal-handler wiring — P4-23;
 //! - the reconnect **thread** semantics beyond the first attempt
@@ -423,11 +429,32 @@ pub trait DelayHost {
     /// floor(2L/interval_i)` per encoder, **no reset** (Q-7 — the size
     /// accumulates across `begin_data_capture`s) + the
     /// `log debug Maximum interleaver batch size for '<n>' calculated to
-    /// be <batch> packets` line). P2-24 owns the production interleaver
-    /// port; the begin path calls it at the C's point, and the
-    /// conformance fake core computes R50 (the vectors pin 5, then 10
-    /// after the restart — `dl_force_stop`).
+    /// be <batch> packets` line). The production formula lives in
+    /// [`crate::interleave::Interleaver::calculate_batch_size`] (P2-24);
+    /// the host delegates to it at the C's point (the vectors pin 5, then
+    /// 10 after the restart — `dl_force_stop`; 5, 10, 15 across three
+    /// starts — `il_batch_accumulates`).
     fn calculate_batch_size(&mut self);
+
+    /// C: `reset_packet_data` (obs-output.c:2462 — R40): the
+    /// interleaver's packet-state reset (the received flags, the offsets,
+    /// the highest timestamps, the frame-timing queues, the interleaved
+    /// queue freed). The production code lives in
+    /// [`crate::interleave::Interleaver::reset`] (P2-24); the host
+    /// delegates to it at the C's points (`hook_data_capture` +
+    /// `begin_delayed_capture`, under the `interleaved_mutex` — the port:
+    /// the single-threaded model).
+    fn reset_packet_data(&mut self);
+
+    /// C: `output->total_frames` (the `state` line + `log_frame_info`
+    /// readers). The counter lives with the interleaver (P2-24 —
+    /// `send_interleaved` increments it for video; the C's field hangs
+    /// off the output object, which P4-23 absorbs the two into).
+    fn total_frames(&self) -> u32;
+
+    /// C: `output->total_frames = 0` (obs-output.c:2770 — the top of
+    /// `obs_output_begin_data_capture`; NOT part of `reset_packet_data`).
+    fn reset_total_frames(&mut self);
 
     // ── the sinks ─────────────────────────────────────────────────────────
 
@@ -536,11 +563,6 @@ pub struct DelayOutput<H: DelayHost> {
     stopping_event_signalled: bool,
     /// C: `stop_code`.
     stop_code: i32,
-    /// C: `total_frames` (reset by `begin_data_capture`,
-    /// obs-output.c:2770; incremented per delivered video packet — the
-    /// interleaver's counter, P2-24; the harness's delivery sink models
-    /// it).
-    total_frames: u32,
     /// C: `starting_drawn_count` (obs-internal.h:1252).
     starting_drawn_count: u32,
     /// C: `starting_lagged_count` (obs-internal.h:1253).
@@ -596,7 +618,6 @@ impl<H: DelayHost> DelayOutput<H> {
             // but obs_output_create signals it right after (obs-output.c:221).
             stopping_event_signalled: true,
             stop_code: 0,
-            total_frames: 0,
             starting_drawn_count: 0,
             starting_lagged_count: 0,
             reconnecting: false,
@@ -899,18 +920,23 @@ impl<H: DelayHost> DelayOutput<H> {
     }
 
     /// C: `hook_data_capture` (obs-output.c:2488) — the encoded branch's
-    /// delay wiring: `active_delay_ns = delay_sec * 1e9`,
-    /// `delay_cur_flags = delay_flags`, store the real callback, arm
-    /// `process_delay` as the encoders' callback, `delay_active = true`,
-    /// the `log info` line; then start the audio + video encoders (the
-    /// C's order: audio first — no observable lines). The interleaver's
-    /// `reset_packet_data` is P2-24.
+    /// delay wiring: `reset_packet_data` under the interleaved mutex
+    /// (R40 — the interleaver's packet-state reset, P2-24), then
+    /// `active_delay_ns = delay_sec * 1e9`, `delay_cur_flags =
+    /// delay_flags`, store the real callback, arm `process_delay` as the
+    /// encoders' callback, `delay_active = true`, the `log info` line;
+    /// then start the audio + video encoders (the C's order: audio first
+    /// — no observable lines).
     fn hook_data_capture(&mut self) {
         let has_video = self.host.flag_video();
         let has_audio = self.host.flag_audio();
 
         if self.host.flag_encoded() {
-            // C: reset_packet_data — P2-24 (the interleaver stub).
+            // C: pthread_mutex_lock(&output->interleaved_mutex);
+            //    reset_packet_data(output);
+            //    pthread_mutex_unlock(&output->interleaved_mutex);
+            // (the port: the single-threaded model — no lock.)
+            self.host.reset_packet_data();
             if self.delay_sec != 0 {
                 self.active_delay_ns = u64::from(self.delay_sec) * 1_000_000_000;
                 self.delay_cur_flags = self.delay_flags;
@@ -950,7 +976,12 @@ impl<H: DelayHost> DelayOutput<H> {
         if self.delay_capturing {
             return false;
         }
-        // C: reset_packet_data under the interleaved mutex — P2-24.
+        // C: pthread_mutex_lock(&output->interleaved_mutex);
+        //    reset_packet_data(output);
+        //    os_atomic_set_bool(&output->delay_capturing, true);
+        //    pthread_mutex_unlock(&output->interleaved_mutex);
+        // (the port: the single-threaded model — no lock.)
+        self.host.reset_packet_data();
         self.delay_capturing = true;
 
         if self.reconnecting {
@@ -979,7 +1010,7 @@ impl<H: DelayHost> DelayOutput<H> {
             return false;
         }
 
-        self.total_frames = 0;
+        self.host.reset_total_frames();
         // C: reset_raw_output — raw branch, n/a.
         if !self.host.can_begin_media() {
             return false;
@@ -1498,7 +1529,7 @@ impl<H: DelayHost> DelayOutput<H> {
         let drawn = video_total.wrapping_sub(self.starting_drawn_count);
         let lagged = video_lagged.wrapping_sub(self.starting_lagged_count);
         let dropped = self.host.get_dropped_frames();
-        let total = self.total_frames;
+        let total = self.host.total_frames();
 
         // C: double percentage_lagged / percentage_dropped
         // (obs-output.c:435–440) — computed up front, guarded by drawn /
@@ -1585,7 +1616,9 @@ impl<H: DelayHost> DelayOutput<H> {
     // ── the state snapshot (the conformance state line) ───────────────────
 
     /// The delay + output state snapshot (the harness's `state` line —
-    /// the interleaver fields are the harness's own).
+    /// the interleaver fields come from the host's interleaver: `queued`/
+    /// `recv_*`/`hi_*`/`voff`/`aoff`/`batch` are the harness's own reads
+    /// of [`crate::interleave::Interleaver`], P2-24).
     #[must_use]
     pub fn state(&self) -> DelayOutputState {
         DelayOutputState {
@@ -1596,7 +1629,7 @@ impl<H: DelayHost> DelayOutput<H> {
             reconnecting: self.reconnecting,
             stopping: self.stopping(),
             stop_code: self.stop_code,
-            total_frames: self.total_frames,
+            total_frames: self.host.total_frames(),
             delay_ns: self.active_delay_ns,
             refs: self.delay_restart_refs,
             queue_len: self.queue.len(),
@@ -1609,6 +1642,20 @@ impl<H: DelayHost> DelayOutput<H> {
     #[must_use]
     pub fn queue_len(&self) -> usize {
         self.queue.len()
+    }
+
+    /// The host seam (inspection access for the conformance harness —
+    /// the interleaver lives behind it; P4-23 absorbs the output object
+    /// and the seam goes away with it).
+    #[must_use]
+    pub const fn host(&self) -> &H {
+        &self.host
+    }
+
+    /// As [`DelayOutput::host`], mutable (the harness routes the arriving
+    /// packets to the interleaver through it).
+    pub fn host_mut(&mut self) -> &mut H {
+        &mut self.host
     }
 }
 
@@ -1636,6 +1683,9 @@ mod tests {
         encoders_started: usize,
         encoders_stopped: usize,
         batch: usize,
+        /// C: `output->total_frames` — the interleaver's counter (P2-24;
+        /// the mini host stands in for the interleaver behind the seam).
+        total_frames: u32,
         // ── the log_frame_info / autobegin pins (bug-review fixes) ───────
         /// The fake core's `obs->video.total_frames` (0 in the dl scope).
         video_total: u32,
@@ -1743,6 +1793,17 @@ mod tests {
         }
         fn calculate_batch_size(&mut self) {
             self.batch += 5;
+        }
+        fn reset_packet_data(&mut self) {
+            // The mini host has no interleaver — the reset is a no-op
+            // (the production reset is pinned by interleave.rs's unit
+            // tests + the il_* vector replays).
+        }
+        fn total_frames(&self) -> u32 {
+            self.total_frames
+        }
+        fn reset_total_frames(&mut self) {
+            self.total_frames = 0;
         }
         fn signal(&mut self, sig: OutputSignal) {
             self.signals.push(sig);
@@ -2065,7 +2126,7 @@ mod tests {
         // end_data_capture_internal.
         out.host.video_total = 5;
         out.host.video_lagged = 2;
-        out.total_frames = 8;
+        out.host.total_frames = 8;
         out.end_data_capture();
 
         let msgs: Vec<&str> = out.host.logs.iter().map(|(_, m)| m.as_str()).collect();
