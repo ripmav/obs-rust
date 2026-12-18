@@ -41,6 +41,12 @@
 //!   libswresample is not available on this host or in CI).
 //! - [`audio_math`]: the `audio-math.h` static-inline dB helpers
 //!   `mul_to_db` / `db_to_mul` (P2-07.1, S-013 R10).
+//! - [`video_output`]: the `video-io.c` core — `video_output_open`, the
+//!   cache ring, the worker loop, the inputs (the `ScalerFactory` /
+//!   `LogSink` seams), the counters and the frame-rate-divisor children
+//!   (P2-09.1/.2/.3/.4/.5, S-044 R01–R62; Q-1/Q-4/Q-7/Q-10 reproduced,
+//!   D-1/D-2/D-3 moot by construction). The swscale-backed scaler is the
+//!   deferred P2-03.2 (the seam is the P2-03.1 `Scaler` trait).
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
@@ -64,3 +70,4 @@ pub mod hdr;
 pub mod matrices;
 pub mod resampler;
 pub mod scaler;
+pub mod video_output;

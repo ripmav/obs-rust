@@ -8,3 +8,9 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# P2-09: the loom model-check of the video-io input-list lock discipline
+# (tests/video_output_loom.rs — the P2-08 audio_output_loom.rs / P1-22.3
+# signal_loom.rs test-double pattern; the version is pinned in Cargo.lock).
+loom = "0.7.3"
