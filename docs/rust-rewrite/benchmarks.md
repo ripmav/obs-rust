@@ -10,6 +10,8 @@ Benchmark harness + C baseline for the Rust rewrite (subtask P0-17,
 - **Rust benches:** `crates/obs-math/benches/p017.rs` — criterion report
   (`cargo bench -p obs-math --bench p017`) + the same canonical JSON in
   `--gate` mode. The WP-35 SIMD benches (`benches/simd.rs`) are unchanged.
+  P2-04.4 adds `crates/obs-media-io/benches/p204_convert.rs` (the six
+  format converters — § P2-04.4 below).
 - **Committed baseline:** `test/ref-bench/baseline.json` (machine-readable)
   - the table below (human-readable). Keep both in sync when regenerating.
 - **Regression gate (P0-17.5):** `test/ref-bench/compare.py` — fails when a
@@ -141,6 +143,77 @@ LIBOBS=/path/to/obs-studio/libobs OUT=/tmp/ref-bench bash test/ref-bench/build.s
 cargo bench -p obs-audio-mix --bench p216_kernels -- --gate   # Rust side
 python3 test/ref-bench/compare.py test/ref-bench/baseline.json \
   --current /tmp/ref-bench.json --no-fail               # gate check (audio_kernels untracked)
+```
+
+## P2-04.4 format converters (six)
+
+The P2-04.4 bench: **all six** pure converters of
+`libobs/media-io/format-conversion.c` (the P2-04.1/.2 ports in
+`crates/obs-media-io/src/convert.rs`) vs the C baseline — five new
+workloads added to `test/ref-bench/ref-bench.c` (the `nv12_to_rgb` workload
+already measures the sixth, `decompress_nv12`) and mirrored by
+`crates/obs-media-io/benches/p204_convert.rs` (criterion + `--gate` JSON —
+the first benches in obs-media-io). One 1920×1080 frame per run, the
+`nv12_to_rgb` pattern; the buffers, deterministic gradient fills and
+arguments mirror the C harness exactly (keep them in sync).
+
+| bench (JSON key)        | workload (1080p frame)                                                                                                                                         | C fn (pinned)           | Rust fn           |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------- |
+| `compress_uyvx_to_i420` | UYVX → I420 (R30–R33; shared UYVX gradient input)                                                                                                              | `compress_uyvx_to_i420` | same name         |
+| `compress_uyvx_to_nv12` | UYVX → NV12 (R30–R34)                                                                                                                                          | `compress_uyvx_to_nv12` | same name         |
+| `convert_uyvx_to_i444`  | UYVX → I444 (R30/R31/R35, Q-3: U/V use the luma stride)                                                                                                        | `convert_uyvx_to_i444`  | same name         |
+| `decompress_420`        | I420 → packed 32-bit (R37, Q-1 `V U Y 0`)                                                                                                                      | `decompress_420`        | same name         |
+| `nv12_to_rgb`           | NV12 → packed 444 (R38, Q-1 `Y U V 0`) — the P0-17 workload                                                                                                    | `decompress_nv12`       | `decompress_nv12` |
+| `decompress_422`        | YUY2 → packed 32-bit (R39; the Q-4 linesize-as-pixel-count call shape, vector 25, `leading_lum = true`; one-row input slack the last row's over-read lands in) | `decompress_422`        | same name         |
+
+**Not baseline-tracked yet:** the six converter benches have no
+`test/ref-bench/baseline.json` entries (no x86_64 numbers exist for them —
+the P2-16 precedent: `compare.py` ignores current-side benches without
+baseline entries, so the CI gate is unaffected). The same-run `--ratio`
+report of the `benchmarks` CI job (added with P2-04.4) IS the done-when
+evidence; a CI re-baseline can adopt the workloads later (both sides),
+which is when the 2% regression threshold starts to see them.
+
+**The x86_64 done-when ("≥ C speed") is CI-verified, not local** — this
+host is aarch64 and the committed baseline is the CI x86_64 runner. The
+`benchmarks` job runs both sides on the same x86_64 runner and
+`compare.py --ratio` prints the same-run ratio table (ratio ≤ 1.0 = at
+least C speed); the job **reports, it does not fail on the ratio**. Note
+the Rust side is the **scalar** converter port — P2-04.3's `std::simd` port
+is still deferred — so the ratio may exceed 1.0 on x86_64 until P2-04.3
+lands; that is the report answering the question, not a gate failure.
+
+Local numbers (host aarch64 — Raspberry Pi 5, governor `performance`,
+30-run medians, one invocation pair; the same session showed up to ~40%
+run-to-run drift on the memory-bound converter workloads — these are
+sanity numbers, not criterion numbers):
+
+| bench                   | C ns/op | Rust ns/op | ratio Rust/C |
+| ----------------------- | :-----: | :--------: | :----------: |
+| `compress_uyvx_to_i420` | 2.915e6 |  5.677e6   |     1.95     |
+| `compress_uyvx_to_nv12` | 2.229e6 |  5.709e6   |     2.56     |
+| `convert_uyvx_to_i444`  | 3.557e6 |  6.438e6   |     1.81     |
+| `decompress_420`        | 2.084e6 |  3.993e6   |     1.92     |
+| `nv12_to_rgb`           | 2.154e6 |  3.996e6   |     1.86     |
+| `decompress_422`        | 1.090e6 |  4.348e6   |     3.99     |
+
+The scalar Rust port is ~1.8–4× the C baseline on this machine (C's
+compressors are SSE via simde→NEON here; the decoders are scalar C on both
+sides — the `decompress_422` gap is the port's per-word slice writes vs
+C's `uint32_t` pointer arithmetic). The x86_64 ratio (where the C decoders
+are plain scalar too, and the compressors are real SSE) is what the CI
+`--ratio` table reports.
+
+Reproduce:
+
+```sh
+LIBOBS=/path/to/obs-studio/libobs OUT=/tmp/ref-bench bash test/ref-bench/build.sh
+/tmp/ref-bench --runs 30 > /tmp/ref-bench.json                     # C side (all nine)
+cargo bench -p obs-media-io --bench p204_convert -- --gate > /tmp/rust-gate-media.json
+cargo bench -p obs-math --bench p017 -- --gate > /tmp/rust-gate.json
+python3 test/ref-bench/compare.py test/ref-bench/baseline.json \
+  --current /tmp/ref-bench.json --current /tmp/rust-gate.json \
+  --current /tmp/rust-gate-media.json --ratio   # gate + the done-when ratio table
 ```
 
 ## Machine spec
