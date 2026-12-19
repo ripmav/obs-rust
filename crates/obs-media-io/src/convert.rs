@@ -1,4 +1,4 @@
-//! Pixel-format converters (P2-04.1 / P2-04.2).
+//! Pixel-format converters (P2-04.1 / P2-04.2 / P2-04.3).
 //!
 //! Ported from the pinned OBS 33.0.1 checkout:
 //! `libobs/media-io/format-conversion.c` + `format-conversion.h`
@@ -12,12 +12,45 @@
 //! - planar → packed 32-bit: [`decompress_420`] (R37),
 //!   [`decompress_nv12`] (R38), [`decompress_422`] (R39, lead/trail).
 //!
-//! The C reference is **SSE-only** (`sse-intrin.h`, no scalar path); this is
-//! the per-pixel *logic* port — byte-exact vs the committed C output for the
-//! conformance vectors (`mediaconv` scripts 11/13/14 compress, 20/21/23/24/25
-//! decompress; the unit tests below replay them). The 4-pixel-group SIMD
-//! port with the full D-2 contract (aligned loads, group overruns) is
-//! P2-04.3; the benchmark gate is P2-04.4.
+//! The C reference is **SSE-only** (`sse-intrin.h`, no scalar path). P2-04.1/.2
+//! ported the per-pixel *logic*; P2-04.3 (D-40 option b) restructures the hot
+//! loops into **4-pixel-group SIMD** form on the admitted `wide` crate
+//! (ADR 0005 admitted-deps log): one `u8x16` per 16-byte group, byte
+//! `shuffle_zeroing` for the UYVX demux / UV interleave (pshufb on SSSE3+,
+//! `vqtbl1q` on NEON, exact scalar fallback elsewhere) and `u16x8` arithmetic
+//! for the truncating 2x2 chroma average. The group ops are byte-identical to
+//! the C by construction: every C saturation step (`packs_epi32` /
+//! `packus_epi16`) is a no-op on the 0..=255 value ranges that reach it, and
+//! the chroma sums (≤ 1020) never leave the `u16` lanes — so the shuffles +
+//! adds reproduce the SSE result bit for bit (the committed vectors pin this:
+//! `mediaconv` scripts 10/11/12/13/14 compress, 20/21/22/23/24/25 decompress;
+//! the unit tests below replay all eleven).
+//!
+//! # D-2 contract (S-013 §8) — what this port guarantees
+//!
+//! The C reference uses aligned 16-byte loads (`_mm_load_si128`) and processes
+//! full 4-pixel groups unconditionally, so it **faults on unaligned inputs**
+//! and **overruns the output rows when `out_linesize[0]` is not a multiple of
+//! 4** (and reads past the input row on the trailing partial group). This
+//! port:
+//!
+//! - accepts **any alignment** (plain slice indexing + `From<&[u8]>` loads —
+//!   no alignment notion anywhere);
+//! - **never writes outside `[0, rows * ols)`** of the planes it is given
+//!   (bounds-checked indexing; calls outside the contract panic instead of
+//!   corrupting memory);
+//! - processes only `ols0` pixels when `ols0 % 4 != 0`: full 4-pixel SIMD
+//!   groups while `x + 4 <= width`, then a clipped scalar tail (the only
+//!   behaviour that cannot corrupt memory). The scalar port already diverged
+//!   from C here out-of-contract (clipped trailing groups, skipped incomplete
+//!   chroma pairs) — the SIMD port keeps exactly that behaviour;
+//! - keeps the **32-bit wrap** of the offsets the C computes in `u32`
+//!   (`y * in_linesize`, `x * 4`, `y * 2 * out_linesize`, ... — S-013 §2:
+//!   products the reference computes in 32 bits wrap modulo 2^32 and a
+//!   conforming implementation MUST NOT widen them): every such product uses
+//!   `wrapping_*` per S-013 §9 (overflow checks off in release; the wrap is
+//!   the semantics, not an accident). In-contract the values are plane
+//!   offsets far below 2^32, so the wrap never triggers there.
 //!
 //! Pitfalls pinned here:
 //!
@@ -44,17 +77,7 @@
 //!   `start_y / 2 .. end_y / 2` with integer division — odd `start_y` rounds
 //!   down, odd `end_y` drops the last incomplete pair (vector `21`). The
 //!   compressors pair rows `y, y+1` for `y = start_y, start_y+2, ... < end_y`
-//!   (even values are the contract; see D-2 below).
-//! - **D-2 (defect):** the C uses aligned 16-byte loads and processes groups
-//!   of 4 pixels, so it faults on unaligned inputs and overruns the output
-//!   rows when `out_linesize[0]` is not a multiple of 4. This port accepts
-//!   any alignment (plain slice indexing) and **never writes outside the
-//!   given plane slices**: when the processed width is not a multiple of 4
-//!   the trailing partial group is clipped to the real pixels (the only
-//!   behaviour that cannot corrupt memory, per S-013 §8). Calls outside the
-//!   contract (planes too small for the addressed rows, input rows too short)
-//!   panic on the bounds-checked indexing instead of corrupting memory; the
-//!   full D-2 contract (C-ABI wrapper, group semantics) lands with P2-04.3.
+//!   (even values are the contract; see D-2 above).
 //!
 //! The functions take plain slices (no alignment or NULL-plane notions); a
 //! [`VideoFrame`](crate::frame::VideoFrame) caller passes
@@ -63,6 +86,9 @@
 //! [`video_frame_get_plane_heights`](crate::frame::video_frame_get_plane_heights)
 //! (P2-03.3 helpers). All functions are reentrant on disjoint buffers (S-013
 //! §7).
+
+use wide::bytemuck;
+use wide::{u8x16, u16x8};
 
 /// Processes one UYVX row pair per loop iteration; the three compress/convert
 /// variants share the loop shape (S-013 §6 pseudocode), differing only in what
@@ -75,10 +101,265 @@ enum Kind {
 }
 
 /// Reads one UYVX pixel's byte `i` (0 = U, 1 = Y, 2 = V, 3 = X — never read)
-/// of column `c` in the input row starting at byte `row`.
+/// of column `c` in the input row starting at byte `row`. Scalar-tail only —
+/// the SIMD groups read through `u8x16` loads.
 #[inline]
 fn uyvx(input: &[u8], row: usize, c: usize, i: usize) -> u8 {
     input[row + c * 4 + i]
+}
+
+// ------------------------------------------------------------- SIMD constants
+//
+// Byte-permutation index vectors for `u8x16::shuffle_zeroing` (out-of-range
+// indices yield zero, deterministically) and the 16-bit lane swap for the
+// chroma pair sums. Every constant below is the exact byte layout the C SSE
+// sequence produces (traced against the committed vectors — see the module
+// docs); the shuffles replace C's `_mm_shuffle_epi32` / `_mm_shufflelo_epi16`
+// / `packs` / `packus` chains, whose saturations are no-ops on these ranges.
+
+/// Luma bytes (byte 1 of each pixel) of a UYVX group -> lanes 0..3.
+const Y_BYTES: [u8; 16] = [1, 5, 9, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// I444 U bytes (byte 0) -> lanes 0..3.
+const U_BYTES: [u8; 16] = [0, 4, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// I444 V bytes (byte 2) -> lanes 0..3.
+const V_BYTES: [u8; 16] = [2, 6, 10, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// C's `uv_mask` (`_mm_set1_epi16(0x00FF)`): keeps bytes 0 (U) and 2 (V) of
+/// each pixel, zeroes Y and X.
+const UV_MASK: [u8; 16] = [
+    0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00,
+];
+/// C's `_mm_shuffle_epi32(add_val, _MM_SHUFFLE(2, 3, 0, 1))` — the 32-bit
+/// dword swap D0<->D1, D2<->D3 — expressed as `u16x8` 16-bit lane indices:
+/// the horizontal pair-sum step of the chroma average (U pairs with U, V
+/// with V).
+const SWAP_ADJ16: [u16; 8] = [2, 3, 0, 1, 6, 7, 4, 5];
+/// I420 chroma store order: the averaged bytes are `[u01, 0, v01, 0, u01,
+/// 0, v01, 0, u23, 0, v23, 0, u23, 0, v23, 0]` (the pair sums occupy lanes
+/// 0-3 and 4-7 — C's `pack_ch_2plane` dword chain duplicates them); build
+/// C's dword0 `[u01, u23, v01, v23]` (two u16 stores: U plane, then V plane).
+const I420_CHROMA: [u8; 16] = [0, 8, 2, 10, 0, 8, 2, 10, 0, 8, 2, 10, 0, 8, 2, 10];
+/// NV12 chroma store order: from the same averaged bytes build C's
+/// `pack_ch_1plane` dword0 `[u01, v01, u23, v23]` (interleaved U V).
+const NV12_CHROMA: [u8; 16] = [0, 2, 8, 10, 0, 2, 8, 10, 0, 2, 8, 10, 0, 2, 8, 10];
+/// Decoder word build, `decompress_420` (Q-1 `V U Y 0`): from the chroma-pair
+/// bytes `[V0, U0, V1, U1, 0, ...]` spread each sample's two chroma bytes
+/// over the two pixels it covers — `[V0, U0, 0, 0, V0, U0, 0, 0, V1, U1, 0,
+/// 0, V1, U1, 0, 0]` (index 4 = the zero padding lane).
+const UV_PAIR_420: [u8; 16] = [0, 1, 4, 4, 0, 1, 4, 4, 2, 3, 4, 4, 2, 3, 4, 4];
+/// Decoder word build, `decompress_420` (Q-1 `V U Y 0`): interleave the four
+/// luma bytes of the pixel pair over the word's byte 2 — `[0, 0, Y0, 0,
+/// 0, 0, Y1, 0, 0, 0, Y2, 0, 0, 0, Y3, 0]` (index 4 = the zero padding lane).
+const Y_INTERLEAVE_420: [u8; 16] = [4, 4, 0, 4, 4, 4, 1, 4, 4, 4, 2, 4, 4, 4, 3, 4];
+/// Decoder word build, `decompress_nv12` (Q-1 `Y U V 0`): the interleaved UV
+/// bytes `[U0, V0, U1, V1, 0, ...]` go to bytes 1-2 of each word — `[0, U0,
+/// V0, 0, 0, U0, V0, 0, 0, U1, V1, 0, 0, U1, V1, 0]`.
+const UV_PAIR_NV12: [u8; 16] = [4, 0, 1, 4, 4, 0, 1, 4, 4, 2, 3, 4, 4, 2, 3, 4];
+/// Decoder word build, `decompress_nv12` (Q-1 `Y U V 0`): the luma bytes go
+/// to byte 0 of each word — `[Y0, 0, 0, 0, Y1, 0, 0, 0, Y2, 0, 0, 0, Y3, 0,
+/// 0, 0]`.
+const Y_INTERLEAVE_NV12: [u8; 16] = [0, 4, 4, 4, 1, 4, 4, 4, 2, 4, 4, 4, 3, 4, 4, 4];
+/// [`decompress_422`] `leading_lum = true` (YUY2 / YVYU): per input word
+/// `[b0 b1 b2 b3]` write `[b0 b1 b2 b3] [b2 b1 b2 b3]` (R39).
+const LEAD_422: [u8; 16] = [0, 1, 2, 3, 2, 1, 2, 3, 4, 5, 6, 7, 6, 5, 6, 7];
+/// [`decompress_422`] `leading_lum = false` (UYVY): per input word
+/// `[b0 b1 b2 b3]` write `[b0 b1 b2 b3] [b0 b3 b2 b3]` (R39).
+const TRAIL_422: [u8; 16] = [0, 1, 2, 3, 0, 3, 2, 3, 4, 5, 6, 7, 4, 7, 6, 7];
+
+/// Bitcast `u8x16` -> `u16x8` (same 16 bytes; used to run the chroma
+/// average in 16-bit lanes after the `UV_MASK` zero-extension).
+#[inline]
+fn as_u16x8(v: u8x16) -> u16x8 {
+    let a: [u8; 16] = v.to_array();
+    u16x8::from_array(bytemuck::cast::<[u8; 16], [u16; 8]>(a))
+}
+
+/// Bitcast `u16x8` -> `u8x16` (the reverse of [`as_u16x8`]).
+#[inline]
+fn as_u8x16(v: u16x8) -> u8x16 {
+    let a: [u16; 8] = v.to_array();
+    u8x16::from_array(bytemuck::cast::<[u16; 8], [u8; 16]>(a))
+}
+
+/// R32: the truncating 2x2 chroma average of one 4-pixel group, both rows.
+///
+/// Mirrors C's `pack_ch_*` chain (`uv_mask` AND -> 16-bit lane add ->
+/// dword-swap add -> `srai 2`): the masked rows give `u16` lanes
+/// `[U0, V0, U1, V1, U2, V2, U3, V3]` (≤ 255 each), the lane add keeps
+/// `[U0+U0', V0+V0', ...]` ≤ 510, the dword swap + add makes the 2x2 sums
+/// `[u01, v01, u01, v01, u23, v23, u23, v23]` ≤ 1020 (the pair sums occupy
+/// lanes 0-3 and 4-7 — C's chain duplicates them the same way) — all inside
+/// the `u16` lanes — and `>> 2` truncates. Result: the averaged bytes as
+/// `u8x16`, 16-bit lanes `[u01, v01, u01, v01, u23, v23, u23, v23]` (bytes
+/// `[u01, 0, v01, 0, u01, 0, v01, 0, u23, 0, v23, 0, ...]` — the store
+/// orders below pick them up).
+#[inline]
+fn chroma_avg(l0: u8x16, l1: u8x16) -> u8x16 {
+    let mask = u8x16::from_array(UV_MASK);
+    let sum = as_u16x8(l0 & mask) + as_u16x8(l1 & mask);
+    let pair = sum + sum.shuffle_zeroing(u16x8::from_array(SWAP_ADJ16));
+    as_u8x16(pair.unbounded_shr_scalar(2))
+}
+
+/// One 4-pixel group of one row pair: the SIMD body of the three
+/// compress/convert converters (R31 luma, R35 I444 U/V, R32/R33/R34 chroma).
+///
+/// `row0` / `row1` are the byte offsets of the group's 16 bytes in the two
+/// input rows; `lum_pos0` / `lum_pos1` the luma-plane write positions of the
+/// two rows; `chroma_pos` the I420/NV12 chroma write position (unused for
+/// I444). All positions were computed by the caller with the C's 32-bit
+/// wrapping arithmetic; the writes below are bounds-checked (D-2: an
+/// out-of-contract position panics instead of corrupting memory).
+#[allow(clippy::too_many_arguments)]
+fn compress_simd_group(
+    kind: Kind,
+    input: &[u8],
+    row0: usize,
+    row1: usize,
+    y_plane: &mut [u8],
+    c1_plane: &mut [u8],
+    c2_plane: Option<&mut [u8]>,
+    lum_pos0: usize,
+    lum_pos1: usize,
+    chroma_pos: usize,
+) {
+    // D-2: unaligned loads are fine (the C faults here — `_mm_load_si128`).
+    let l0 = u8x16::from(&input[row0..row0 + 16]);
+    let l1 = u8x16::from(&input[row1..row1 + 16]);
+
+    // R31 luma: byte 1 of each pixel. C's `pack_shift` (mask + byte shift +
+    // `packs`/`packus`) extracts exactly these bytes — its saturations are
+    // no-ops on 0..=255 — so the shuffle reproduces it byte for byte.
+    let y0 = l0.shuffle_zeroing(u8x16::from_array(Y_BYTES)).to_array();
+    let y1 = l1.shuffle_zeroing(u8x16::from_array(Y_BYTES)).to_array();
+    y_plane[lum_pos0..lum_pos0 + 4].copy_from_slice(&y0[..4]);
+    y_plane[lum_pos1..lum_pos1 + 4].copy_from_slice(&y1[..4]);
+
+    match kind {
+        Kind::I444 => {
+            // R35 / Q-3: U = byte 0, V = byte 2, written with the LUMA
+            // stride (C's `pack_val` / `pack_shift` with the 0xFF / 0xFF0000
+            // masks — same no-op-saturation argument as the luma).
+            let u_plane = c1_plane;
+            let v_plane = c2_plane.expect("i444 needs three planes");
+            let u0 = l0.shuffle_zeroing(u8x16::from_array(U_BYTES)).to_array();
+            let u1 = l1.shuffle_zeroing(u8x16::from_array(U_BYTES)).to_array();
+            let v0 = l0.shuffle_zeroing(u8x16::from_array(V_BYTES)).to_array();
+            let v1 = l1.shuffle_zeroing(u8x16::from_array(V_BYTES)).to_array();
+            u_plane[lum_pos0..lum_pos0 + 4].copy_from_slice(&u0[..4]);
+            u_plane[lum_pos1..lum_pos1 + 4].copy_from_slice(&u1[..4]);
+            v_plane[lum_pos0..lum_pos0 + 4].copy_from_slice(&v0[..4]);
+            v_plane[lum_pos1..lum_pos1 + 4].copy_from_slice(&v1[..4]);
+        }
+        Kind::I420 | Kind::Nv12 => {
+            let avg = chroma_avg(l0, l1);
+            match kind {
+                Kind::I420 => {
+                    // R33: planar — C's `pack_ch_2plane` dword0
+                    // `[u01, u23, v01, v23]`, split into the two u16 stores.
+                    let w = avg
+                        .shuffle_zeroing(u8x16::from_array(I420_CHROMA))
+                        .to_array();
+                    let u_plane = c1_plane;
+                    let v_plane = c2_plane.expect("i420 needs three planes");
+                    u_plane[chroma_pos..chroma_pos + 2].copy_from_slice(&w[..2]);
+                    v_plane[chroma_pos..chroma_pos + 2].copy_from_slice(&w[2..4]);
+                }
+                Kind::Nv12 => {
+                    // R34: interleaved — C's `pack_ch_1plane` dword0
+                    // `[u01, v01, u23, v23]` at `chroma_pos`.
+                    let w = avg
+                        .shuffle_zeroing(u8x16::from_array(NV12_CHROMA))
+                        .to_array();
+                    c1_plane[chroma_pos..chroma_pos + 4].copy_from_slice(&w[..4]);
+                }
+                Kind::I444 => unreachable!(),
+            }
+        }
+    }
+}
+
+/// The D-2 scalar tail of one row pair: the trailing partial group
+/// (`width % 4 != 0` pixels). C processes a full group here — reading past
+/// the input row and overrunning the output rows; this port clips to the
+/// processed width and skips incomplete chroma pairs (the P2-04.1/.2
+/// behaviour, kept byte-identical so the SIMD groups and the tail agree).
+///
+/// `row0` / `row1` are the INPUT row starts, `lum_pos0` / `lum_pos1` the LUMA
+/// row starts, `chroma_row` the chroma row start; `x` the group's first
+/// column and `width` the processed width. The writes index by the absolute
+/// column (`uyvx` adds `c * 4` for the input).
+#[allow(clippy::too_many_arguments)]
+fn compress_tail(
+    kind: Kind,
+    input: &[u8],
+    row0: usize,
+    row1: usize,
+    x: u32,
+    width: u32,
+    y_plane: &mut [u8],
+    c1_plane: &mut [u8],
+    mut c2_plane: Option<&mut [u8]>,
+    lum_pos0: usize,
+    lum_pos1: usize,
+    chroma_row: usize,
+) {
+    // R31 luma (+ R35 I444 U/V): clip to the processed width.
+    for (r, row) in [(lum_pos0, row0), (lum_pos1, row1)] {
+        for j in 0..4u32 {
+            let c = x.wrapping_add(j);
+            if c >= width {
+                // D-2: C would process the full 4-pixel group here (overrunning
+                // rows whose width is not a multiple of 4); clip instead.
+                break;
+            }
+            let c = c as usize;
+            y_plane[r + c] = uyvx(input, row, c, 1);
+            if matches!(kind, Kind::I444) {
+                let v_plane = c2_plane.as_mut().expect("i444 needs three planes");
+                c1_plane[r + c] = uyvx(input, row, c, 0);
+                v_plane[r + c] = uyvx(input, row, c, 2);
+            }
+        }
+    }
+    if !matches!(kind, Kind::I444) {
+        // R32: 2x2 chroma average, truncating >> 2 (never rounded). Each group
+        // of 4 pixels holds two column pairs.
+        for k in 0..2u32 {
+            let c = x.wrapping_add(2 * k);
+            if c >= width || c + 1 >= width {
+                // D-2: the second column of the pair does not exist (width not
+                // a multiple of 4) — C reads past the row here; skip the
+                // sample instead.
+                break;
+            }
+            let c = c as usize;
+            let u = (uyvx(input, row0, c, 0) as u32
+                + uyvx(input, row0, c + 1, 0) as u32
+                + uyvx(input, row1, c, 0) as u32
+                + uyvx(input, row1, c + 1, 0) as u32)
+                >> 2;
+            let v = (uyvx(input, row0, c, 2) as u32
+                + uyvx(input, row0, c + 1, 2) as u32
+                + uyvx(input, row1, c, 2) as u32
+                + uyvx(input, row1, c + 1, 2) as u32)
+                >> 2;
+            match kind {
+                // R33: planar — one sample per column pair.
+                Kind::I420 => {
+                    let k = (x / 2 + k) as usize;
+                    c1_plane[chroma_row + k] = u as u8;
+                    c2_plane.as_mut().expect("i420 needs three planes")[chroma_row + k] = v as u8;
+                }
+                // R34: NV12 — interleaved U V at byte 2k of the group.
+                Kind::Nv12 => {
+                    let pos = chroma_row + x as usize + 2 * k as usize;
+                    c1_plane[pos] = u as u8;
+                    c1_plane[pos + 1] = v as u8;
+                }
+                Kind::I444 => unreachable!(),
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)] // mirrors the C signature (planes + strides)
@@ -96,82 +377,69 @@ fn compress(
     // R30 / Q-5: the input stride is in bytes, the luma output stride in
     // pixels; the processed width is their minimum.
     let width = in_linesize.min(out_linesize[0]);
-    let ols0 = out_linesize[0] as usize;
-    let ols1 = out_linesize[1] as usize;
+    let ols0 = out_linesize[0];
+    let ols1 = out_linesize[1];
     let mut y = start_y;
     while y < end_y {
-        // R36: rows y and y+1 (the loop pairs luma rows two at a time; the
-        // chroma row index is y/2).
-        let row0 = y as usize * in_linesize as usize;
-        let row1 = row0 + in_linesize as usize;
-        let lum0 = y as usize * ols0;
-        let lum1 = lum0 + ols0;
-        let chroma_row = (y / 2) as usize * ols1;
+        // Offsets the C computes in u32 (S-013 §2: they wrap modulo 2^32 and
+        // MUST NOT be widened — S-013 §9: `wrapping_*`); in-contract they are
+        // plane offsets far below 2^32.
+        let y_pos = y.wrapping_mul(in_linesize);
+        let chroma_y_pos = (y / 2).wrapping_mul(ols1);
+        let lum_y_pos = y.wrapping_mul(ols0);
         let mut x = 0u32;
-        while x < width {
-            // R31: luma is a plain copy of byte 1 (and, for I444, R35: U =
-            // byte 0, V = byte 2 — written with the LUMA stride, Q-3).
-            for (r, row) in [(lum0, row0), (lum1, row1)] {
-                for j in 0..4 {
-                    let c = x + j;
-                    if c >= width {
-                        // D-2: C would process the full 4-pixel group here
-                        // (overrunning rows whose width is not a multiple of
-                        // 4); this port clips to the processed width.
-                        break;
-                    }
-                    let c = c as usize;
-                    y_plane[r + c] = uyvx(input, row, c, 1);
-                    if matches!(kind, Kind::I444) {
-                        let v_plane = c2_plane.as_mut().expect("i444 needs three planes");
-                        c1_plane[r + c] = uyvx(input, row, c, 0);
-                        v_plane[r + c] = uyvx(input, row, c, 2);
-                    }
-                }
-            }
-            if !matches!(kind, Kind::I444) {
-                // R32: 2x2 chroma average, truncating >> 2 (never rounded).
-                // Each group of 4 pixels holds two column pairs.
-                for k in 0..2u32 {
-                    let c = x + 2 * k;
-                    if c + 1 >= width {
-                        // D-2: the second column of the pair does not exist
-                        // (width not a multiple of 4) — C reads past the row
-                        // here; this port skips the sample instead.
-                        break;
-                    }
-                    let c = c as usize;
-                    let u = (uyvx(input, row0, c, 0) as u32
-                        + uyvx(input, row0, c + 1, 0) as u32
-                        + uyvx(input, row1, c, 0) as u32
-                        + uyvx(input, row1, c + 1, 0) as u32)
-                        >> 2;
-                    let v = (uyvx(input, row0, c, 2) as u32
-                        + uyvx(input, row0, c + 1, 2) as u32
-                        + uyvx(input, row1, c, 2) as u32
-                        + uyvx(input, row1, c + 1, 2) as u32)
-                        >> 2;
-                    match kind {
-                        // R33: planar — one sample per column pair.
-                        Kind::I420 => {
-                            let k = (x / 2 + k) as usize;
-                            c1_plane[chroma_row + k] = u as u8;
-                            c2_plane.as_mut().expect("i420 needs three planes")[chroma_row + k] =
-                                v as u8;
-                        }
-                        // R34: NV12 — interleaved U V at byte 2k of the group.
-                        Kind::Nv12 => {
-                            let pos = chroma_row + x as usize + 2 * k as usize;
-                            c1_plane[pos] = u as u8;
-                            c1_plane[pos + 1] = v as u8;
-                        }
-                        Kind::I444 => unreachable!(),
-                    }
-                }
-            }
-            x += 4;
+        // 4-pixel SIMD groups while the whole group fits the processed width
+        // (D-2: the C loops `x += 4` unconditionally and overruns; this port
+        // stops at the last full group).
+        while width.wrapping_sub(x) >= 4 {
+            let row0 = y_pos.wrapping_add(x.wrapping_mul(4)) as usize;
+            let row1 = row0 + in_linesize as usize; // C: img + in_linesize
+            let lum_pos0 = lum_y_pos.wrapping_add(x) as usize;
+            let lum_pos1 = lum_pos0 + ols0 as usize;
+            let chroma_pos = match kind {
+                Kind::I420 => chroma_y_pos.wrapping_add(x / 2) as usize,
+                Kind::Nv12 => chroma_y_pos.wrapping_add(x) as usize,
+                Kind::I444 => 0,
+            };
+            compress_simd_group(
+                kind,
+                input,
+                row0,
+                row1,
+                y_plane,
+                c1_plane,
+                c2_plane.as_deref_mut(),
+                lum_pos0,
+                lum_pos1,
+                chroma_pos,
+            );
+            x = x.wrapping_add(4);
         }
-        y += 2;
+        // D-2 tail: `width % 4 != 0` — the clipped scalar path. The tail
+        // helpers take the ROW starts (input rows, luma rows) and the
+        // absolute column — `uyvx` and the tail writes add `c * 4` / `c`
+        // themselves (the P2-04.1/.2 convention).
+        if x < width {
+            let row0 = y_pos as usize;
+            let row1 = row0 + in_linesize as usize;
+            let lum_pos0 = lum_y_pos as usize;
+            let lum_pos1 = lum_pos0 + ols0 as usize;
+            compress_tail(
+                kind,
+                input,
+                row0,
+                row1,
+                x,
+                width,
+                y_plane,
+                c1_plane,
+                c2_plane.as_deref_mut(),
+                lum_pos0,
+                lum_pos1,
+                chroma_y_pos as usize,
+            );
+        }
+        y = y.wrapping_add(2);
     }
 }
 
@@ -265,6 +533,16 @@ pub fn convert_uyvx_to_i444(
     );
 }
 
+/// Builds the four 420/NV12 output words of one chroma-sample pair from the
+/// spread chroma bytes (`uv`) and the four luma bytes (`yv`); Q-1 byte order
+/// is fixed by the caller's `uv` construction (`V U` for 420, `U V` for
+/// NV12). Written as one 16-byte store (the C writes four u32s — same bytes,
+/// little-endian, no alignment requirement: vector `24`).
+#[inline]
+fn pack_pixel_pair(uv: u8x16, yv: u8x16) -> [u8; 16] {
+    (uv | yv).to_array()
+}
+
 /// `decompress_420` (S-013 R37): I420 → packed 32-bit pixels, memory bytes
 /// **`V U Y 0`** (QUIRK Q-1 — not the `U Y V X` order the compressors read).
 ///
@@ -285,22 +563,68 @@ pub fn decompress_420(
     out_linesize: u32,
 ) {
     let pairs = in_linesize[0] / 2;
-    let ols = out_linesize as usize;
     let mut yc = start_y / 2;
-    while yc < end_y / 2 {
-        let yci = yc as usize;
-        let chroma_u = &input[1][yci * in_linesize[1] as usize..];
-        let chroma_v = &input[2][yci * in_linesize[2] as usize..];
-        for r in [2 * yci, 2 * yci + 1] {
-            let lum = &input[0][r * in_linesize[0] as usize..];
-            let out_row = &mut output[r * ols..];
-            for x in 0..pairs as usize {
-                let u = chroma_u[x];
-                let v = chroma_v[x];
-                for j in 0..2 {
-                    let y = lum[2 * x + j];
+    let height_d2 = end_y / 2;
+    while yc < height_d2 {
+        // 32-bit wrapping row offsets (C: `y * in_linesize[i]`,
+        // `y * 2 * in_linesize[0]`, `y * 2 * out_linesize` — S-013 §2/§9).
+        let cu_off = yc.wrapping_mul(in_linesize[1]) as usize;
+        let cv_off = yc.wrapping_mul(in_linesize[2]) as usize;
+        let lum0_off = yc.wrapping_mul(2).wrapping_mul(in_linesize[0]) as usize;
+        let lum1_off = lum0_off + in_linesize[0] as usize; // C: lum0 + in_linesize[0]
+        let out0_off = yc.wrapping_mul(2).wrapping_mul(out_linesize) as usize;
+        let out1_off = out0_off + out_linesize as usize; // C: output0 + out_linesize
+        let chroma_u = &input[1][cu_off..];
+        let chroma_v = &input[2][cv_off..];
+        let mut x = 0u32;
+        // Two chroma samples = four pixels = 16 output bytes per row: one
+        // u8x16 group per row (the C loops one sample at a time; the pair
+        // shares the `out` chroma word across both rows, as the C does).
+        while pairs.wrapping_sub(x) >= 2 {
+            let xv = x as usize;
+            // Q-1: memory bytes V U — the sample pair's chroma bytes, spread
+            // over the two pixels each covers (UV_PAIR_420).
+            let uv = u8x16::from([
+                chroma_v[xv],
+                chroma_u[xv],
+                chroma_v[xv + 1],
+                chroma_u[xv + 1],
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ])
+            .shuffle_zeroing(u8x16::from_array(UV_PAIR_420));
+            for (lum_off, out_off) in [(lum0_off, out0_off), (lum1_off, out1_off)] {
+                let lum = &input[0][lum_off..];
+                let out_row = &mut output[out_off..];
+                let yv = u8x16::from(&lum[2 * xv..2 * xv + 4])
+                    .shuffle_zeroing(u8x16::from_array(Y_INTERLEAVE_420));
+                out_row[8 * xv..8 * xv + 16].copy_from_slice(&pack_pixel_pair(uv, yv));
+            }
+            x = x.wrapping_add(2);
+        }
+        if x < pairs {
+            // Scalar tail: the last sample (odd sample count) — the same
+            // word formula the C uses per sample.
+            let xv = x as usize;
+            let u = chroma_u[xv];
+            let v = chroma_v[xv];
+            for (lum_off, out_off) in [(lum0_off, out0_off), (lum1_off, out1_off)] {
+                let lum = &input[0][lum_off..];
+                let out_row = &mut output[out_off..];
+                for j in 0..2usize {
+                    let y = lum[2 * xv + j];
                     let word = (y as u32) << 16 | (u as u32) << 8 | v as u32;
-                    out_row[4 * (2 * x + j)..][..4].copy_from_slice(&word.to_le_bytes());
+                    out_row[8 * xv + 4 * j..][..4].copy_from_slice(&word.to_le_bytes());
                 }
             }
         }
@@ -326,21 +650,45 @@ pub fn decompress_nv12(
     out_linesize: u32,
 ) {
     let pairs = in_linesize[0].min(out_linesize) / 2;
-    let ols = out_linesize as usize;
     let mut yc = start_y / 2;
-    while yc < end_y / 2 {
-        let yci = yc as usize;
-        let chroma = &input[1][yci * in_linesize[1] as usize..];
-        for r in [2 * yci, 2 * yci + 1] {
-            let lum = &input[0][r * in_linesize[0] as usize..];
-            let out_row = &mut output[r * ols..];
-            for x in 0..pairs as usize {
-                // Little-endian u16: U in the low byte, V in the high byte.
-                let uv = u16::from_le_bytes([chroma[2 * x], chroma[2 * x + 1]]);
-                for j in 0..2 {
-                    let y = lum[2 * x + j];
+    let height_d2 = end_y / 2;
+    while yc < height_d2 {
+        // 32-bit wrapping row offsets (C: as `decompress_420`, no third plane).
+        let chroma_off = yc.wrapping_mul(in_linesize[1]) as usize;
+        let lum0_off = yc.wrapping_mul(2).wrapping_mul(in_linesize[0]) as usize;
+        let lum1_off = lum0_off + in_linesize[0] as usize;
+        let out0_off = yc.wrapping_mul(2).wrapping_mul(out_linesize) as usize;
+        let out1_off = out0_off + out_linesize as usize;
+        let chroma = &input[1][chroma_off..];
+        let mut x = 0u32;
+        while pairs.wrapping_sub(x) >= 2 {
+            let xv = x as usize;
+            // Q-1: memory bytes Y U V — the interleaved UV bytes are already
+            // in U V order (little-endian u16: U low, V high); they go to
+            // bytes 1-2 of each word (UV_PAIR_NV12).
+            let uv = u8x16::from(&chroma[2 * xv..2 * xv + 4])
+                .shuffle_zeroing(u8x16::from_array(UV_PAIR_NV12));
+            for (lum_off, out_off) in [(lum0_off, out0_off), (lum1_off, out1_off)] {
+                let lum = &input[0][lum_off..];
+                let out_row = &mut output[out_off..];
+                let yv = u8x16::from(&lum[2 * xv..2 * xv + 4])
+                    .shuffle_zeroing(u8x16::from_array(Y_INTERLEAVE_NV12));
+                out_row[8 * xv..8 * xv + 16].copy_from_slice(&pack_pixel_pair(uv, yv));
+            }
+            x = x.wrapping_add(2);
+        }
+        if x < pairs {
+            // Scalar tail: the last sample (odd sample count).
+            let xv = x as usize;
+            // Little-endian u16: U in the low byte, V in the high byte.
+            let uv = u16::from_le_bytes([chroma[2 * xv], chroma[2 * xv + 1]]);
+            for (lum_off, out_off) in [(lum0_off, out0_off), (lum1_off, out1_off)] {
+                let lum = &input[0][lum_off..];
+                let out_row = &mut output[out_off..];
+                for j in 0..2usize {
+                    let y = lum[2 * xv + j];
                     let word = y as u32 | (uv as u32) << 8;
-                    out_row[4 * (2 * x + j)..][..4].copy_from_slice(&word.to_le_bytes());
+                    out_row[8 * xv + 4 * j..][..4].copy_from_slice(&word.to_le_bytes());
                 }
             }
         }
@@ -364,7 +712,10 @@ pub fn decompress_nv12(
 /// - `leading_lum = false` (UYVY — `U Y0 V Y1`): `(dw & 0xFFFF00FF) | (b3 <<
 ///   8)`, i.e. bytes `b0 b3 b2 b3` — `[U Y0 V Y1] [U Y1 V Y1]`.
 ///
-/// Nothing is clipped or sign-extended (vector `25`).
+/// Nothing is clipped or sign-extended (vector `25`). The SIMD path builds
+/// two words' worth of output (16 bytes) per iteration with one byte
+/// shuffle; the second-word formulae are the [`LEAD_422`] / [`TRAIL_422`]
+/// index vectors.
 pub fn decompress_422(
     input: &[u8],
     in_linesize: u32,
@@ -375,15 +726,35 @@ pub fn decompress_422(
     leading_lum: bool,
 ) {
     let words = in_linesize.min(out_linesize) / 2;
-    let ols = out_linesize as usize;
+    let second_idx = u8x16::from_array(if leading_lum { LEAD_422 } else { TRAIL_422 });
     let mut y = start_y;
     while y < end_y {
-        let row = &input[y as usize * in_linesize as usize..];
-        let out_row = &mut output[y as usize * ols..];
-        for w in 0..words as usize {
-            let dw =
-                u32::from_le_bytes([row[4 * w], row[4 * w + 1], row[4 * w + 2], row[4 * w + 3]]);
-            out_row[8 * w..][..4].copy_from_slice(&dw.to_le_bytes());
+        // 32-bit wrapping row offsets (C: `y * in_linesize`, `y * out_linesize`).
+        let row_off = y.wrapping_mul(in_linesize) as usize;
+        let out_off = y.wrapping_mul(out_linesize) as usize;
+        let row = &input[row_off..];
+        let out_row = &mut output[out_off..];
+        let mut w = 0u32;
+        // Two input words = 16 output bytes per iteration (the C writes two
+        // u32s per input word; the shuffle reproduces both bytes-for-bytes).
+        while words.wrapping_sub(w) >= 2 {
+            let wv = w as usize;
+            let out16 = u8x16::from(&row[4 * wv..4 * wv + 8])
+                .shuffle_zeroing(second_idx)
+                .to_array();
+            out_row[8 * wv..8 * wv + 16].copy_from_slice(&out16);
+            w = w.wrapping_add(2);
+        }
+        if w < words {
+            // Scalar tail: the last word (odd word count).
+            let wv = w as usize;
+            let dw = u32::from_le_bytes([
+                row[4 * wv],
+                row[4 * wv + 1],
+                row[4 * wv + 2],
+                row[4 * wv + 3],
+            ]);
+            out_row[8 * wv..][..4].copy_from_slice(&dw.to_le_bytes());
             let second = if leading_lum {
                 // C: dw &= 0xFFFFFF00; dw |= (uint8_t)(dw >> 16);
                 (dw & 0xFFFF_FF00) | ((dw >> 16) & 0xFF)
@@ -391,12 +762,11 @@ pub fn decompress_422(
                 // C: dw &= 0xFFFF00FF; dw |= (dw >> 16) & 0xFF00;
                 (dw & 0xFFFF_00FF) | ((dw >> 16) & 0xFF00)
             };
-            out_row[8 * w + 4..][..4].copy_from_slice(&second.to_le_bytes());
+            out_row[8 * wv + 4..][..4].copy_from_slice(&second.to_le_bytes());
         }
         y += 1;
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,7 +779,8 @@ mod tests {
     // (test/conformance/gen/mediaconv_runner.c): the tests below diff the
     // result against the committed .expected vectors. Only the `compress`,
     // `decompress` and `decompress422` commands are implemented (scripts
-    // 11/13/14 and 20/21/23/24/25 — the P2-04.1/.2 vectors).
+    // 10/11/12/13/14 and 20/21/22/23/24/25 — every converter vector; 10/12/
+    // 22 were added with the P2-04.3 SIMD port).
 
     const VECTOR_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test/conformance");
     /// The runner's guard size around every buffer (harness `GUARD`).
@@ -827,5 +1198,81 @@ mod tests {
                 0xDD, 0xBB, 0x08, 0x00,
             ]
         );
+    }
+
+    /// D-2: the compressors accept **any alignment** — C faults on unaligned
+    /// 16-byte loads (`_mm_load_si128`). An input buffer at a non-16-byte
+    /// offset must give byte-identical output (script `12` exercises the same
+    /// through the runner's offset allocations; this pins the SIMD load path
+    /// at odd offsets directly).
+    #[test]
+    fn compress_accepts_unaligned_input() {
+        // Two rows of 8 pixels (two full SIMD groups per row), distinct bytes.
+        let input64: Vec<u8> = (0..64u32).map(|i| i as u8).collect();
+        // The same 64 input bytes at three different buffer offsets — only
+        // the address of the slice changes, never its content.
+        let mut big = [0xAAu8; 64 + 16];
+        let mut run = |off: usize| {
+            big[off..off + 64].copy_from_slice(&input64);
+            let slice = &big[off..off + 64];
+            let mut y = vec![0xEE; 16];
+            let mut u = vec![0xEE; 8];
+            let mut v = vec![0xEE; 8];
+            compress_uyvx_to_i420(slice, 32, 0, 2, &mut y, &mut u, &mut v, [8, 4, 4]);
+            let mut i444 = [0xEEu8; 48];
+            let (fa, rest) = i444.split_at_mut(16);
+            let (u444, v444) = rest.split_at_mut(16);
+            convert_uyvx_to_i444(slice, 32, 0, 2, fa, u444, v444, [8, 8, 8]);
+            (y, u, v, i444)
+        };
+        let base = run(0);
+        for off in [1usize, 7, 15] {
+            let got = run(off);
+            assert_eq!(base.0, got.0, "i420 luma, offset {off}");
+            assert_eq!(base.1, got.1, "i420 u, offset {off}");
+            assert_eq!(base.2, got.2, "i420 v, offset {off}");
+            assert_eq!(base.3, got.3, "i444, offset {off}");
+        }
+    }
+
+    /// D-2 tail **after** multiple full SIMD groups: width 11 = two full
+    /// groups (x = 0, 4) + a 3-pixel tail. Luma clips to 11 bytes per row;
+    /// the complete pair (8, 9) is written, the incomplete pair (10, 11) is
+    /// skipped — the SIMD groups and the clipped tail must agree.
+    #[test]
+    fn compress_tail_after_multiple_groups() {
+        // Two rows of 11 pixels (44 bytes per row), distinct bytes.
+        let input: Vec<u8> = (0..88u32).map(|i| i as u8).collect();
+        let mut y = vec![0xEE; 22]; // 2 rows x 11 bytes
+        let mut u = vec![0xEE; 6]; // one chroma row, ceil(11/2) = 6 samples
+        let mut v = vec![0xEE; 6];
+        compress_uyvx_to_i420(&input, 44, 0, 2, &mut y, &mut u, &mut v, [11, 6, 6]);
+        // Luma: byte 1 of each of the 11 pixels, both rows.
+        for r in 0..2u32 {
+            for c in 0..11u32 {
+                assert_eq!(
+                    y[r as usize * 11 + c as usize],
+                    input[r as usize * 44 + 4 * c as usize + 1],
+                    "luma r={r} c={c}"
+                );
+            }
+        }
+        // Chroma: pairs (0,1), (2,3), (4,5), (6,7), (8,9) complete -> written
+        // with the truncating >> 2 average; pair (10, 11) incomplete -> skipped.
+        for (k, (&uu, &vv)) in u.iter().zip(v.iter()).enumerate().take(5) {
+            let c = 2 * k;
+            let sum_u = input[4 * c] as u32
+                + input[4 * c + 4] as u32
+                + input[44 + 4 * c] as u32
+                + input[44 + 4 * c + 4] as u32;
+            let sum_v = input[4 * c + 2] as u32
+                + input[4 * c + 6] as u32
+                + input[44 + 4 * c + 2] as u32
+                + input[44 + 4 * c + 6] as u32;
+            assert_eq!(uu, (sum_u >> 2) as u8, "u k={k}");
+            assert_eq!(vv, (sum_v >> 2) as u8, "v k={k}");
+        }
+        assert_eq!(u[5], 0xEE, "incomplete pair (10, 11) must be skipped");
+        assert_eq!(v[5], 0xEE, "incomplete pair (10, 11) must be skipped");
     }
 }
