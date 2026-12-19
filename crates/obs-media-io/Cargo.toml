@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+# P2-04.4: the six-converter benches vs the C baseline (the P0-17 harness;
+# test/ref-bench/ref-bench.c format-conversion workloads).
+[[bench]]
+name = "p204_convert"
+harness = false
+
 [lints]
 workspace = true
 
@@ -19,3 +25,7 @@ wide = { workspace = true }
 # (tests/video_output_loom.rs — the P2-08 audio_output_loom.rs / P1-22.3
 # signal_loom.rs test-double pattern; the version is pinned in Cargo.lock).
 loom = "0.7.3"
+# P2-04.4: the converter benches (benches/p204_convert.rs — criterion +
+# the --gate JSON). Same version as obs-math / obs-audio-mix — no new
+# dependency (the workspace lockfile already pins criterion 0.8.2).
+criterion = "0.8.2"
