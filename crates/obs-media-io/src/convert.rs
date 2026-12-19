@@ -798,6 +798,21 @@ mod tests {
     /// an output plane sized exactly `ols * rows` accepts every vector line
     /// above without a bounds panic, and the runner's guard check passes.
     #[test]
+    fn decompress_420_strides_match_vector_22() {
+        assert_replays("22-decompress-420-strides");
+    }
+
+    #[test]
+    fn compress_matches_vector_10() {
+        assert_replays("10-compress-basic");
+    }
+
+    #[test]
+    fn compress_16x2_matches_vector_12() {
+        assert_replays("12-compress-16x2");
+    }
+
+    #[test]
     fn decompress_writes_within_output_buffer() {
         let lum = [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
         let u = [0xAAu8, 0xBB];
