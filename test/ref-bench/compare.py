@@ -10,10 +10,17 @@ not silently pass the gate).
 
 Usage:
   compare.py BASELINE.json --current CURRENT.json [--current ...] \
-      [--max-regression 2.0] [--no-fail]
+      [--max-regression 2.0] [--no-fail] [--ratio]
 
   --no-fail   report mode: print the table but exit 0 even on regression
               (local review runs; CI has been blocking since WP-46).
+  --ratio     print the same-run rust/c ratio table for the benches the
+              current run measured on BOTH sides (informational; never
+              affects the exit code). The P2-04.4 done-when report: "≥ C
+              speed" = ratio ≤ 1.0, read off the CI benchmarks job (the
+              converter benches have no baseline entries yet — the P2-16
+              precedent — so the regression gate cannot see them; the
+              same-run pair is the comparison that matters).
 
 CPU awareness: the threshold only applies when the current run's CPU
 model (JSON "cpu" field) matches the baseline's "generated.cpu".
@@ -109,10 +116,36 @@ def print_table(rows, max_regression):
     print(f"(threshold: the rust side fails when slower than baseline by more than {max_regression:g}% — same CPU model; c rows are the baseline reference, drift is informational; missing benches fail on any CPU)")
 
 
+def ratio_table(cur):
+    """Return (rows) for the benches the current run measured on BOTH sides:
+    (name, c_ns, rust_ns, rust/c). Same-run pairs only — no baseline
+    involved (the P2-04.4 done-when report; the six converter benches are
+    not baseline-tracked until a CI re-baseline adopts them).
+    """
+    c_names = {name for (name, side) in cur if side == "c"}
+    rust_names = {name for (name, side) in cur if side == "rust"}
+    rows = []
+    for name in sorted(c_names & rust_names):
+        c_ns = cur[(name, "c")]
+        rust_ns = cur[(name, "rust")]
+        rows.append((name, c_ns, rust_ns, rust_ns / c_ns))
+    return rows
+
+
+def print_ratio_table(rows):
+    print()
+    print("same-run rust/c ratio (informational — the P2-04.4 done-when report;")
+    print("ratio <= 1.0 = at least C speed on this runner):")
+    print(f"{'bench':<24} {'c ns/op':>12} {'rust ns/op':>12} {'rust/c':>8}")
+    print("-" * 60)
+    for name, c_ns, rust_ns, ratio in rows:
+        print(f"{name:<24} {c_ns:>12.6g} {rust_ns:>12.6g} {ratio:>8.3f}")
+
+
 def self_test():
     """Synthetic baseline + currents: exercises ok / faster / regression /
-    missing / c-ref drift (informational) / different-CPU. Returns the
-    number of assertions that passed."""
+    missing / c-ref drift (informational) / different-CPU / the --ratio
+    table. Returns the number of assertions that passed."""
     base = {
         ("matmul4", "rust"): 100.0,
         ("audio_mix", "rust"): 200.0,
@@ -150,6 +183,12 @@ def self_test():
                                 {("matmul4", "rust"): 101.0},
                                 {("matmul4", "rust"): "CPU-A"}, "CPU-A", 2.0)
     assert len(failures) == 1 and "audio_mix" in failures[0] and "missing" in failures[0], failures
+    # --ratio: the same-run rust/c table needs both sides present per name
+    # (audio_mix has no rust side here, scene_render no c side -> skipped)
+    cur_ratio = {("matmul4", "c"): 100.0, ("matmul4", "rust"): 150.0,
+                 ("audio_mix", "c"): 200.0, ("scene_render", "rust"): 300.0}
+    rows = ratio_table(cur_ratio)
+    assert rows == [("matmul4", 100.0, 150.0, 1.5)], f"expected one ratio row: {rows}"
     # the file-based path must round-trip the schema check (rust side)
     ok_cur = {
         "schema": 1,
@@ -172,7 +211,7 @@ def self_test():
             raise AssertionError("schema check did not fire")
         except ValueError:
             pass
-    print("self-test: ok (6/6)")
+    print("self-test: ok (7/7)")
     return 0
 
 
@@ -182,6 +221,8 @@ def main():
     ap.add_argument("--current", action="append", default=[], help="current bench JSON (repeatable)")
     ap.add_argument("--max-regression", type=float, default=2.0, help="fail when slower by more than this %% (default 2.0)")
     ap.add_argument("--no-fail", action="store_true", help="report only; exit 0 even on regression")
+    ap.add_argument("--ratio", action="store_true",
+                    help="print the same-run rust/c ratio table (informational; the P2-04.4 done-when report)")
     ap.add_argument("--self-test", action="store_true", help="run the built-in synthetic checks")
     args = ap.parse_args()
 
@@ -219,6 +260,12 @@ def main():
     if cpu_changed:
         print(f"note: current CPU(s) differ from the baseline CPU ({base_cpu!r}) — "
               "those deltas are informational only, not gated")
+    if args.ratio:
+        rows = ratio_table(cur)
+        if rows:
+            print_ratio_table(rows)
+        else:
+            print("ratio: no bench present on both sides in the current run")
     if failures:
         if args.no_fail:
             print(f"REGRESSIONS (report mode, not failing): {failures}")
