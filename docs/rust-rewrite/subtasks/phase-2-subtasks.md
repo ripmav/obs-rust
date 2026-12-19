@@ -168,7 +168,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Spec: S-044 R83, Q-2.
   - Pitfalls: Q-2 — removing an input with a *lower* index than the running one shifts the list and the running input is called again (vector `audio_reentrancy`: inputs [1,2,3], 3 disconnects 1 → order 3,3,2).
   - Done when: loom test.
-- [ ] **P2-08.5 RT audit** — **DEFERRED:** needs the P2-12 `assert_no_alloc` harness (does not exist yet); the no-tick-alloc invariant is held by construction (stack `u32` mask + counting-allocator regression test) + documented.
+- [x] **P2-08.5 RT audit** — **delivered 2026-12-19 (P2-12.2-audio):** the audio tick runs under the P2-12 harness (`crates/obs-media-io/tests/rt_audit.rs`, `audio_tick_steady_state_does_not_alloc`) via the `AudioOutput::worker_thread_id()` seam (mirrors video) + an alloc-free `FakeClock` (bounded `dues` ring — the unbounded `Vec` reallocated on the audited worker); zero allocations on the worker across 30 steady-state ticks. Done-when (passes the P2-12 harness) met — count mode, the harness's RT-thread mode (assert mode is the P2-12.1 self-test).
   - Steps: preallocate all buffers at connect; run the tick under the P2-12 harness.
   - Spec: S-044 §7 (concurrency).
   - Done when: passes the P2-12 `assert_no_alloc` harness.
@@ -243,10 +243,10 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 - [x] **P2-12.1 Harness** — **delivered 2026-12-16 (P2-12):** a custom `assert_no_alloc` + lock-detect harness in pure std (`crates/obs-media-io/tests/rt_audit.rs`, no external crate) — `RtWindow`/`AuditAlloc` (`#[global_allocator]`, thread-gated + window-serialised, count + assert modes) + `AuditMutex`/`AuditRwLock`/`LockStats`. Done-when (demonstrates failing on a deliberate alloc) met by two self-tests.
   - Steps: `assert_no_alloc` + lock-detect wrapper in tests.
   - Done when: demonstrates failing on a deliberate alloc.
-- [ ] **P2-12.2 Run** audio tick and video tick under it — **PARTIAL (P2-12):** the **video** tick is run under the harness (two tests, zero allocations, `docs/tests/obs-media-io-rt-audit.md`); the **audio** tick is **DEFERRED** (the audio path lives in `audio_output.rs` on the unmerged `feat/p2-08-audio-io` branch / PR #141 — not in this stack; lands after P2-08 merges). Done-when (both ticks pass) not yet fully met (audio pending).
+- [x] **P2-12.2 Run** audio tick and video tick under it — **delivered 2026-12-19 (P2-12.2-audio):** both ticks pass under the harness — the **video** tick (two tests, zero allocations) + the **audio** tick (`audio_tick_steady_state_does_not_alloc`, zero allocations on the worker); `docs/tests/obs-media-io-rt-audit.md`. Done-when (both ticks pass) met.
   - Spec: S-044 §7.
   - Done when: both ticks pass.
-- [x] **P2-12.3 Fix/document** exceptions — **delivered 2026-12-16 (P2-12):** ADR 0006 §"P2-12 audit results" documents 4 exceptions (one-time setup allocs, the short-lived production mutexes, the wake semaphore, the deferred audio). Done-when (exceptions documented in the ADR) met.
+- [x] **P2-12.3 Fix/document** exceptions — **delivered 2026-12-16 (P2-12):** ADR 0006 §"P2-12 audit results" documents the audit exceptions (one-time setup allocs, the short-lived production mutexes, the wake semaphore); the former deferred-audio exception was retired by P2-12.2-audio (the audio tick now passes). Done-when (exceptions documented in the ADR) met.
   - Done when: exceptions documented in the ADR.
 
 ## C. Audio mixing and controls
