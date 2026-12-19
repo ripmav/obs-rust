@@ -1,0 +1,64 @@
+name: fuzz
+
+# P2-17.3: the CI fuzz job for the `nal_startcode` differential target —
+# the "runs clean in CI" half of the done-when (54.7M clean ASan runs
+# on the dev host: docs/tests/obs-video-bitstream-nal-fuzz.md).
+#
+# Nightly smoke + manual dispatch (offset from the 00:30 UTC soak —
+# separate concerns, separate workflow): checks out the pinned
+# obs-studio 33.0.1, links it in (tools/link-obs-source.sh — fuzz/
+# build.rs compiles the C reference from the gitignored libobs symlink),
+# then runs the target under cargo-fuzz for a bounded 300 s. Red = a
+# differential mismatch or a crash; the crash artifacts land in
+# fuzz/artifacts/ (uploaded on failure).
+#
+# Scope: nal_startcode ONLY (P2-17.3). The other five cargo-fuzz
+# targets (dstr_ops, calldata_ops, avc, hevc, av1) are verified locally
+# with their run counts in their matrices — wiring them here is a
+# follow-up, not this job.
+on:
+  schedule:
+    - cron: "0 1 * * *" # nightly 01:00 UTC (soak is 00:30)
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: fuzz (nal_startcode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: checkout OBS reference (pinned 33.0.1)
+        uses: actions/checkout@v7
+        with:
+          repository: obsproject/obs-studio
+          ref: 33.0.1
+          path: obs-studio
+      - name: link the reference into the repo
+        # fuzz/build.rs compiles the C reference from ../libobs — the
+        # gitignored symlink this script creates (same setup as nightly.yml).
+        run: tools/link-obs-source.sh "${GITHUB_WORKSPACE}/obs-studio"
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: install cargo-fuzz (pinned)
+        # A CI tool, not a crate dependency — the fuzz crate stays
+        # dependency-clean. cargo-fuzz 0.13.2 = the dev-host version the
+        # 54.7M-run sessions ran on.
+        run: cargo +nightly install cargo-fuzz --locked --version 0.13.2
+      - name: fuzz nal_startcode (bounded smoke)
+        # The corpus seeds (fuzz/corpus/nal_startcode/) run first, then
+        # up to 300 s of libFuzzer; exits non-zero on any crash or
+        # differential mismatch.
+        working-directory: fuzz
+        run: cargo +nightly fuzz run nal_startcode -- -max_total_time=300
+      - name: upload fuzz artifacts (on failure)
+        # Crash reproducer + interesting corpus inputs, if any — the
+        # artifact is the first thing to look at when this job goes red.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts-${{ github.run_id }}
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
