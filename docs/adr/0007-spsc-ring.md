@@ -112,17 +112,23 @@ owed.
 
 - Easier: the RT threads have one hand-off primitive with a documented
   safety argument, a loom-checked protocol, and zero dependencies; the
-  audio-io/video-io/encoder swap sites all reduce to "ring + the
-  existing wake semaphore".
+  encoder swap site reduces to "ring + the existing wake semaphore" (the
+  audio-io + video-io paths turned out not to be SPSC item queues — see
+  D-41).
 - Harder / new risk: the ring is `unsafe` by construction (the
   `UnsafeCell` slots + `Send`/`Sync` impls). Mitigations: the SAFETY
   argument is written next to the code, the unit tests pin the mechanics
   (fill/drain, wrap, capacity boundary), loom proves the index protocol,
   and the `debug_assert`s turn a discipline violation into a loud
   debug-build abort. Miri covers the slot mechanics in the unit tests.
-- The swap (P2-11.2) is deferred until P2-08/P2-09 merge to main; until
-  then the C-style patterns stay in place on those branches, and the
-  P2-11.2 benchmark done-when is owed at swap time.
+- The swap (P2-11.2) is **not applicable as scoped** (D-41, 2026-12-19):
+  the merged tree has no audio pending-buffer to swap (P2-08/#141 is a
+  synchronous push/callback model) and the video cache is a credit+fold
+  slot pool, not an SPSC item queue. Re-scope to the encoder
+  `audio_input_buffer` hand-off once ported — the one genuine SPSC site
+  here. The video cache, if a lock-free hand-off is still wanted, needs
+  its own design (slot-pool ownership + credit + 0..16 modulus + R23
+  fold), not a SpscRing swap.
 - Revisit if: a non-SPSC hand-off ever becomes necessary (the ADR 0006
   thread model says it should not — if one appears, this ADR is amended
   with an MPMC design or a spec); or the dependency posture changes
