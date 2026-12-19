@@ -309,7 +309,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-15 Audio monitoring
 
-- [ ] **P2-15.1 Trait**
+- [x] **P2-15.1 Trait** — **delivered 2026-12-19 (P2-15.1):** `MonitorBackend` trait in the new dependency-free crate `crates/obs-audio-monitor`, pinning the six-function C contract (S-055 §7, S-065 §1–§3) with spec-cited invariants + a `NullBackend` test double; documented (done-when met). Future backends P2-15.2–15.5 implement it.
   - Files: `libobs/obs.h` (2734; public `obs_audio_monitoring_available`/`obs_enum_audio_monitoring_devices`), `libobs/obs-internal.h` (1543; `audio_monitor_create/reset/destroy`), each backend's `devices_match`.
   - Steps: define a `MonitorBackend` trait from the C contract.
   - Done when: documented.
