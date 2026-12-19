@@ -2401,8 +2401,9 @@ mod tests {
         // not a `Vec`. The pre-fix `Vec<bool>` collect allocated once per
         // tick and fails this guard (delta 1). `Inner` is built directly
         // (no thread; `clamp` calls neither the clock nor the resampler
-        // factory), so the test thread is the only allocator user inside
-        // the measured window.
+        // factory). The count is thread-gated — `count_allocs` counts only
+        // the calling thread's allocations — so the window stays exact even
+        // though other tests allocate in parallel in the same process.
         let _lock = scenario();
         let inner = Inner {
             info: AudioOutputInfo {

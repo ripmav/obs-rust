@@ -16,7 +16,11 @@
 //! process (the counters never mix across tests — the real isolation);
 //! under shared-process `cargo test --tests` the `WINDOW_LOCK` serialises
 //! the two windows crate-wide (one window at a time), so neither harness
-//! counts the other's straddling allocations/frees.
+//! counts the other's straddling allocations/frees — and **both windows
+//! count only the opening (calling) thread's allocations**, so the other
+//! lib tests running in parallel in the same process never inflate the
+//! counts (the `clamp_tick_path_no_alloc` flake: a process-global
+//! counter counted every thread's allocations while counting was on).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -33,6 +37,13 @@ pub struct CountingAlloc;
 
 static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static ALLOC_COUNTING: AtomicBool = AtomicBool::new(false);
+// The thread that opened the counting window (false = not the counting
+// thread): only **this** thread's allocations increment `ALLOC_COUNT`,
+// so parallel tests in the same process never inflate the count (the
+// `count_live` `MY_WINDOW` model, applied to the P2-08 counter).
+thread_local! {
+    static MY_COUNTING: Cell<bool> = const { Cell::new(false) };
+}
 
 // --- count_live state (P2-09) ----------------------------------------------
 
@@ -66,7 +77,12 @@ static WINDOW_LOCK: Mutex<()> = Mutex::new(());
 // updates that never allocate or fail.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if ALLOC_COUNTING.load(Ordering::Relaxed) {
+        // Count only the counting window's own thread: under shared-process
+        // `cargo test --tests` the other lib tests run in parallel, and
+        // counting their allocations too inflated the window's count (the
+        // `clamp_tick_path_no_alloc` flake). `MY_COUNTING.with` is a
+        // const-init cell read — it never allocates or re-enters.
+        if ALLOC_COUNTING.load(Ordering::Relaxed) && MY_COUNTING.with(|c| c.get()) {
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
         }
         // SAFETY: delegating to the platform allocator.
@@ -102,16 +118,22 @@ unsafe impl GlobalAlloc for CountingAlloc {
 static COUNTING: CountingAlloc = CountingAlloc;
 
 /// Run `f` with allocation counting enabled; returns the number of
-/// allocations `f` performed.
+/// allocations the **calling thread** performed while counting was on.
 ///
 /// Counting is gated by `ALLOC_COUNTING` (off by default), so the other
-/// tests of this crate are unaffected. Serialised against [`count_live`]
-/// via `WINDOW_LOCK`. Restores `ALLOC_COUNTING` even if `f` panics (an
-/// RAII guard — counting must not stay on process-wide).
+/// tests of this crate are unaffected. **Thread-gated**: only the
+/// calling thread's allocations are counted (the thread-local
+/// `MY_COUNTING`), so under shared-process `cargo test --tests` the other
+/// lib tests running in parallel in the same process never inflate the
+/// count — the window is exact as long as `f` runs synchronously on the
+/// calling thread (the only caller, `clamp`, does). Serialised against
+/// [`count_live`] via `WINDOW_LOCK`. Restores the flag even if `f` panics
+/// (an RAII guard — counting must not stay on process-wide).
 pub fn count_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let _serial = WINDOW_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     ALLOC_COUNT.store(0, Ordering::Relaxed);
     ALLOC_COUNTING.store(true, Ordering::Relaxed);
+    MY_COUNTING.with(|c| c.set(true));
     // RAII: a panic in `f` must not leave `ALLOC_COUNTING` true
     // process-wide (every later allocation would be counted); the
     // guard restores the flag on the unwind path too.
@@ -119,6 +141,7 @@ pub fn count_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
     impl Drop for RestoreCounting {
         fn drop(&mut self) {
             ALLOC_COUNTING.store(false, Ordering::Relaxed);
+            MY_COUNTING.with(|c| c.set(false));
         }
     }
     let _restore = RestoreCounting;
@@ -175,4 +198,61 @@ pub fn count_live<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let live = OWNED.lock().unwrap_or_else(|e| e.into_inner()).len();
     drop(_restore);
     (out, live)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count_allocs;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+
+    /// Regression pin for the shared-process flake: `count_allocs` must
+    /// count **only the calling thread's** allocations. Allocations on a
+    /// **different** thread inside the window must be ignored, while the
+    /// calling thread's own are still counted. Under `cargo test --tests`
+    /// the other lib tests run in parallel in the same process — the
+    /// pre-fix process-global counter counted their allocations too,
+    /// which is how `clamp_tick_path_no_alloc` flaked.
+    #[test]
+    fn count_allocs_ignores_other_threads_allocations() {
+        // Handshake via atomics only (no mpsc: its send/recv may
+        // allocate on the calling thread inside the window and pollute
+        // the exact count). The helper thread is spawned BEFORE the
+        // window opens (thread setup allocates on the caller) and waits
+        // for the open signal.
+        let open = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let open_w = Arc::clone(&open);
+        let done_w = Arc::clone(&done);
+        let helper = thread::spawn(move || {
+            while !open_w.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            // Allocations on the OTHER thread, inside the window: the
+            // pre-fix counter counted these (the flake); the fixed one
+            // must ignore them.
+            let v: Vec<u64> = (0..4096).collect();
+            drop(v);
+            done_w.store(true, Ordering::Release);
+        });
+        let (out, allocs) = count_allocs(|| {
+            open.store(true, Ordering::Release);
+            while !done.load(Ordering::Acquire) {
+                std::hint::spin_loop();
+            }
+            // The calling thread's own allocations inside the window:
+            // exactly one (the Vec below); everything else in here is
+            // allocation-free (atomics, spin, `len`).
+            let own: Vec<u64> = vec![7u64; 4];
+            own.len()
+        });
+        helper.join().unwrap();
+        assert_eq!(out, 4);
+        assert_eq!(
+            allocs, 1,
+            "only the calling thread's allocations are counted; the \
+             other thread's in-window allocations must be ignored"
+        );
+    }
 }
