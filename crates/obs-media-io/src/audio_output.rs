@@ -101,12 +101,16 @@
 //!   and the Windows MMCSS registration are not ported (no profiler/FFI in
 //!   this crate yet); the thread is named via `Builder::name` (C:
 //!   `os_set_thread_name("audio-io: audio thread")`).
-//! - **P2-08.5 (RT audit) is deferred**: the P2-12 `assert_no_alloc` harness
-//!   does not exist yet. The discipline it audits is already honoured — all
-//!   mix buffers are allocated at `open`, resamplers at `connect`, and the
-//!   tick path allocates nothing (the mixes table, the delivery array and
-//!   the resampler input-plane array are all fixed-size stack values); the
-//!   harness run itself is blocked until P2-12.
+//! - **P2-08.5 (RT audit) — delivered with P2-12.2-audio**: the tick runs
+//!   under the P2-12 harness (`tests/rt_audit.rs`,
+//!   `audio_tick_steady_state_does_not_alloc`) via the
+//!   [`AudioOutput::worker_thread_id`] seam — zero allocations on the
+//!   worker thread in steady state. The discipline the audit verifies:
+//!   all mix buffers are allocated at `open`, resamplers at `connect`, and
+//!   the tick path allocates nothing (the mixes table, the delivery array
+//!   and the resampler input-plane array are all fixed-size stack values;
+//!   the [`FakeClock`] due-time log is a bounded ring for the same
+//!   reason — it is written on the worker thread).
 //!
 //! The conformance vectors are the ten `audio_*` scripts of the avio area
 //! (`test/conformance/scripts/avio/`, lock-step fake clock): their
@@ -296,14 +300,34 @@ pub struct FakeClock {
     cv: Condvar,
 }
 
+/// The [`FakeState::dues`] ring capacity — the log is bounded (a `Vec`
+/// would reallocate on the **worker thread**, which the P2-12 rt-audit
+/// audits); see the field docs for why the ring cannot clobber an
+/// unread due.
+const DUES_RING: usize = 4;
+
 struct FakeState {
     /// `sleep_until` entries (0-based index = tick number - 1).
     calls: u64,
     /// Iterations released by the driver.
     released: u64,
-    /// The due time of every `sleep_until` call (index = call - 1) — the
-    /// driver reads it back for `tick sleepto=`.
-    dues: Vec<u64>,
+    /// The due time of every `sleep_until` call, indexed by **tick
+    /// number mod [`DUES_RING`]** (the driver reads it back for
+    /// `tick sleepto=`). A **bounded ring**, not a growing `Vec`:
+    /// `sleep_until` runs on the **worker thread**, which is the
+    /// audited RT thread (P2-12 rt-audit) — a `Vec` growth would
+    /// allocate on it mid-tick. The ring cannot clobber a due the
+    /// driver has not read: the worker only advances to
+    /// `sleep_until(k+1)` (the push that writes slot `(k+1) %
+    /// DUES_RING`) after the driver released tick `k`; the driver reads
+    /// `dues[k]` inside `release_tick` (slot `k % DUES_RING`) before its
+    /// next release, and slot `k % DUES_RING` is only overwritten by
+    /// push `k + DUES_RING` (≥ k + 2 for [`DUES_RING`] ≥ 2 — pushes are
+    /// sequential, so push `k + DUES_RING` cannot have happened while
+    /// the driver is still inside release `k`). One driver per clock
+    /// (the C runner's single-thread protocol, and the unit/rt-audit
+    /// tests).
+    dues: [u64; DUES_RING],
     /// [`Clock::now_ns`] has been called (the thread started).
     started: bool,
 }
@@ -317,7 +341,7 @@ impl FakeClock {
             state: Mutex::new(FakeState {
                 calls: 0,
                 released: 0,
-                dues: Vec::new(),
+                dues: [0; DUES_RING],
                 started: false,
             }),
             cv: Condvar::new(),
@@ -358,7 +382,7 @@ impl FakeClock {
         while st.calls < st.released + 1 {
             st = self.cv.wait(st).expect("FakeClock condvar poisoned");
         }
-        st.dues[usize::try_from(idx).expect("tick index")]
+        st.dues[usize::try_from(idx % DUES_RING as u64).expect("ring index fits usize")]
     }
 
     /// Driver: release the pending tick **without waiting** — the close path
@@ -385,7 +409,9 @@ impl Clock for FakeClock {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let idx = st.calls;
         st.calls += 1;
-        st.dues.push(ns);
+        // Bounded ring — no allocation on the worker thread (see
+        // [`FakeState::dues`]).
+        st.dues[usize::try_from(idx % DUES_RING as u64).expect("ring index fits usize")] = ns;
         self.cv.notify_all();
         while st.released <= idx {
             st = self.cv.wait(st).expect("FakeClock condvar poisoned");
@@ -495,7 +521,7 @@ struct InputSnapshot {
 /// each (C `float buffer[8][1024]` — row-major, so plane `p` starts at
 /// `p * 1024` and the Q-3 clamp region may spill into the following rows,
 /// exactly as in C). Allocated at `open` (the P2-08.5 preallocation
-/// discipline; the RT audit itself is deferred with P2-12).
+/// discipline — verified by the P2-12 rt-audit audio-tick run).
 struct MixBuffers {
     clamped: Box<[f32]>,
     unclamped: Box<[f32]>,
@@ -565,6 +591,11 @@ struct Inner {
     /// through the C-ABI plane pointers (as in C). Cross-thread inspection
     /// ([`AudioOutput::mix_buffer_ptr`]) takes the lock too.
     mixes: Mutex<[MixBuffers; MAX_AUDIO_MIXES]>,
+    /// The worker thread's id — the P2-12 rt-audit seam: the worker
+    /// registers it as its **first action** (before entering the loop),
+    /// mirroring video_output's `Shared::worker_tid`;
+    /// [`AudioOutput::worker_thread_id`] exposes it.
+    worker_tid: Mutex<Option<std::thread::ThreadId>>,
 }
 
 /// C `struct audio_output` / `audio_t`: the opened audio output. The worker
@@ -625,6 +656,7 @@ pub fn open(
             .unwrap_or_else(|| Arc::new(|_dst, _src| Err(ResamplerError::Create))),
         inputs: Mutex::new(Default::default()),
         mixes: Mutex::new(std::array::from_fn(|_| MixBuffers::new())),
+        worker_tid: Mutex::new(None),
     });
 
     // C pthread_create(audio_thread, out); the thread name via Builder
@@ -633,7 +665,15 @@ pub fn open(
     let thread_clock = Arc::clone(&inner.clock);
     let handle = std::thread::Builder::new()
         .name("audio-io: audio thread".to_owned())
-        .spawn(move || thread_inner.run(&*thread_clock))
+        .spawn(move || {
+            // The P2-12 seam: register the worker's tid as its first
+            // action (mirrors video_output's spawn wrapper).
+            *thread_inner
+                .worker_tid
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current().id());
+            thread_inner.run(&*thread_clock)
+        })
         .map_err(AudioOutputOpenError::ThreadSpawn)?;
 
     Ok(AudioOutput {
@@ -833,6 +873,25 @@ impl AudioOutput {
         }
         let mut mixes = self.inner.mixes.lock().unwrap_or_else(|e| e.into_inner());
         mixes[mix_idx].plane(unclamped, 0)
+    }
+
+    /// Test seam (P2-12 rt-audit): the **worker thread's id** — mirrors
+    /// [`VideoOutput::worker_thread_id`](crate::video_output::VideoOutput::worker_thread_id).
+    ///
+    /// The worker registers it as its first action, before entering the
+    /// loop — so a driver that has observed the worker start (e.g., one
+    /// [`FakeClock::wait_started`] / released tick with the fake clock)
+    /// always sees `Some`; `None` only while the worker has not started
+    /// yet. The P2-12 harness (`tests/rt_audit.rs`) gates its allocation
+    /// window on this id: the worker thread is the audited RT thread.
+    #[must_use]
+    pub fn worker_thread_id(&self) -> Option<std::thread::ThreadId> {
+        // ThreadId is Copy — copy it out of the guard.
+        *self
+            .inner
+            .worker_tid
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Request the stop (C `os_event_signal(stop_event)`): the loop notices
@@ -2335,7 +2394,8 @@ mod tests {
 
     #[test]
     fn clamp_tick_path_no_alloc() {
-        // P2-08.5 (the RT audit is deferred with the P2-12 harness): a
+        // P2-08.5 (the P2-12 rt-audit now runs the full tick — see
+        // `tests/rt_audit.rs`): a
         // direct guard that the clamp path allocates nothing — the
         // active-set is the stack `u32` mask (as in `tick`'s step-1 loop),
         // not a `Vec`. The pre-fix `Vec<bool>` collect allocated once per
@@ -2362,6 +2422,7 @@ mod tests {
             resampler_factory: Arc::new(|_dst, _src| Err(ResamplerError::Create)),
             inputs: Mutex::new(Default::default()),
             mixes: Mutex::new(std::array::from_fn(|_| MixBuffers::new())),
+            worker_tid: Mutex::new(None),
         };
         // Two active mixes (0 and 3 — the mask path) with one input each;
         // the setup allocations happen outside the measured window.

@@ -47,16 +47,18 @@ Notes:
   `getrlimit` (thread-pool sizing), which Miri cannot execute — the same
   annotation and reason as `crates/obs-signal/tests/signal_loom.rs`; the
   models are verified by plain `cargo test` / `cargo nextest run`.
-- P2-08.5 (RT audit) is deferred: the P2-12 `assert_no_alloc` harness does
-  not exist yet; the preallocate-at-open/connect discipline is noted in
-  the module docs. As a test-side counterpart, the inline tests carry a
-  counting global allocator (delegating to `System`, gated off by default)
-  and `clamp_tick_path_no_alloc` asserts the clamp path allocates nothing
-  (the active-set is the stack `u32` mask, not a `Vec`); the full harness
-  run remains blocked until P2-12. The C-side avio runner
-  (`test/conformance/run.sh`, area `avio`) is the reference the vectors
-  come from; the Rust replay of the avio `audio_*` scripts is the P2-08
-  follow-up (the unit tests pin their expectations inline for now).
+- P2-08.5 (RT audit) — delivered with P2-12.2-audio: the tick runs under
+  the P2-12 `assert_no_alloc` harness (`crates/obs-media-io/tests/
+  rt_audit.rs`, `audio_tick_steady_state_does_not_alloc` — zero allocations
+  on the audio worker in steady state) via the `AudioOutput::
+  worker_thread_id` seam; the preallocate-at-open/connect discipline is
+  noted in the module docs. As a test-side counterpart, the inline tests
+  carry a counting global allocator (delegating to `System`, gated off by
+  default) and `clamp_tick_path_no_alloc` asserts the clamp path allocates
+  nothing (the active-set is the stack `u32` mask, not a `Vec`). The C-side
+  avio runner (`test/conformance/run.sh`, area `avio`) is the reference the
+  vectors come from; the Rust replay of the avio `audio_*` scripts is the
+  P2-08 follow-up (the unit tests pin their expectations inline for now).
 - The P2-08 bug-review fixes (2026-12): the clamp active-set is a `u32`
   mask (no per-tick heap alloc); the mix/delivery plane pointers are
   `*mut` with writable provenance (C's `float *data[]` / `uint8_t *data[]`
