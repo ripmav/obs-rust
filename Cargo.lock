@@ -568,6 +568,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-audio-monitor"
+version = "0.1.0"
+
+[[package]]
 name = "obs-bpm"
 version = "0.1.0"
 
