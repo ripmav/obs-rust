@@ -46,6 +46,9 @@ cc = "1.11.2"
 crc32fast = "1.5.5"
 libc = "0.2"
 parking_lot = "0.13.0"
+# P2-04.3 (D-40 option b): the portable SIMD crate for the format-converter
+# 4-pixel-group loops (ADR 0005 admitted-deps log); one dep (bytemuck).
+wide = "1.8.0"
 
 [workspace.lints.rust]
 # ADR 0005 rule 1: unsafe is confined to *-sys / obs-ffi / platform crates.
