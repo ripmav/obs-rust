@@ -48,10 +48,8 @@ Notes:
   annotation and reason as `crates/obs-signal/tests/signal_loom.rs`; the
   models are verified by plain `cargo test` / `cargo nextest run`.
 - P2-08.5 (RT audit) — delivered with P2-12.2-audio: the tick runs under
-  the P2-12 `assert_no_alloc` harness (`crates/obs-media-io/tests/
-  rt_audit.rs`, `audio_tick_steady_state_does_not_alloc` — zero allocations
-  on the audio worker in steady state) via the `AudioOutput::
-  worker_thread_id` seam; the preallocate-at-open/connect discipline is
+  the P2-12 `assert_no_alloc` harness (`crates/obs-media-io/tests/ rt_audit.rs`, `audio_tick_steady_state_does_not_alloc` — zero allocations
+  on the audio worker in steady state) via the `AudioOutput:: worker_thread_id` seam; the preallocate-at-open/connect discipline is
   noted in the module docs. As a test-side counterpart, the inline tests
   carry a counting global allocator (delegating to `System`, gated off by
   default) and `clamp_tick_path_no_alloc` asserts the clamp path allocates
