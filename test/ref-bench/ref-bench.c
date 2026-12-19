@@ -14,6 +14,20 @@
  *                 (libobs/media-io/format-conversion.c): NV12 -> the packed
  *                 444 output, the CPU step of the NV12 -> RGB pipeline in
  *                 33.0.1 (the YUV -> RGB colour matrix is a shader there).
+ *   compress_uyvx_to_i420 / compress_uyvx_to_nv12 /
+ *   convert_uyvx_to_i444 / decompress_420 / decompress_422
+ *               — P2-04.4: the five format converters of
+ *                 libobs/media-io/format-conversion.c without a workload
+ *                 yet (nv12_to_rgb already measures the sixth,
+ *                 decompress_nv12), one 1920x1080 frame per run each (the
+ *                 nv12_to_rgb pattern). The UYVX input is the same
+ *                 deterministic gradient family as the nv12_to_rgb input.
+ *                 decompress_422 uses the Q-4 linesize-as-pixel-count call
+ *                 shape (conformance vector 25) with leading_lum = true
+ *                 (YUY2) and a one-row input slack the last row's
+ *                 over-read lands in (the init fill's row windows cover it
+ *                 deterministically). The Rust-side mirrors live in
+ *                 crates/obs-media-io/benches/p204_convert.rs (P2-04.4).
  *   audio_mix   — the REAL mix path: mix_audio (libobs/obs-audio.c:90-124,
  *                 33.0.1) copied VERBATIM with minimal stand-in types (the
  *                 ref-dump precedent, test/ref-dump/ref-dump-media.c).
@@ -331,6 +345,52 @@ static uint8_t nv12_y[NV12_W * NV12_H];
 static uint8_t nv12_uv[NV12_W * NV12_H / 2];
 static uint8_t packed444[NV12_W * NV12_H * 4]; // packed 444: 4 bytes/pixel
 
+/* ------------------------------------------------------------------ */
+/* format converters (P2-04.4): the five converters without a workload */
+/* yet, one 1920x1080 frame per run each                               */
+/* ------------------------------------------------------------------ */
+
+#define CONV_W 1920u
+#define CONV_H 1080u
+#define CONV_ILS (CONV_W * 4u) /* UYVX input linesize: 4 bytes/pixel */
+
+/* UYVX input (shared by the three compress/convert workloads): the same
+ * deterministic gradient family as the nv12_to_rgb input (U/V with +128,
+ * Y plain). Pixel (x, y), byte i: U = i0, Y = i1, V = i2, X = i3 (X is
+ * never read by the converters — filled for determinism). Keep the
+ * formulas in sync with crates/obs-media-io/benches/p204_convert.rs. */
+static uint8_t uyvx_in[CONV_W * CONV_H * 4u];
+
+/* The compress/convert outputs — one buffer set per workload (the
+ * workloads run back to back; per-workload buffers avoid any hidden
+ * coupling between the measured runs). */
+static uint8_t conv_i420_y[CONV_W * CONV_H];
+static uint8_t conv_i420_u[(CONV_W / 2) * (CONV_H / 2)];
+static uint8_t conv_i420_v[(CONV_W / 2) * (CONV_H / 2)];
+static uint8_t conv_nv12_y[CONV_W * CONV_H];
+static uint8_t conv_nv12_chroma[CONV_W * (CONV_H / 2)]; /* interleaved U V */
+static uint8_t conv_i444_y[CONV_W * CONV_H];
+static uint8_t conv_i444_u[CONV_W * CONV_H]; /* Q-3: the luma stride */
+static uint8_t conv_i444_v[CONV_W * CONV_H]; /* Q-3: the luma stride */
+
+/* decompress_420: the I420 input (the same gradient family as the NV12
+ * planes above) + the packed 420 output. */
+static uint8_t i420_y[CONV_W * CONV_H];
+static uint8_t i420_u[(CONV_W / 2) * (CONV_H / 2)];
+static uint8_t i420_v[(CONV_W / 2) * (CONV_H / 2)];
+static uint8_t packed420[CONV_W * CONV_H * 4u];
+
+/* decompress_422 (YUY2): the packed input in the Q-4 call shape — the row
+ * byte stride is the pixel count (CONV_W), so row y starts at y*CONV_W and
+ * reads CONV_W*2 bytes (overlapping rows, conformance vector 25); the last
+ * row's read window ends one row past the payload, in the one-row slack
+ * (the init fill's row windows cover it deterministically — every byte of
+ * the buffer gets a formula value; the Rust bench allocates the same slack
+ * so both sides stay in bounds) + the output. */
+static uint8_t packed422_in[CONV_H * CONV_W + CONV_W];
+static uint8_t packed422[CONV_W * CONV_H * 4u];
+static volatile uint32_t conv_sink;
+
 static float src_buf[MIX_SOURCES][MAX_AUDIO_MIXES][MIX_CHANNELS][AUDIO_OUTPUT_FRAMES];
 static float mix_buf[MAX_AUDIO_MIXES][MIX_CHANNELS][AUDIO_OUTPUT_FRAMES];
 static struct rb_source sources[MIX_SOURCES];
@@ -358,6 +418,35 @@ static void init_data(void)
 			nv12_uv[y * NV12_W + x * 2] = (uint8_t)((x * 5u + y * 11u + 128u) & 0xffu);
 			nv12_uv[y * NV12_W + x * 2 + 1] = (uint8_t)((x * 9u + y * 3u + 128u) & 0xffu);
 		}
+
+	/* format converters (P2-04.4): the same deterministic gradient family
+	 * (keep in sync with crates/obs-media-io/benches/p204_convert.rs). */
+	for (uint32_t y = 0; y < CONV_H; y++)
+		for (uint32_t x = 0; x < CONV_W; x++) {
+			uint8_t *p = &uyvx_in[(y * CONV_W + x) * 4u];
+			p[0] = (uint8_t)((x * 5u + y * 11u + 128u) & 0xffu); /* U */
+			p[1] = (uint8_t)((x * 7u + y * 13u) & 0xffu);        /* Y */
+			p[2] = (uint8_t)((x * 9u + y * 3u + 128u) & 0xffu);  /* V */
+			p[3] = (uint8_t)((x * 3u + y * 5u) & 0xffu);         /* X — never read */
+		}
+	for (uint32_t y = 0; y < CONV_H; y++)
+		for (uint32_t x = 0; x < CONV_W; x++)
+			i420_y[y * CONV_W + x] = (uint8_t)((x * 7u + y * 13u) & 0xffu);
+	for (uint32_t cy = 0; cy < CONV_H / 2; cy++)
+		for (uint32_t cx = 0; cx < CONV_W / 2; cx++) {
+			i420_u[cy * (CONV_W / 2) + cx] = (uint8_t)((cx * 5u + cy * 11u + 128u) & 0xffu);
+			i420_v[cy * (CONV_W / 2) + cx] = (uint8_t)((cx * 9u + cy * 3u + 128u) & 0xffu);
+		}
+	for (uint32_t y = 0; y < CONV_H; y++)
+		/* Q-4: the row reads CONV_W/2 input words (they cover CONV_W
+		 * pixels = CONV_W*2 bytes) at the byte stride CONV_W — the row
+		 * windows tile the whole buffer, the one-row slack included
+		 * (every byte gets a deterministic formula value; no separate
+		 * slack fill needed). */
+		for (uint32_t w = 0; w < CONV_W / 2; w++)
+			for (uint32_t j = 0; j < 4u; j++)
+				packed422_in[y * CONV_W + w * 4u + j] =
+					(uint8_t)((w * 7u + y * 13u + j * 31u) & 0xffu);
 
 	/* audio_mix: bounded deterministic ramp per (source, mix, channel,
 	 * frame) in [-0.5, 0.5). */
@@ -430,6 +519,59 @@ static uint64_t work_nv12_to_rgb(void)
 	return 1; /* one 1080p frame */
 }
 
+/* The five P2-04.4 workloads — one 1080p frame per run each, the
+ * nv12_to_rgb pattern. The arguments are the production shapes: the
+ * compressors get the byte linesize / pixel-count pair the C derives
+ * `width` from (Q-5), i444 gets equal strides (Q-3), decompress_422 gets
+ * the linesize-as-pixel-count shape (Q-4, vector 25). Keep in sync with
+ * crates/obs-media-io/benches/p204_convert.rs. */
+
+static uint64_t work_compress_uyvx_to_i420(void)
+{
+	uint8_t *output[3] = {conv_i420_y, conv_i420_u, conv_i420_v};
+	const uint32_t out_linesize[3] = {CONV_W, CONV_W / 2, CONV_W / 2};
+	compress_uyvx_to_i420(uyvx_in, CONV_ILS, 0, CONV_H, output, out_linesize);
+	conv_sink += conv_i420_y[0] + conv_i420_u[0] + conv_i420_v[0]; /* keep the call observable */
+	return 1; /* one 1080p frame */
+}
+
+static uint64_t work_compress_uyvx_to_nv12(void)
+{
+	uint8_t *output[2] = {conv_nv12_y, conv_nv12_chroma};
+	const uint32_t out_linesize[2] = {CONV_W, CONV_W}; /* chroma: bytes per row */
+	compress_uyvx_to_nv12(uyvx_in, CONV_ILS, 0, CONV_H, output, out_linesize);
+	conv_sink += conv_nv12_y[0] + conv_nv12_chroma[0] + conv_nv12_chroma[1];
+	return 1;
+}
+
+static uint64_t work_convert_uyvx_to_i444(void)
+{
+	uint8_t *output[3] = {conv_i444_y, conv_i444_u, conv_i444_v};
+	const uint32_t out_linesize[3] = {CONV_W, CONV_W, CONV_W}; /* Q-3: U/V use the luma stride */
+	convert_uyvx_to_i444(uyvx_in, CONV_ILS, 0, CONV_H, output, out_linesize);
+	conv_sink += conv_i444_y[0] + conv_i444_u[0] + conv_i444_v[0];
+	return 1;
+}
+
+static uint64_t work_decompress_420(void)
+{
+	const uint8_t *input[3] = {i420_y, i420_u, i420_v};
+	const uint32_t in_linesize[3] = {CONV_W, CONV_W / 2, CONV_W / 2};
+	decompress_420(input, in_linesize, 0, CONV_H, packed420, CONV_W * 4u);
+	conv_sink += packed420[0] + packed420[CONV_W * 4u - 1u];
+	return 1;
+}
+
+static uint64_t work_decompress_422(void)
+{
+	/* Q-4 shape: in_linesize is the pixel count (CONV_W) although it is
+	 * also the row byte stride (vector 25); leading_lum = true (YUY2 —
+	 * the trail branch is the same loop with a different mask). */
+	decompress_422(packed422_in, CONV_W, 0, CONV_H, packed422, CONV_W * 4u, true);
+	conv_sink += packed422[0] + packed422[CONV_W * 4u - 1u];
+	return 1;
+}
+
 static uint64_t work_audio_mix(void)
 {
 	struct rb_ts_info ts = {0, (uint64_t)AUDIO_OUTPUT_FRAMES * 1000000000ULL / SAMPLE_RATE};
@@ -455,6 +597,101 @@ static void self_check(void)
 	if (packed444[0] != nv12_y[0] || packed444[1] != nv12_uv[0] || packed444[2] != nv12_uv[1] || packed444[3] != 0) {
 		fprintf(stderr, "ref-bench: nv12 self-check failed\n");
 		exit(2);
+	}
+
+	/* format converters (P2-04.4): one pass each from the init_data state,
+	 * then the outputs spot-checked against the fill formulas (the same
+	 * empirical-verification precedent as the nv12 check above). */
+	if (((uintptr_t)uyvx_in & 15u) != 0 || ((uintptr_t)packed422_in & 3u) != 0) {
+		/* The C compressors use aligned 16-byte SSE loads (_mm_load_si128)
+		 * and decompress_422 reads uint32_t words — a misaligned static
+		 * buffer would fault on x86_64 instead of measuring. */
+		fprintf(stderr, "ref-bench: converter input buffers are not aligned\n");
+		exit(2);
+	}
+	{
+		uint8_t *output[3] = {conv_i420_y, conv_i420_u, conv_i420_v};
+		const uint32_t out_linesize[3] = {CONV_W, CONV_W / 2, CONV_W / 2};
+		compress_uyvx_to_i420(uyvx_in, CONV_ILS, 0, CONV_H, output, out_linesize);
+		/* Luma = the byte-1 copy; chroma = the truncating 2x2 average
+		 * (R32), at block (0,0) and the mid-frame block at pixel
+		 * (960, 540) -> chroma sample (270, 480). */
+		uint32_t u_sum = uyvx_in[0] + uyvx_in[4] + uyvx_in[CONV_ILS] + uyvx_in[CONV_ILS + 4];
+		uint32_t v_sum = uyvx_in[2] + uyvx_in[6] + uyvx_in[CONV_ILS + 2] + uyvx_in[CONV_ILS + 6];
+		uint32_t base = (540u * CONV_W + 960u) * 4u;
+		uint32_t u_mid =
+			uyvx_in[base] + uyvx_in[base + 4] + uyvx_in[base + CONV_ILS] + uyvx_in[base + CONV_ILS + 4];
+		uint32_t v_mid =
+			uyvx_in[base + 2] + uyvx_in[base + 6] + uyvx_in[base + CONV_ILS + 2] + uyvx_in[base + CONV_ILS + 6];
+		uint32_t cidx = 270u * (CONV_W / 2) + 480u;
+		if (conv_i420_y[0] != uyvx_in[1] || conv_i420_y[1] != uyvx_in[5] ||
+			conv_i420_y[540u * CONV_W + 960u] != uyvx_in[base + 1] || conv_i420_u[0] != (u_sum >> 2) ||
+			conv_i420_v[0] != (v_sum >> 2) || conv_i420_u[cidx] != (u_mid >> 2) ||
+			conv_i420_v[cidx] != (v_mid >> 2)) {
+			fprintf(stderr, "ref-bench: compress_uyvx_to_i420 self-check failed\n");
+			exit(2);
+		}
+	}
+	{
+		uint8_t *output[2] = {conv_nv12_y, conv_nv12_chroma};
+		const uint32_t out_linesize[2] = {CONV_W, CONV_W};
+		compress_uyvx_to_nv12(uyvx_in, CONV_ILS, 0, CONV_H, output, out_linesize);
+		/* Chroma row 0: interleaved U V — bytes 0/1 (block of pixels
+		 * 0,1) and bytes 2/3 (block of pixels 2,3) of the first group;
+		 * luma = the byte-1 copy. */
+		uint32_t u_sum = uyvx_in[0] + uyvx_in[4] + uyvx_in[CONV_ILS] + uyvx_in[CONV_ILS + 4];
+		uint32_t v_sum = uyvx_in[2] + uyvx_in[6] + uyvx_in[CONV_ILS + 2] + uyvx_in[CONV_ILS + 6];
+		uint32_t u_b2 = uyvx_in[8] + uyvx_in[12] + uyvx_in[CONV_ILS + 8] + uyvx_in[CONV_ILS + 12];
+		uint32_t v_b2 = uyvx_in[10] + uyvx_in[14] + uyvx_in[CONV_ILS + 10] + uyvx_in[CONV_ILS + 14];
+		if (conv_nv12_chroma[0] != (u_sum >> 2) || conv_nv12_chroma[1] != (v_sum >> 2) ||
+			conv_nv12_chroma[2] != (u_b2 >> 2) || conv_nv12_chroma[3] != (v_b2 >> 2) ||
+			conv_nv12_y[0] != uyvx_in[1]) {
+			fprintf(stderr, "ref-bench: compress_uyvx_to_nv12 self-check failed\n");
+			exit(2);
+		}
+	}
+	{
+		uint8_t *output[3] = {conv_i444_y, conv_i444_u, conv_i444_v};
+		const uint32_t out_linesize[3] = {CONV_W, CONV_W, CONV_W};
+		convert_uyvx_to_i444(uyvx_in, CONV_ILS, 0, CONV_H, output, out_linesize);
+		/* No averaging: U = byte 0, V = byte 2, per pixel, written with
+		 * the luma stride (Q-3) — pixels (0,0), (960,0) and (0,1). */
+		if (conv_i444_u[0] != uyvx_in[0] || conv_i444_v[0] != uyvx_in[2] || conv_i444_y[0] != uyvx_in[1] ||
+			conv_i444_u[960] != uyvx_in[960u * 4u] || conv_i444_v[960] != uyvx_in[960u * 4u + 2u] ||
+			conv_i444_u[CONV_W] != uyvx_in[CONV_ILS] || conv_i444_v[CONV_W] != uyvx_in[CONV_ILS + 2u]) {
+			fprintf(stderr, "ref-bench: convert_uyvx_to_i444 self-check failed\n");
+			exit(2);
+		}
+	}
+	{
+		const uint8_t *input[3] = {i420_y, i420_u, i420_v};
+		const uint32_t in_linesize[3] = {CONV_W, CONV_W / 2, CONV_W / 2};
+		decompress_420(input, in_linesize, 0, CONV_H, packed420, CONV_W * 4u);
+		/* Memory bytes V U Y 0 (Q-1): pixel (0,0), pixel (1,0) (same
+		 * chroma) and row-1 pixel (0,1) (chroma row y/2, integer). */
+		if (packed420[0] != i420_v[0] || packed420[1] != i420_u[0] || packed420[2] != i420_y[0] ||
+			packed420[3] != 0 || packed420[4] != i420_v[0] || packed420[6] != i420_y[1] ||
+			packed420[CONV_W * 4u] != i420_v[0] || packed420[CONV_W * 4u + 2] != i420_y[CONV_W]) {
+			fprintf(stderr, "ref-bench: decompress_420 self-check failed\n");
+			exit(2);
+		}
+	}
+	{
+		decompress_422(packed422_in, CONV_W, 0, CONV_H, packed422, CONV_W * 4u, true);
+		/* leading_lum (YUY2): out word 0 = the input word; out word 1 =
+		 * [b2 b1 b2 b3]. Row 1 starts at byte CONV_W (Q-4: the row
+		 * stride is the pixel count — overlapping rows). */
+		const uint8_t *w0 = &packed422_in[0];
+		const uint8_t *w1 = &packed422_in[CONV_W];
+		if (packed422[0] != w0[0] || packed422[1] != w0[1] || packed422[2] != w0[2] || packed422[3] != w0[3] ||
+			packed422[4] != w0[2] || packed422[5] != w0[1] || packed422[6] != w0[2] || packed422[7] != w0[3] ||
+			packed422[CONV_W * 4u] != w1[0] || packed422[CONV_W * 4u + 1] != w1[1] ||
+			packed422[CONV_W * 4u + 2] != w1[2] || packed422[CONV_W * 4u + 3] != w1[3] ||
+			packed422[CONV_W * 4u + 4] != w1[2] || packed422[CONV_W * 4u + 5] != w1[1] ||
+			packed422[CONV_W * 4u + 6] != w1[2] || packed422[CONV_W * 4u + 7] != w1[3]) {
+			fprintf(stderr, "ref-bench: decompress_422 self-check failed\n");
+			exit(2);
+		}
 	}
 
 	/* mix_audio: recompute one channel in the identical add order —
@@ -542,6 +779,11 @@ struct bench
 static const struct bench benches[] = {
 	{"matmul4", work_matmul4},
 	{"nv12_to_rgb", work_nv12_to_rgb},
+	{"compress_uyvx_to_i420", work_compress_uyvx_to_i420},
+	{"compress_uyvx_to_nv12", work_compress_uyvx_to_nv12},
+	{"convert_uyvx_to_i444", work_convert_uyvx_to_i444},
+	{"decompress_420", work_decompress_420},
+	{"decompress_422", work_decompress_422},
 	{"audio_mix", work_audio_mix},
 	{"audio_kernels", work_audio_kernels},
 };
