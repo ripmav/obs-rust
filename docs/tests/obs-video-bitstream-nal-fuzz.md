@@ -2,8 +2,8 @@
 
 - Test file: `fuzz/fuzz_targets/nal_startcode.rs` (standalone `cargo-fuzz`
   crate, `fuzz/`)
-- Task: P2-17.3 (fuzz target; the "runs clean in CI" half is DEFERRED —
-  see Notes)
+- Task: P2-17.3 (fuzz target + CI wiring — the job lives in
+  `.github/workflows/fuzz.yml`, see Notes)
 - Golden files: none (seeds in `fuzz/corpus/nal_startcode/`)
 
 The target is a differential fuzz of the S-012 Annex-B start-code search:
@@ -47,18 +47,21 @@ Notes:
   harness gives the empty case a static byte; the Rust side still runs on
   the empty slice. ASan surfaced it on the first session — the only
   finding so far.
-- **CI wiring: DEFERRED (written reason).** No CI workflow in this repo
-  runs any cargo-fuzz target today — the fuzz crate is standalone (its
-  own `[workspace]`, excluded from the main workspace) and
-  `.github/workflows/` + `tools/` contain no fuzz step (the `dstr_ops` /
-  `calldata_ops` targets of P1-02.4 / P1-20.3 were verified the same
-  way: locally, with the run counts recorded in their matrices). Wiring
-  P2-17.3 into CI therefore requires editing a CI workflow file, which is
-  forbidden for this task; the done-when's substance ("runs clean") is
-  demonstrated by the 54.7M clean ASan runs above. A follow-up with CI
-  edit authority should add the job (recipe: nightly toolchain +
-  `cargo +nightly fuzz run nal_startcode -- -max_total_time=…` under
-  `fuzz/`, corpus committed).
+- **CI wiring: WIRED (P2-17.3).** `.github/workflows/fuzz.yml` runs the
+  target nightly (01:00 UTC, offset from the 00:30 soak) + on manual
+  dispatch: ubuntu-latest checks out the pinned obs-studio 33.0.1, links
+  it in (`tools/link-obs-source.sh` — `fuzz/build.rs` compiles the C
+  reference from the gitignored `libobs` symlink), installs nightly +
+  cargo-fuzz 0.13.2 (pinned), and runs
+  `cargo +nightly fuzz run nal_startcode -- -max_total_time=300` under
+  `fuzz/` (the committed corpus seeds run first). Red = a crash or a
+  differential mismatch; `fuzz/artifacts/` (crash reproducers /
+  interesting inputs) is uploaded on failure. Scope is `nal_startcode`
+  only — the other five targets (`dstr_ops`, `calldata_ops`, `avc`,
+  `hevc`, `av1`) are still verified locally, with their run counts in
+  their matrices; wiring them is a follow-up. The done-when's substance
+  ("runs clean") is demonstrated by the 54.7M clean ASan runs above;
+  the CI job keeps it true continuously.
 - **Build wiring.** `fuzz/build.rs` compiles `libobs/obs-nal.c` into the
   shared `obs_fuzz_c` archive (no shim needed — `obs-nal.h` only pulls
   the `util/c99defs.h` macros); `fuzz/Cargo.toml` gains the
