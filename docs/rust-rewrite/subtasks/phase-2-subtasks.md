@@ -80,7 +80,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Vectors: mediaconv `decompress`, `decompress422` (scripts 20, 21, 23, 24, 25).
   - Pitfalls: Q-1 — output byte order is `V U Y 0` (420) vs `Y U V 0` (nv12); reproduce exactly. Q-4 — `decompress_422` word count is `min(ils, ols)/2` and the same `in_linesize` is the byte stride.
   - Done when: byte-exact vs C.
-- [ ] **P2-04.3 SIMD port** — **deferred (2026-12-12):** the scalar logic ports (P2-04.1/.2) are done; the 4-pixel-group `std::simd` loops + the full D-2 contract (unaligned inputs, `ols0 % 4 != 0` group semantics, the 32-bit `width*4` wrap) land here. The scalar port deliberately diverges from C only out-of-contract (clipped trailing groups, skipped incomplete chroma pairs).
+- [x] **P2-04.3 SIMD port** — **delivered 2026-12-19 (P2-04.3, D-40=b — `wide` 1.8.0 admitted):** the 4-pixel-group loops use `wide` (`u8x16::shuffle_zeroing` → pshufb/vqtbl1q, exact scalar fallback); `std::simd` rejected as unstable (D-40, ADR 0005). Full D-2 contract: any alignment, bounds-checked writes (panic not corrupt), `ols0%4!=0` full-groups + clipped scalar tail, 32-bit `width*4` via `wrapping_*`. 11/11 mediaconv converter-replay scripts byte-exact (3 newly replayed: 10/12/22); nextest 1254/1254; cross-arch verified (qemu x86_64 SSE2+SSSE3, aarch64 NEON).
   - Files: `libobs/media-io/format-conversion.c` (288; C is SSE via `sse-intrin.h`, no scalar path).
   - Steps: implement the 4-pixel-group loops with `std::simd`; keep the 32-bit wrap of `width*4` (`wrapping_*`, overflow checks off per S-013 §9).
   - Spec: S-013 D-2, §9.
