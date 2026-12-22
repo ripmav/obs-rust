@@ -255,9 +255,10 @@ jobs:
           git clone -q https://github.com/simd-everywhere/simde.git
           cd simde && git checkout -q 24fa5420cd413621648063f04a09fa35c7afacf7
       - name: C baseline runner
-        # P0-17.2/.3: builds test/ref-bench against the pinned 33.0.1 C
-        # sources (same env pattern as the reference-dump step) and runs
-        # the three C workloads -> canonical bench JSON (schema 1).
+        # P0-17.2/.3 + P2-04.4: builds test/ref-bench against the pinned
+        # 33.0.1 C sources (same env pattern as the reference-dump step)
+        # and runs the C workloads (incl. the six format converters — the
+        # five new ones + nv12_to_rgb) -> canonical bench JSON (schema 1).
         env:
           CONFORMANCE_EXTRA_CFLAGS: >-
             -I${{ github.workspace }}/simde
@@ -275,6 +276,19 @@ jobs:
         run: |
           cargo bench -p obs-math --bench p017 -- --gate > rust-gate.json
           cat rust-gate.json
+      - name: Rust gate (obs-media-io)
+        # P2-04.4: the six format-converter benches in --gate mode — the
+        # same workloads as the C runner's format-conversion entries ->
+        # canonical bench JSON (schema 1). Not baseline-tracked yet (the
+        # six converter benches have no baseline.json entries until a CI
+        # re-baseline adopts them — the P2-16 precedent, so the regression
+        # gate ignores them); the --ratio report below is the P2-04.4
+        # done-when evidence ("≥ C speed on x86_64" is read off it — the
+        # Rust side is the SCALAR port until P2-04.3 lands, so the ratio
+        # may exceed 1.0 until then).
+        run: |
+          cargo bench -p obs-media-io --bench p204_convert -- --gate > rust-gate-media.json
+          cat rust-gate-media.json
       - name: compare vs committed baseline (blocking, P1-32.1)
         # P0-17.5: the 2% regression gate — BLOCKING since WP-46
         # (P1-32.1, --no-fail dropped). A tracked rust-side bench >2%
@@ -285,9 +299,14 @@ jobs:
         # reference (pinned C sources + simde — this repo's changes cannot
         # move them), their same-CPU deltas are drift (informational);
         # the remedy for toolchain/runner drift is a re-baseline.
+        # P2-04.4: the obs-media-io gate joins the inputs, and --ratio
+        # prints the same-run rust/c ratio table (informational — the
+        # P2-04.4 done-when report; the converter benches are not
+        # baseline-tracked yet, so the threshold cannot see them).
         run: |
           python3 test/ref-bench/compare.py test/ref-bench/baseline.json \
-            --current ref-bench.json --current rust-gate.json
+            --current ref-bench.json --current rust-gate.json \
+            --current rust-gate-media.json --ratio
       - name: upload bench JSON
         if: always()
         uses: actions/upload-artifact@v7
@@ -296,6 +315,7 @@ jobs:
           path: |
             ref-bench.json
             rust-gate.json
+            rust-gate-media.json
 
   c-swap:
     name: c-swap (obs-ffi non-test build)
