@@ -87,7 +87,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Vectors: S-013 `mediaconv` conformance (27 scripts) green.
   - Pitfalls: D-2 — C faults on unaligned inputs and overruns for `ols0` not a multiple of 4; Rust MUST accept any alignment, MUST NOT write outside `[0, rows*ols)`, SHOULD process only `ols0` pixels when `ols0 % 4 != 0`.
   - Done when: S-013 `mediaconv` conformance (27 scripts) green.
-- [ ] **P2-04.4 Benchmark** — **deferred (2026-12-12):** benchmark-gated (≥ C speed on x86_64); lands after P2-04.3 (SIMD).
+- [ ] **P2-04.4 Benchmark** — **deferred (2026-12-12):** benchmark-gated (≥ C speed on x86_64); lands after P2-04.3 (SIMD). **Update (2026-12-22, bookkeeping):** the bench IS delivered (#169 — `crates/obs-media-io/benches/p204_convert.rs`, all six converters, measured with #166's SIMD in the branch); the first CI report (run 51078428502, benchmarks job green) puts the Rust converters at **1.46–15.6× slower than C** on x86_64 — Done-when NOT met. Root-cause hint: the `wide` SIMD loops cover only the compress path; `decompress_420`/`decompress_nv12`/`decompress_422` are scalar (`convert.rs:557/644/719`) while GCC auto-vectorizes the C — the next perf move is SIMD-ing the decompress converters (follow-up work item, not this subtask).
   - Files: `crates/obs-media` benches (criterion, P0-17 harness).
   - Steps: bench all six converters against the C baseline stored in `docs/rust-rewrite/benchmarks.md`.
   - Done when: ≥ C speed on x86_64 (bench report).
@@ -361,9 +361,8 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Spec: S-012 Q-1, R34.
   - Vectors: nal.
   - Done when: vectors.
-- [ ] **P2-17.3 Fuzz** target.
+- [x] **P2-17.3 Fuzz** target — **delivered (2026-12-22, #165):** the CI fuzz job is wired — `ci: fuzz job for nal_startcode (P2-17.3 — "runs clean in CI")` (PR #165, merged, CI green). Done-when met: the target runs clean in CI; the local evidence stands (54.7M ASan runs, 0 artifacts — recipe: `docs/tests/obs-video-bitstream-nal-fuzz.md`). The former "CI wiring deferred" note predated #165 and is superseded.
   - Done when: fuzz target runs clean in CI.
-  - Note (deferred): target done + runs clean (54.7M ASan runs, 0 artifacts); CI wiring deferred (no CI workflow runs any cargo-fuzz target today; workflow edits out of scope). Recipe + reason: `docs/tests/obs-video-bitstream-nal-fuzz.md`. Follow-up: add the CI fuzz job when workflow-edit authority exists.
 
 ### P2-18 AVC
 
