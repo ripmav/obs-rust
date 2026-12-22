@@ -28,9 +28,10 @@
 //! - [`convert`]: the six pure pixel-format converters from
 //!   `format-conversion.c` — the packed→planar compressors
 //!   (`compress_uyvx_to_i420` / `_nv12`, `convert_uyvx_to_i444`) and the
-//!   planar→packed decoders (`decompress_420` / `_nv12` / `_422`) (P2-04.1/.2,
-//!   S-013 R30–R40; Q-1/Q-3/Q-4/Q-5 reproduced; D-2: the scalar port accepts
-//!   any alignment and never writes outside the given planes).
+//!   planar→packed decoders (`decompress_420` / `_nv12` / `_422`) (P2-04.1/.2/.3,
+//!   S-013 R30–R40; Q-1/Q-3/Q-4/Q-5 reproduced; D-2: the 4-pixel-group SIMD
+//!   port on the admitted `wide` crate (ADR 0005, D-40) accepts any alignment
+//!   and never writes outside the given planes).
 //! - [`scaler`]: the `Scaler` trait, the `VIDEO_SCALER_*` status codes and
 //!   the creation-argument shape from `video-scaler.h` (P2-03.1, S-044
 //!   R34/R35). The swscale-backed implementation is **deferred** (P2-03.2:
