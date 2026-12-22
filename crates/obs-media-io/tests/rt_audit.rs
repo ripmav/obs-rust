@@ -1,5 +1,6 @@
-//! P2-12 real-time audit harness (P2-12.1) + the video-tick run
-//! (P2-12.2-video): `assert_no_alloc` + lock-detect in pure std — no
+//! P2-12 real-time audit harness (P2-12.1) + the video- and audio-tick
+//! runs (P2-12.2-video / P2-12.2-audio): `assert_no_alloc` + lock-detect
+//! in pure std — no
 //! external `assert_no_alloc` crate (the crates are dependency-free /
 //! std-only), per ADR 0006's RT rules ("no allocation, no blocking lock,
 //! no syscall on the hot path; enforce with the harness from P2-12") and
@@ -52,7 +53,9 @@
 //!   pinned structurally instead: S-044 §7 (locks never held across a
 //!   callback), the P2-09 tests, and the wake round-trip budget the
 //!   video-tick tests below assert (a lock fight or a stalled wake
-//!   blows it).
+//!   blows it). The audio worker's locks (`inputs`/`mixes`) are
+//!   production-internal the same way — pinned structurally (S-044 §7,
+//!   the P2-08.4 loom model).
 //!
 //! # The run (P2-12.2)
 //!
@@ -70,11 +73,22 @@
 //!   R35) are legitimate and happen **outside** the window (the
 //!   "preallocated at connect" rule of ADR 0006); the exceptions are
 //!   documented in ADR 0006 §"P2-12 audit results".
-//! - **Audio tick — deferred.** The audio pending-buffer/tick path
-//!   lives in `audio_output.rs` on the parallel, unmerged
-//!   `feat/p2-08-audio-io` branch (PR #141 — not in this stack). The
-//!   audio tick runs under this same harness after P2-08 merges to
-//!   main.
+//! - **Audio tick — run here (P2-12.2-audio).** `audio_output.rs`
+//!   (P2-08) steady state under the window on the audio **worker**
+//!   thread (the `audio_thread` loop, the per-tick zeroing + mixes
+//!   table, the input callback, the clamp and the delivery — all
+//!   production code), driven in lock-step by the `FakeClock` seam and
+//!   registered via `AudioOutput::worker_thread_id` (the P2-12 seam —
+//!   mirrors video's). The window opens only after warm-up ticks (the
+//!   worker has started and registered its tid, and the
+//!   mixes/input list are in steady state), so only the steady-state
+//!   ticks are measured; the one-time setup allocations (`open`'s
+//!   `MixBuffers`, `connect`'s input-list entry) stay outside the
+//!   window (same "preallocated at connect" rule). The audio worker's
+//!   short-lived `inputs`/`mixes` mutexes are pinned structurally like
+//!   the video worker's (never held across a callback — the input lock
+//!   is released around each output callback; the P2-08.4 loom model +
+//!   the S-044 §7 discipline).
 //!
 //! Panic-safety (hard-won lesson 2): the window guard is RAII (a
 //! panicking test closes it via `Drop` — the window never stays open
@@ -90,7 +104,13 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use obs_media_io::enums::{VideoColorspace, VideoData, VideoFormat, VideoRangeType};
+use obs_media_io::audio_output::{
+    AudioOutputInfo, AudioOutputOptions, Clock, FakeClock, open as audio_open,
+};
+use obs_media_io::enums::{
+    AudioData, AudioFormat, AudioOutputData, SpeakerLayout, VideoColorspace, VideoData,
+    VideoFormat, VideoRangeType,
+};
 use obs_media_io::video_output::{VideoOutput, VideoOutputInfo, VideoOutputOptions, open};
 
 /// The bounded wait every cross-thread hand-off in this file uses (the
@@ -749,6 +769,119 @@ fn video_tick_producer_thread_does_not_alloc() {
         "every frame reached the callback"
     );
     out.stop();
+}
+
+// --------------------------------------------------------------------------
+// The audio-tick run (P2-12.2-audio)
+// --------------------------------------------------------------------------
+
+/// The audio run's callback counters (the callbacks run on the *audited
+/// worker thread* inside the window, so they must not allocate: no log,
+/// no `Vec`, no `format`). Unkeyed atomics — the one audio test in this
+/// file cannot be fed by a parallel test: `WINDOW_LOCK` serialises the
+/// windows crate-wide, and the counters are only read across one
+/// window.
+static AUDIO_IN_TICKS: AtomicU64 = AtomicU64::new(0);
+static AUDIO_OUT_DELIVERIES: AtomicU64 = AtomicU64::new(0);
+
+// As above (the `AudioInputCallback` slice note — `&[AudioOutputData]`
+// is a modelled C-ABI slice, not an FFI boundary).
+#[allow(improper_ctypes_definitions)]
+extern "C" fn rt_audio_input(
+    _param: usize,
+    _start_ts: u64,
+    _end_ts: u64,
+    _new_ts: &mut u64,
+    _active: u32,
+    _mixes: &[AudioOutputData],
+) -> bool {
+    AUDIO_IN_TICKS.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+extern "C" fn rt_audio_output(_param: usize, _mix_idx: usize, _data: &mut AudioData) {
+    AUDIO_OUT_DELIVERIES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// **P2-12.2-audio.** The steady-state audio tick under the window,
+/// audited on the audio **worker** thread (`Inner::run` — the ported
+/// `audio_thread`: the loop timing, the per-tick zeroing + mixes table,
+/// the input callback, the clamp and the delivery — all production
+/// code), driven in lock-step by the [`FakeClock`] seam: 3 warm-up
+/// ticks (the worker has started and registered its tid —
+/// `AudioOutput::worker_thread_id`, the P2-12 seam — and the
+/// mixes/input list are in steady state), then 30 ticks under a count
+/// window: zero allocations on the worker, every tick delivered. The
+/// one-time setup allocations (`open`'s `MixBuffers`, `connect`'s
+/// input-list entry) stay outside the window (ADR 0006's
+/// "preallocated at connect" rule). The window's own bookkeeping
+/// allocations (`RtWindow::open`'s registry reserve) happen before the
+/// window arms — and the driver side (`release_tick`: mutex + condvar,
+/// no allocation) is audited implicitly.
+#[test]
+fn audio_tick_steady_state_does_not_alloc() {
+    let clock = Arc::new(FakeClock::new(1_000_000_000));
+    let out = audio_open(
+        AudioOutputInfo {
+            name: Some("rt-audit".to_owned()),
+            samples_per_sec: 48_000,
+            format: AudioFormat::FloatPlanar,
+            speakers: SpeakerLayout::Stereo,
+            input_callback: rt_audio_input,
+            input_param: 0,
+        },
+        &AudioOutputOptions {
+            clock: Some(Arc::clone(&clock) as Arc<dyn Clock>),
+            ..Default::default()
+        },
+    )
+    .expect("open");
+    // C `aopen`: wait for the worker's first clock read (it has entered
+    // the first `sleep_until`); the tid is registered before the loop.
+    clock.wait_started();
+    // No conversion override — the input's conversion defaults to the
+    // output's (R75), so no resampler is created (R76) and the delivery
+    // path is the plain mix-buffer one.
+    assert!(out.connect(0, None, rt_audio_output, 0));
+
+    // Warm-up: 3 ticks — steady state before the window opens.
+    for _ in 0..3 {
+        clock.release_tick();
+    }
+    let worker = out
+        .worker_thread_id()
+        .expect("the worker registers its tid before its first tick");
+
+    let in0 = AUDIO_IN_TICKS.load(Ordering::Relaxed);
+    let out0 = AUDIO_OUT_DELIVERIES.load(Ordering::Relaxed);
+    let report = {
+        let _window = RtWindow::count(&[worker]);
+        for _ in 0..30 {
+            clock.release_tick();
+        }
+        Report::current()
+    };
+    assert_eq!(
+        report.violations, 0,
+        "the audio tick allocated on an audited thread (first: {} bytes)",
+        report.first_size
+    );
+    assert_eq!(
+        AUDIO_IN_TICKS.load(Ordering::Relaxed) - in0,
+        30,
+        "every tick reached the input callback"
+    );
+    assert_eq!(
+        AUDIO_OUT_DELIVERIES.load(Ordering::Relaxed) - out0,
+        30,
+        "every tick delivered to the output callback"
+    );
+
+    // C `aclose`: the stop flag alone does not wake a blocked
+    // `sleep_until` (Q-6) — release the pending tick, then join.
+    out.request_stop();
+    clock.release_pending();
+    out.close();
 }
 
 // --------------------------------------------------------------------------
