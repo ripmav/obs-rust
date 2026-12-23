@@ -30,14 +30,18 @@
 //! | P2-15.2  | PulseAudio     | `obs-audio-monitor-pulse`      | S-055 §7 |
 //! | P2-15.3  | WASAPI (win32) | `obs-audio-monitor-wasapi`    | S-065 §4 |
 //! | P2-15.4  | CoreAudio (osx)| `obs-audio-monitor-coreaudio` | S-065 §5 |
-//! | P2-15.4  | null           | `obs-audio-monitor-null`       | S-065 §3 |
+//! | P2-15.4  | null           | this crate, [`null`]           | S-065 §3 |
 //!
 //! Each is platform-gated (CMake/CI compile one backend per platform), so
 //! none of them can be built or hardware-verified on this host yet. This
 //! crate deliberately has **no dependencies** and no per-platform code — it
-//! is the contract only. The one implementable-here instance of the shape is
-//! the null backend (S-065-R01: every entry point is a no-op / `false` /
-//! `None`); it is exercised as a reference test double in [`tests`] below.
+//! is the contract only. The one implementable-here instance of the shape
+//! is the null backend (S-065-R01: every entry point is a no-op / `false` /
+//! `None`): C's `libobs/audio-monitoring/null/null-audio-monitoring.c`
+//! (35 lines) is ported in place as the [`null`] module (the P2-15.4
+//! reconciliation — the runtime fallback whose semantics are the contract;
+//! see the module docs + `docs/tests/obs-audio-monitor-null.md`). It
+//! doubles as the reference test double exercised in [`tests`] below.
 //!
 //! # Design notes (C → Rust)
 //!
@@ -161,17 +165,27 @@ pub trait MonitorBackend {
 /// nameable in signatures and docs.
 pub trait Source {}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The null backend (S-065 §3) — the port of C
+/// `libobs/audio-monitoring/null/null-audio-monitoring.c` (35 lines).
+///
+/// C's libobs links this backend where no real monitoring backend is
+/// wanted (Linux without PulseAudio, BSD, and CI smoke builds — S-055
+/// §9); it is the runtime **fallback**, so its semantics are the contract.
+/// The P2-15.4 reconciliation found the P2-15.1 test-double
+/// implementation-equivalent to the C — no behavioural change was needed;
+/// it is promoted here (implementation placement only — the trait
+/// interface is untouched) so the contract is public and testable from
+/// integration tests (`tests/null.rs`).
+pub mod null {
+    use crate::{DeviceEnumFn, MonitorBackend, Source};
 
-    /// The reference null backend (S-065 §3, S-065-R01) as a compile-time
-    /// test double: it proves the trait shape admits a trivial implementation
-    /// and pins the null semantics. The real `obs-audio-monitor-null` crate
-    /// (P2-15.4) is this six lines.
-    struct NullBackend;
+    /// The null backend: every entry point is a no-op / `false` /
+    /// `None` (S-065-R01) — no state, no logging, no thread.
+    pub struct NullBackend;
 
-    struct NullMonitor;
+    /// The null monitor (C's `audio_monitor_create` returns NULL, so no
+    /// monitor value ever exists — the unit type is the shape's carrier).
+    pub struct NullMonitor;
 
     impl Source for NullMonitor {}
 
@@ -179,27 +193,43 @@ mod tests {
         type Monitor = NullMonitor;
 
         fn is_available() -> bool {
+            // C `obs_audio_monitoring_available`: false (S-065-R01).
             false
         }
 
         fn enum_devices(_cb: DeviceEnumFn<'_>) {
-            // Delivers nothing; the callback is never invoked (S-065-R01).
+            // C `obs_enum_audio_monitoring_devices`: delivers nothing;
+            // the arguments are unused (S-065-R01).
         }
 
         fn devices_match(_id1: Option<&str>, _id2: Option<&str>) -> bool {
+            // C `devices_match`: false for **any** arguments (S-065-R01).
             false
         }
 
         fn create(_source: &impl Source) -> Option<NullMonitor> {
+            // C `audio_monitor_create`: NULL (S-065-R01).
             None
         }
 
-        fn reset(_monitor: &mut NullMonitor, _source: &impl Source) {}
+        fn reset(_monitor: &mut NullMonitor, _source: &impl Source) {
+            // C `audio_monitor_reset`: no-op for **any** pointer,
+            // including non-NULL (S-065-R01).
+        }
 
         fn destroy(_monitor: Option<&mut NullMonitor>) {
-            // Even a non-NULL foreign pointer is a no-op (S-065-R01).
+            // C `audio_monitor_destroy`: no-op for **any** pointer —
+            // including a non-NULL foreign one (the engine only destroys
+            // monitors it created, but the reference accepts anything;
+            // S-065-R01).
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::null::{NullBackend, NullMonitor};
+    use super::*;
 
     #[test]
     fn null_backend_is_unavailable_and_no_ops() {
