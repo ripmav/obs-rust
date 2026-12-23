@@ -16,6 +16,11 @@
 //! (`initialize_com`, obs-windows.c: `CoInitializeEx(0,
 //! COINIT_APARTMENTTHREADED)`); the port mirrors that: the caller (the
 //! engine port) owns COM initialization on the calling thread.
+//!
+//! The module is `pub` (windows-only) so the integration tests can pin the
+//! vtable slot offsets with [`core::offset_of!`] (`tests/contract.rs`, the
+//! bug-round-1 pin — a swapped vtable field is silent UB at runtime and the
+//! compiler cannot catch it).
 
 use std::os::raw::c_void;
 
@@ -125,7 +130,16 @@ pub const STGM_READ: u32 = 0;
 pub const AUDCLNT_SHAREMODE_SHARED: i32 = 1;
 
 // ---- ole32 exports ----
-
+//
+// The `#[link]` directive is REQUIRED here: the house precedent of bare
+// `extern "system"` decls (obs-util/src/winapi.rs's kernel32 externs) works
+// only because std itself references kernel32, so its import lib is always
+// on the link line — that mechanism does NOT extend to COM import libs.
+// Nothing else in the dep graph puts ole32.lib on the MSVC link line, so
+// without the directive this is an LNK2019 at the first binary link (a
+// P4-05 time bomb: the lib alone never links a binary). Harmless if a
+// future dependency adds ole32 explicitly.
+#[link(name = "ole32")]
 unsafe extern "system" {
     /// C `CoCreateInstance` (combaseapi.h).
     pub fn CoCreateInstance(
@@ -242,11 +256,11 @@ pub struct ImmDeviceEnumeratorVtable {
     /// C `GetDefaultAudioEndpoint` (slot 3).
     pub get_default_audio_endpoint:
         unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT,
-    /// C `EnumAudioEndpoints` (slot 4).
+    /// C `GetDevice` (slot 4).
+    pub get_device: unsafe extern "system" fn(*mut c_void, *const u16, *mut *mut c_void) -> HRESULT,
+    /// C `EnumAudioEndpoints` (slot 5).
     pub enum_audio_endpoints:
         unsafe extern "system" fn(*mut c_void, i32, u32, *mut *mut c_void) -> HRESULT,
-    /// C `GetDevice` (slot 5).
-    pub get_device: unsafe extern "system" fn(*mut c_void, *const u16, *mut *mut c_void) -> HRESULT,
 }
 
 /// `IMMDevice`'s vtable (mmdeviceapi.idl) — the three interface methods

@@ -36,6 +36,12 @@ pub fn prefix(source: &str) -> String {
 /// sites are all in the `#[cfg(windows)]` modules.
 #[cfg(windows)]
 pub(crate) fn warn(source: &str, line: &str) {
+    // The handler runs OUTSIDE the lock: in edition 2024 an `if let` scrutinee
+    // temporary drops at the end of the scrutinee — the `MutexGuard` is gone
+    // before the block runs, so a logging handler that re-enters the logger
+    // cannot deadlock. The line READS as if the lock were held; do not
+    // "fix" it by hoisting the guard into a `let` (that WOULD deadlock on a
+    // re-entrant handler).
     if let Some(handler) = *LOGGER.lock().expect("log handler mutex poisoned") {
         handler(&format!("{}{line}", prefix(source)));
     }

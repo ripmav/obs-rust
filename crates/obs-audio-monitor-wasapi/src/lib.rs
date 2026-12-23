@@ -108,8 +108,10 @@
 mod engine;
 #[cfg(windows)]
 mod enumerate;
+// `pub` (windows-only): the integration tests pin the vtable slot offsets
+// against this module with `core::offset_of!` (tests/contract.rs).
 #[cfg(windows)]
-mod ffi;
+pub mod ffi;
 #[cfg(windows)]
 mod output;
 #[cfg(windows)]

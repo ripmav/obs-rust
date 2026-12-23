@@ -108,6 +108,11 @@ pub(crate) fn create_resampler(
     to: &ResampleInfo,
     from: &ResampleInfo,
 ) -> Option<Box<dyn Resampler>> {
+    // Statement temporary: the `MutexGuard` from `engine()` drops at the
+    // end of this `let` (edition 2024), so the factory call below runs
+    // WITHOUT the engine lock held — a factory that reads engine state
+    // cannot deadlock. (Same statement-temporary shape as `log::warn`'s
+    // `if let` — do not hoist the guard into a longer-lived binding.)
     let factory = engine().resampler_factory;
     match factory {
         Some(factory) => factory(to, from).ok(),

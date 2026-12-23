@@ -67,6 +67,73 @@ struct SourceStateShim;
 #[cfg(windows)]
 impl obs_audio_monitor::Source for SourceStateShim {}
 
+// ------------------------------------------------ vtable slot pin (Windows)
+
+#[cfg(windows)]
+#[test]
+fn vtable_field_order_pins_idl_slots() {
+    // Bug-round-1 pin (P2-15.3): the mmdeviceapi.idl / audioclient.idl /
+    // propsys.idl method order, pinned via `core::offset_of!`. Every field
+    // is one function pointer, so field N of a vtable struct sits at
+    // slot * size_of::<*mut c_void>() — a swapped declaration (the round-1
+    // bug: GetDevice/EnumAudioEndpoints transcribed in the wrong order) is
+    // silent UB at runtime and the compiler cannot catch it; this test can.
+    // This cannot run on the Linux/macOS CI hosts (windows-gated) — the
+    // windows CI job runs it; that is the pin.
+    use core::ffi::c_void;
+    use core::mem::{offset_of, size_of};
+    use obs_audio_monitor_wasapi::ffi::*;
+
+    const P: usize = size_of::<*mut c_void>();
+
+    // IUnknown's three slots — the vtable prefix of every interface.
+    assert_eq!(offset_of!(UnknownVtable, query_interface), 0);
+    assert_eq!(offset_of!(UnknownVtable, add_ref), P);
+    assert_eq!(offset_of!(UnknownVtable, release), 2 * P);
+
+    // IMMDeviceEnumerator (mmdeviceapi.idl) — the round-1 bug lived here:
+    // GetDefaultAudioEndpoint@3, GetDevice@4, EnumAudioEndpoints@5.
+    assert_eq!(
+        offset_of!(ImmDeviceEnumeratorVtable, get_default_audio_endpoint),
+        3 * P
+    );
+    assert_eq!(offset_of!(ImmDeviceEnumeratorVtable, get_device), 4 * P);
+    assert_eq!(
+        offset_of!(ImmDeviceEnumeratorVtable, enum_audio_endpoints),
+        5 * P
+    );
+
+    // IMMDevice (mmdeviceapi.idl): Activate@3, OpenPropertyStore@4, GetId@5.
+    assert_eq!(offset_of!(ImmDeviceVtable, activate), 3 * P);
+    assert_eq!(offset_of!(ImmDeviceVtable, open_property_store), 4 * P);
+    assert_eq!(offset_of!(ImmDeviceVtable, get_id), 5 * P);
+
+    // IMMDeviceCollection (mmdeviceapi.idl): GetCount@3, Item@4.
+    assert_eq!(offset_of!(ImmDeviceCollectionVtable, get_count), 3 * P);
+    assert_eq!(offset_of!(ImmDeviceCollectionVtable, item), 4 * P);
+
+    // IAudioClient (audioclient.idl): Initialize@3 … GetService@14.
+    assert_eq!(offset_of!(AudioClientVtable, initialize), 3 * P);
+    assert_eq!(offset_of!(AudioClientVtable, get_buffer_size), 4 * P);
+    assert_eq!(offset_of!(AudioClientVtable, get_stream_latency), 5 * P);
+    assert_eq!(offset_of!(AudioClientVtable, get_current_padding), 6 * P);
+    assert_eq!(offset_of!(AudioClientVtable, is_format_supported), 7 * P);
+    assert_eq!(offset_of!(AudioClientVtable, get_mix_format), 8 * P);
+    assert_eq!(offset_of!(AudioClientVtable, get_device_period), 9 * P);
+    assert_eq!(offset_of!(AudioClientVtable, start), 10 * P);
+    assert_eq!(offset_of!(AudioClientVtable, stop), 11 * P);
+    assert_eq!(offset_of!(AudioClientVtable, reset), 12 * P);
+    assert_eq!(offset_of!(AudioClientVtable, set_event_handle), 13 * P);
+    assert_eq!(offset_of!(AudioClientVtable, get_service), 14 * P);
+
+    // IAudioRenderClient (audioclient.idl): GetBuffer@3, ReleaseBuffer@4.
+    assert_eq!(offset_of!(AudioRenderClientVtable, get_buffer), 3 * P);
+    assert_eq!(offset_of!(AudioRenderClientVtable, release_buffer), 4 * P);
+
+    // IPropertyStore (propsys.idl): GetValue@3.
+    assert_eq!(offset_of!(PropertyStoreVtable, get_value), 3 * P);
+}
+
 // ------------------------------------------------ device-id matching
 
 #[test]
