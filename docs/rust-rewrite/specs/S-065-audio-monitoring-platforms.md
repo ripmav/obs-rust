@@ -264,7 +264,7 @@ struct audio_monitor {
 	struct deque empty_buffers; /* AudioQueueBufferRef (8 B) each */
 	struct deque new_data;      /* resampled packed-float bytes */
 	audio_resampler_t *resampler;
-	size_t buffer_size;         /* bytes per AudioQueueBuffer = 300 ms of audio */
+	size_t buffer_size;         /* bytes per AudioQueueBuffer = 30 ms of audio */
 	size_t wait_size;           /* refill threshold to unpause */
 	uint32_t channels;          /* engine channel count (S-013-R07) */
 	volatile bool active;
@@ -281,7 +281,7 @@ struct audio_monitor {
      `kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked`, `mBytesPerFrame = mBytesPerPacket = 4 * channels`, `mFramesPerPacket = 1`, `mChannelsPerFrame = channels`, `mBitsPerChannel = 32`. The
      queue therefore plays at **engine** rate — CoreAudio does any conversion to the hardware rate;
      unlike WASAPI there is no resample to the device rate.
-  1. `buffer_size = 4 * channels * rate / 100 * 3` (300 ms); `wait_size = 3 * buffer_size` (900 ms);
+  1. `buffer_size = 4 * channels * rate / 100 * 3` (30 ms); `wait_size = 3 * buffer_size` (90 ms);
      `pthread_mutex_init_value(&mutex)` (static init, so a later failure path can still safely
      `pthread_mutex_destroy`).
   1. `uid = obs->audio.monitoring_device_id`. If `!uid || !*uid`: return false — **no log** (WASAPI logs
@@ -311,7 +311,7 @@ struct audio_monitor {
   `resample_data[0]` in place (no clipping). Lock the mutex; push `bytes` into `new_data`; if
   `new_data.size >= wait_size`: `wait_size = 0`; fill as many empty buffers as possible (R27, break on
   insufficient data); if `paused`: `AudioQueueStart(queue)` and `paused = false`. Unlock.
-  Note the initial `wait_size` is 900 ms but the queue starts empty and running at init: the first
+  Note the initial `wait_size` is 90 ms but the queue starts empty and running at init: the first
   playback with any data fills buffers immediately (`new_data.size >= 0` is always true when `wait_size`
   is 0 — after the first refill `wait_size` stays 0 until a pause, R28).
 - **S-065-R27** `fill_buffer(monitor)` (mutex held): if `new_data.size < buffer_size` return false. Pop a
@@ -322,7 +322,7 @@ struct audio_monitor {
 - **S-065-R28** `buffer_audio` (AudioQueue completion callback, per consumed buffer): lock the mutex;
   push the buffer into `empty_buffers`; fill as many as possible (R27). If `empty_buffers.size == 3 * sizeof(AudioQueueBufferRef)` (all three back, i.e. the queue starved): `paused = true`;
   `wait_size = 3 * buffer_size`; `AudioQueuePause(queue)`. Unlock. The queue therefore pauses on
-  underrun and resumes only when 900 ms of new audio has accumulated (R26).
+  underrun and resumes only when 90 ms of new audio has accumulated (R26).
 
 ### 5.4 Free, create, reset, destroy
 

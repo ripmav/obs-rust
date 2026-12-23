@@ -15,8 +15,8 @@
 //! - [`asbd`] — the `AudioStreamBasicDescription` fields the queue init
 //!   builds (S-065-R24/R24b: engine rate, float, packed, 32-bit).
 //! - [`buffer_size`] / [`wait_size`] — the buffer arithmetic of
-//!   S-065-R24 step 3 (the C's formula is binding; see the note there on
-//!   the spec's "300 ms" gloss).
+//!   S-065-R24 step 3 (the C's formula is binding — 30 ms / 90 ms; see the
+//!   note there).
 
 // ------------------------------------------------- virtual-device list (Q-6)
 
@@ -211,18 +211,18 @@ pub fn asbd(sample_rate: f64, channels: u32) -> Asbd {
 /// C `monitor->buffer_size = channels * sizeof(float) * rate / 100 * 3`
 /// (S-065-R24 step 3): the left-associative C arithmetic
 /// (`((channels * 4 * rate) / 100) * 3`) is kept exactly (integer
-/// division before the ×3). NOTE: S-065-R24 glosses the result "300 ms"
-/// (and `wait_size` "900 ms"); the pinned formula actually yields 30 ms
-/// (90 ms) at 48 kHz stereo — the **formula** is the reference behaviour
-/// and is what this port reproduces (the gloss is the spec's arithmetic
-/// slip, flagged for the spec owner; the port does not "fix" it).
+/// division before the ×3). NOTE: S-065-R24 formerly glossed the result
+/// "300 ms" (a spec arithmetic slip, corrected 2026-12-23); the pinned
+/// formula yields **30 ms** (`wait_size` **90 ms**) at 48 kHz stereo —
+/// the **formula** is the reference behaviour and is what this port
+/// reproduces (integer division before the ×3, test-pinned).
 pub fn buffer_size(channels: u32, sample_rate: u32) -> usize {
     (u64::from(channels) * 4 * u64::from(sample_rate) / 100 * 3) as usize
 }
 
 /// C `monitor->wait_size = monitor->buffer_size * 3` (S-065-R24 step 3) —
-/// the refill threshold that unpauses the queue (3 × `buffer_size`; the
-/// spec's "900 ms" gloss carries the same slip as above).
+/// the refill threshold that unpauses the queue (3 × `buffer_size` —
+/// 90 ms at 48 kHz stereo).
 pub fn wait_size(buffer_size: usize) -> usize {
     buffer_size * 3
 }

@@ -124,9 +124,10 @@ pub trait MonitorBackend {
     /// first (S-055 R34, S-065: both ids are resolved when `"default"`).
     /// PulseAudio additionally appends `.monitor` to both sides, so a
     /// *capture* device id matches the monitoring *output* id iff it is that
-    /// output's `.monitor` (S-055 Q-5); WASAPI/CoreAudio compare the resolved
-    /// endpoint ids directly. `None` (C's `NULL`) on either side never
-    /// matches. The engine calls this both from the backends' create path
+    /// output's `.monitor` (S-055 Q-5); WASAPI compares the resolved
+    /// endpoint ids (S-065-R06); CoreAudio compares the device **names**
+    /// (S-065-R22/Q-5 — its C `devices_match` is name-based). `None` (C's
+    /// `NULL`) on either side never matches. The engine calls this both from the backends' create path
     /// (ignore mode) and from
     /// `obs_source_audio_output_capture_device_changed`
     /// (`libobs/obs-source.c`); on macOS the engine resolves `"default"` to

@@ -96,6 +96,11 @@
 //! - **D-2** (the reset race): the port serialises reset against the
 //!   playback/completion callbacks through the monitor's state mutex —
 //!   the documented deviation the spec requires ([`output`]).
+//! - **RT (C-parity, not met — house-wide):** the playback/completion paths
+//!   allocate per call and take a blocking state mutex; the C reference has
+//!   the same shape (deque growth + `pthread_mutex`). The audio-thread RT
+//!   rule binds at the engine port (P4-05); the port matches the C, it does
+//!   not improve on it.
 //!
 //! # Testing
 //!
