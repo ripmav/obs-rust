@@ -75,7 +75,8 @@
 //! libpulse; the pure helpers come from the real libpulse, as in C). The C
 //! conformance vectors (`test/conformance/scripts/utilrest/pulse_*.script`)
 //! stay the C oracle (`run.sh check utilrest` — untouched by this crate);
-//! the Rust tests mirror what they pin. See `docs/tests/audio-monitor-pulse.md`.
+//! the Rust tests mirror what they pin. See `docs/tests/obs-audio-monitor-pulse-playback.md`
+//! and `docs/tests/obs-audio-monitor-pulse-contract.md`.
 
 #[cfg(target_os = "linux")]
 mod engine;

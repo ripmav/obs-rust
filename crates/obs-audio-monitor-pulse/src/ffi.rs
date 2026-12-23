@@ -35,6 +35,11 @@ pub const PA_SAMPLE_FLOAT32LE: PaSampleFormat = 5;
 pub const PA_SAMPLE_S32LE: PaSampleFormat = 7;
 /// C `PA_SAMPLE_INVALID`.
 pub const PA_SAMPLE_INVALID: PaSampleFormat = -1;
+// (PA_SAMPLE_ALAW: C's `pulseaudio_to_obs_audio_format` has no ALAW arm
+// (`default: AUDIO_FORMAT_UNKNOWN`); the port's catch-all reproduces that and
+// the aLaw→float32 fallback is pinned by the vector + test — dropped, dead
+// surface. Note the libpulse 17 enum interleaves ULAW/BE variants: U8=0,
+// ALAW=1, ULAW=2, S16LE=3, S16BE=4, FLOAT32LE=5, FLOAT32BE=6, S32LE=7.)
 
 /// C `struct pa_sample_spec` (sample.h).
 #[repr(C)]
