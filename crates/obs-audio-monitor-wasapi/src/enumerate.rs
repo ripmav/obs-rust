@@ -107,10 +107,12 @@ fn get_device_info(cb: &mut DeviceEnumFn<'_>, collection: *mut c_void, idx: u32)
     // SAFETY: `open_property_store` succeeded — `store` is a live
     // IPropertyStore (one reference; released on every path below).
     let mut name_var = ffi::PropVariant::ZEROED;
-    // SAFETY: `name_var` is valid PROPVARIANT storage (oversized for the
-    // real layout — see [`ffi::PropVariant`]); PropVariantInit writes the
-    // real layout's `vt`/reserved fields through it.
-    unsafe { ffi::PropVariantInit(&mut name_var) };
+    // C: PropVariantInit(&name_var) — now a SAFE Rust inline (PropVariantInit
+    // is a header inline, not an ole32 export — see [`ffi::prop_variant_init`]);
+    // it writes `vt` (offset 0), the SDK inline's whole job. `name_var` is
+    // valid PROPVARIANT storage (the faithful 24-byte mirror — see
+    // [`ffi::PropVariant`]).
+    ffi::prop_variant_init(&mut name_var);
     // SAFETY: `store` is a live IPropertyStore (just opened); `key` is the
     // C's PKEY (a static); `name_var` is the initialised storage above.
     if unsafe { ffi::get_value(store, &ffi::PKEY_DEVICE_FRIENDLYNAME, &mut name_var) }.is_err() {

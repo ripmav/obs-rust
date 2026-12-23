@@ -5,8 +5,14 @@
 //!
 //! ADR 0005 rule 1: this is a platform audio crate (WASAPI) — `unsafe` is
 //! allowed here; every `unsafe` block carries a SAFETY comment. The vtable
-//! layouts mirror the IDL method order (mmdeviceapi.idl / audioclient.idl /
-//! propsys.idl): each interface's methods follow IUnknown's three slots
+//! layouts mirror the SDK interface method order — the authoritative source
+//! is **winapi-0.3.9** (SDK-derived COM bindings; COM vtables are frozen
+//! since Vista, so the order cannot have changed): `src/um/mmdeviceapi.rs:121`
+//! (IMMDevice), `:140` (IMMDeviceCollection), `:156` (IMMDeviceEnumerator),
+//! `src/um/audioclient.rs:70` (IAudioClient), `:112` (IAudioRenderClient),
+//! `src/um/propsys.rs:14` (IPropertyStore) — the `interface!` macro body
+//! lists methods in vtable-slot order (slot 3 = the first method after
+//! IUnknown's 3). Each interface's methods follow IUnknown's three slots
 //! (QueryInterface / AddRef / Release). Only the slots this backend calls
 //! are declared — a truncated tail is never called through (the vtable
 //! object in memory continues past the declared struct; reading the
@@ -139,6 +145,16 @@ pub const AUDCLNT_SHAREMODE_SHARED: i32 = 1;
 // without the directive this is an LNK2019 at the first binary link (a
 // P4-05 time bomb: the lib alone never links a binary). Harmless if a
 // future dependency adds ole32 explicitly.
+//
+// `PropVariantInit` is deliberately NOT declared here (bug round 2): it is
+// a propsys.h/propidl.h header INLINE (its whole job is `pv->vt =
+// VT_EMPTY`), not an ole32 export — the metadata-generated windows-sys
+// bindings declare `PropVariantClear` as an ole32.dll export
+// (windows-sys-0.52.0 src/Windows/Win32/System/Com/StructuredStorage/
+// mod.rs:64) but contain NO `PropVariantInit` anywhere (grep: zero hits in
+// the whole crate), so an `extern "system"` decl of it would fail the
+// Windows link with LNK2019. The crate reproduces the inline in Rust — see
+// [`prop_variant_init`].
 #[link(name = "ole32")]
 unsafe extern "system" {
     /// C `CoCreateInstance` (combaseapi.h).
@@ -154,43 +170,74 @@ unsafe extern "system" {
     /// results.
     pub fn CoTaskMemFree(ptr: *mut c_void);
 
-    /// C `PropVariantInit` (propsys.h).
-    pub fn PropVariantInit(pv: *mut PropVariant);
-
-    /// C `PropVariantClear` (propsys.h).
+    /// C `PropVariantClear` (propsys.h) — an ole32.dll export (windows-sys
+    /// StructuredStorage/mod.rs:64).
     pub fn PropVariantClear(pv: *mut PropVariant) -> HRESULT;
 }
 
 // ---- PROPVARIANT / WAVEFORMATEX ----
 
-/// C `PROPVARIANT` (wtypes.h) — modelled as an opaque, 8-byte-aligned
-/// buffer: the real layout's union dominates (x64: 32 bytes incl. the
-/// `vt` / reserved tail; x86: 20), and the buffer is oversized for every
-/// variant — only offset 0 (the union's first word — for VT_LPWSTR, the
-/// NUL-terminated UTF-16 string `pwszVal`) is ever read. [`PropVariantInit`]
-/// / [`PropVariantClear`] operate on the real layout through this storage.
+/// C `VT_EMPTY` (wtypes.h, `VARENUM`) — [`prop_variant_init`]'s value.
+/// (windows-sys-0.52.0 src/Windows/Win32/System/Variant/mod.rs:201 —
+/// `VT_EMPTY = 0`; `VARENUM = u16`, mod.rs:241.)
+const VT_EMPTY: u16 = 0;
+
+/// C `PROPVARIANT` (wtypes.h) — the faithful layout, verified field-by-
+/// field against the SDK-derived bindings: winapi-0.3.9
+/// src/um/propidl.rs:135 (`vt: VARTYPE` — `VARTYPE = c_ushort`,
+/// shared/wtypes.rs:239 — then `wReserved1-3: WORD`, then the `data`
+/// union) and the metadata-generated windows-sys-0.52
+/// StructuredStorage/mod.rs:689-724 (compiled layout check, x86_64:
+/// `size_of` 24 / `align_of` 8 / `offset_of!(vt)` 0 / union @ 8 /
+/// `pwszVal` at union offset 0 — the same layout on x86_64-pc-windows-
+/// msvc; the mirror is layout-identical on 32-bit x86 as well: 24 bytes /
+/// align 8, the union's largest member there being 12 bytes (CAUB/BSTRBLOB)
+/// padded to the union's 8-byte alignment). So: `vt` @ 0 (u16),
+/// `wReserved1-3` @ 2/4/6, the C union @ 8 (16 bytes on x64 — its largest
+/// members are 16 bytes, e.g. CAUB/BSTRBLOB = {ULONG; BYTE*}). Only the
+/// union's first word (offset 8 — for VT_LPWSTR, the NUL-terminated UTF-16
+/// string `pwszVal`) is ever read.
+///
+/// NOTE (bug round 2): the round-1 mirror modelled this as an oversized
+/// opaque 32-byte buffer with the union at offset 0 — wrong on both counts
+/// (the real size is 24 bytes; `vt` — not the union — sits at offset 0, and
+/// a VT_LPWSTR variant's `pwszVal` is at offset 8). The old offset-0 `pwsz()`
+/// read would have interpreted `{vt, reserved}` as the string pointer (for
+/// VT_LPWSTR = 31: the pointer 0x1F).
 #[repr(C, align(8))]
 pub struct PropVariant {
-    /// The union's first word (offset 0) — for VT_LPWSTR, the `pwszVal`
-    /// string pointer.
-    union_word0: u64,
-    /// The remainder of the C layout (union tail + `vt` + reserved) —
-    /// opaque, never interpreted.
-    opaque_tail: [u64; 3],
+    /// C `vt` (`VARENUM`, u16) — offset 0.
+    vt: u16,
+    /// C `wReserved1` / `wReserved2` / `wReserved3` (wtypes.h) — offsets
+    /// 2/4/6, never interpreted.
+    w_reserved: [u16; 3],
+    /// The C union (`Anonymous`, wtypes.h) — offset 8, 16 bytes. Only the
+    /// first word is ever read (VT_LPWSTR's `pwszVal`).
+    data: [u64; 2],
 }
 
 impl PropVariant {
-    /// Zeroed storage (C: the `PropVariantInit`'d local).
+    /// Zeroed storage (C: the [`prop_variant_init`]'d local).
     pub const ZEROED: Self = Self {
-        union_word0: 0,
-        opaque_tail: [0; 3],
+        vt: 0,
+        w_reserved: [0; 3],
+        data: [0; 2],
     };
 
-    /// C `name_var.pwszVal` — the VT_LPWSTR string pointer (offset 0; the
-    /// integer→pointer cast truncates correctly on 32-bit targets).
+    /// C `name_var.pwszVal` — the VT_LPWSTR string pointer (the union's
+    /// first word, offset 8; the integer→pointer cast truncates correctly
+    /// on 32-bit targets).
     pub fn pwsz(&self) -> *const u16 {
-        self.union_word0 as *const u16
+        self.data[0] as *const u16
     }
+}
+
+/// C `PropVariantInit` (propidl.h) — a header INLINE, not an ole32 export
+/// (see the ole32 block comment above; the round-1 `extern "system"` decl
+/// would fail the Windows link with LNK2019). The SDK inline's whole job
+/// is `pv->vt = VT_EMPTY` — reproduced here (bug round 2).
+pub fn prop_variant_init(pv: &mut PropVariant) {
+    pv.vt = VT_EMPTY;
 }
 
 /// C `WAVEFORMATEX` (mmreg.h).
@@ -247,24 +294,31 @@ pub struct UnknownVtable {
     pub release: unsafe extern "system" fn(*mut c_void) -> u32,
 }
 
-/// `IMMDeviceEnumerator`'s vtable (mmdeviceapi.idl) — the three interface
-/// methods this backend calls (the registration slots follow; never called).
+/// `IMMDeviceEnumerator`'s vtable — winapi-0.3.9 src/um/mmdeviceapi.rs:156
+/// (the `interface!` body lists the methods in vtable-slot order:
+/// EnumAudioEndpoints@3 (:157), GetDefaultAudioEndpoint@4 (:162),
+/// GetDevice@5 (:167); the registration slots 6/7 follow; never called).
+/// Bug round 2: this struct declared GetDefault@3/GetDevice@4/Enum@5 —
+/// wrong against winapi (and so was the original Default@3/Enum@4/
+/// GetDevice@5 that round 1 "swapped" it into).
 #[repr(C)]
 pub struct ImmDeviceEnumeratorVtable {
     /// IUnknown's prefix.
     pub unknown: UnknownVtable,
-    /// C `GetDefaultAudioEndpoint` (slot 3).
-    pub get_default_audio_endpoint:
-        unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT,
-    /// C `GetDevice` (slot 4).
-    pub get_device: unsafe extern "system" fn(*mut c_void, *const u16, *mut *mut c_void) -> HRESULT,
-    /// C `EnumAudioEndpoints` (slot 5).
+    /// C `EnumAudioEndpoints` (slot 3 — winapi mmdeviceapi.rs:157).
     pub enum_audio_endpoints:
         unsafe extern "system" fn(*mut c_void, i32, u32, *mut *mut c_void) -> HRESULT,
+    /// C `GetDefaultAudioEndpoint` (slot 4 — winapi mmdeviceapi.rs:162).
+    pub get_default_audio_endpoint:
+        unsafe extern "system" fn(*mut c_void, i32, i32, *mut *mut c_void) -> HRESULT,
+    /// C `GetDevice` (slot 5 — winapi mmdeviceapi.rs:167).
+    pub get_device: unsafe extern "system" fn(*mut c_void, *const u16, *mut *mut c_void) -> HRESULT,
 }
 
-/// `IMMDevice`'s vtable (mmdeviceapi.idl) — the three interface methods
-/// this backend calls (`GetState` follows; never called).
+/// `IMMDevice`'s vtable — winapi-0.3.9 src/um/mmdeviceapi.rs:121
+/// (Activate@3 (:122), OpenPropertyStore@4 (:128), GetId@5 (:132); the
+/// three interface methods this backend calls; `GetState`@6 (:135) follows;
+/// never called).
 #[repr(C)]
 pub struct ImmDeviceVtable {
     /// IUnknown's prefix.
@@ -284,8 +338,9 @@ pub struct ImmDeviceVtable {
     pub get_id: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> HRESULT,
 }
 
-/// `IMMDeviceCollection`'s vtable (mmdeviceapi.idl) — both interface
-/// methods.
+/// `IMMDeviceCollection`'s vtable — winapi-0.3.9
+/// src/um/mmdeviceapi.rs:140 (GetCount@3 (:141), Item@4 (:144) — both
+/// interface methods).
 #[repr(C)]
 pub struct ImmDeviceCollectionVtable {
     /// IUnknown's prefix.
@@ -296,7 +351,8 @@ pub struct ImmDeviceCollectionVtable {
     pub item: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> HRESULT,
 }
 
-/// `IAudioClient`'s vtable (audioclient.idl) — **all twelve** interface
+/// `IAudioClient`'s vtable — winapi-0.3.9 src/um/audioclient.rs:70
+/// (Initialize@3 (:71) … GetService@14 (:106)) — **all twelve** interface
 /// methods are declared (the backend calls up to `GetService`, slot 14;
 /// the slots in between must be present for the offsets to line up).
 #[repr(C)]
@@ -344,7 +400,9 @@ pub struct AudioClientVtable {
         unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> HRESULT,
 }
 
-/// `IAudioRenderClient`'s vtable (audioclient.idl) — both interface methods.
+/// `IAudioRenderClient`'s vtable — winapi-0.3.9
+/// src/um/audioclient.rs:112 (GetBuffer@3 (:113), ReleaseBuffer@4 (:117) —
+/// both interface methods).
 #[repr(C)]
 pub struct AudioRenderClientVtable {
     /// IUnknown's prefix.
@@ -355,13 +413,25 @@ pub struct AudioRenderClientVtable {
     pub release_buffer: unsafe extern "system" fn(*mut c_void, u32, u32) -> HRESULT,
 }
 
-/// `IPropertyStore`'s vtable (propsys.idl) — `GetValue` (the only method
-/// this backend calls; the rest follow; never called).
+/// `IPropertyStore`'s vtable — winapi-0.3.9 src/um/propsys.rs:14
+/// (GetCount@3 (:15), GetAt@4 (:18), GetValue@5 (:22); SetValue/Commit
+/// follow; never called). Bug round 2: the round-1 struct declared
+/// `GetValue` at slot 3 — calling it through `GetValue`'s
+/// `(store, key, propvariant)` signature would have invoked the real
+/// `GetCount` (signature `(store, DWORD*)`) = a signature-mismatched vtable
+/// call = UB. The crate only CALLS `GetValue` (slot 5), but GetCount/GetAt
+/// must be declared for the slot offsets to line up.
 #[repr(C)]
 pub struct PropertyStoreVtable {
     /// IUnknown's prefix.
     pub unknown: UnknownVtable,
-    /// C `GetValue` (slot 3).
+    /// C `GetCount` (slot 3 — winapi propsys.rs:15; never called — declared
+    /// so `GetValue` sits at slot 5).
+    pub get_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT,
+    /// C `GetAt` (slot 4 — winapi propsys.rs:18; never called — declared so
+    /// `GetValue` sits at slot 5).
+    pub get_at: unsafe extern "system" fn(*mut c_void, u32, *mut PropertyKey) -> HRESULT,
+    /// C `GetValue` (slot 5 — winapi propsys.rs:22).
     pub get_value:
         unsafe extern "system" fn(*mut c_void, *const PropertyKey, *mut PropVariant) -> HRESULT,
 }
@@ -415,9 +485,9 @@ pub unsafe fn get_default_audio_endpoint(
     role: i32,
 ) -> Result<*mut c_void, HRESULT> {
     let mut device: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `enumerator` is live; the slot is the IDL's first interface
-    // method after IUnknown (mmdeviceapi.idl); `device` is valid out-param
-    // storage; on success it holds a new COM reference.
+    // SAFETY: `enumerator` is live; the slot is the IDL's SECOND interface
+    // method after IUnknown (slot 4 — winapi mmdeviceapi.rs:162); `device`
+    // is valid out-param storage; on success it holds a new COM reference.
     let hr = unsafe {
         (vtable_of::<ImmDeviceEnumeratorVtable>(enumerator).get_default_audio_endpoint)(
             enumerator,
@@ -443,9 +513,10 @@ pub unsafe fn enum_audio_endpoints(
     state_mask: u32,
 ) -> Result<*mut c_void, HRESULT> {
     let mut collection: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `enumerator` is live; the slot is the IDL's second interface
-    // method; `collection` is valid out-param storage; on success it holds
-    // a new COM reference.
+    // SAFETY: `enumerator` is live; the slot is the IDL's FIRST interface
+    // method after IUnknown (slot 3 — winapi mmdeviceapi.rs:157);
+    // `collection` is valid out-param storage; on success it holds a new
+    // COM reference.
     let hr = unsafe {
         (vtable_of::<ImmDeviceEnumeratorVtable>(enumerator).enum_audio_endpoints)(
             enumerator,
@@ -468,9 +539,10 @@ pub unsafe fn enum_audio_endpoints(
 /// NUL-terminated UTF-16 device id, live for the call.
 pub unsafe fn get_device(enumerator: *mut c_void, id: *const u16) -> Result<*mut c_void, HRESULT> {
     let mut device: *mut c_void = std::ptr::null_mut();
-    // SAFETY: `enumerator` is live; the slot is the IDL's third interface
-    // method; `id` is valid NUL-terminated UTF-16; `device` is valid
-    // out-param storage; on success it holds a new COM reference.
+    // SAFETY: `enumerator` is live; the slot is the IDL's THIRD interface
+    // method (slot 5 — winapi mmdeviceapi.rs:167); `id` is valid
+    // NUL-terminated UTF-16; `device` is valid out-param storage; on
+    // success it holds a new COM reference.
     let hr = unsafe {
         (vtable_of::<ImmDeviceEnumeratorVtable>(enumerator).get_device)(enumerator, id, &mut device)
     };
@@ -585,15 +657,16 @@ pub unsafe fn item(collection: *mut c_void, idx: u32) -> Result<*mut c_void, HRE
 /// # Safety
 ///
 /// `store` is a live `IPropertyStore`; `key` points to a live PROPERTYKEY;
-/// `pv` is valid PROPVARIANT storage (initialised with [`PropVariantInit`];
+/// `pv` is valid PROPVARIANT storage (initialised with [`prop_variant_init`];
 /// the variant must be cleared with [`PropVariantClear`] afterwards).
 pub unsafe fn get_value(
     store: *mut c_void,
     key: *const PropertyKey,
     pv: *mut PropVariant,
 ) -> Result<(), HRESULT> {
-    // SAFETY: `store` is live; the slot is the IDL's first interface
-    // method; `key`/`pv` per the caller's invariant.
+    // SAFETY: `store` is live; the slot is the IDL's THIRD interface method
+    // (slot 5 — winapi propsys.rs:22; GetCount/GetAt occupy slots 3/4);
+    // `key`/`pv` per the caller's invariant.
     let hr = unsafe { (vtable_of::<PropertyStoreVtable>(store).get_value)(store, key, pv) };
     if failed(hr) { Err(hr) } else { Ok(()) }
 }

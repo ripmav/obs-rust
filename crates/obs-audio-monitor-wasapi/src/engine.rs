@@ -109,10 +109,13 @@ pub(crate) fn create_resampler(
     from: &ResampleInfo,
 ) -> Option<Box<dyn Resampler>> {
     // Statement temporary: the `MutexGuard` from `engine()` drops at the
-    // end of this `let` (edition 2024), so the factory call below runs
-    // WITHOUT the engine lock held — a factory that reads engine state
-    // cannot deadlock. (Same statement-temporary shape as `log::warn`'s
-    // `if let` — do not hoist the guard into a longer-lived binding.)
+    // end of this `let` statement — in EVERY edition (a `let`-statement
+    // temporary always drops at the statement end), so the factory call
+    // below runs WITHOUT the engine lock held — a factory that reads
+    // engine state cannot deadlock. (Contrast `log::warn`'s `if let`: there
+    // the guard's drop at the SCRUTINEE end — not the block end — is the
+    // edition-2024 rule; two different mechanisms, same "do not hoist"
+    // conclusion.)
     let factory = engine().resampler_factory;
     match factory {
         Some(factory) => factory(to, from).ok(),

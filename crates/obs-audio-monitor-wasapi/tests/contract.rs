@@ -72,14 +72,19 @@ impl obs_audio_monitor::Source for SourceStateShim {}
 #[cfg(windows)]
 #[test]
 fn vtable_field_order_pins_idl_slots() {
-    // Bug-round-1 pin (P2-15.3): the mmdeviceapi.idl / audioclient.idl /
-    // propsys.idl method order, pinned via `core::offset_of!`. Every field
-    // is one function pointer, so field N of a vtable struct sits at
-    // slot * size_of::<*mut c_void>() — a swapped declaration (the round-1
-    // bug: GetDevice/EnumAudioEndpoints transcribed in the wrong order) is
-    // silent UB at runtime and the compiler cannot catch it; this test can.
-    // This cannot run on the Linux/macOS CI hosts (windows-gated) — the
-    // windows CI job runs it; that is the pin.
+    // Bug-round-1 pin (P2-15.3, mappings corrected in bug round 2): the SDK
+    // interface method order per **winapi-0.3.9** (SDK-derived; COM vtables
+    // are frozen since Vista) — src/um/mmdeviceapi.rs:121/140/156,
+    // src/um/audioclient.rs:70/112, src/um/propsys.rs:14 — pinned via
+    // `core::offset_of!`. Every field is one function pointer, so field N
+    // of a vtable struct sits at slot * size_of::<*mut c_void>() — a
+    // swapped declaration is silent UB at runtime and the compiler cannot
+    // catch it; this test can. (Round 1 pinned the WRONG enumerator +
+    // PropertyStore mappings — GetDevice@4/Enum@5 and GetValue@3 — from a
+    // recalled IDL order; winapi says Enum@3/Default@4/GetDevice@5 and
+    // GetCount@3/GetAt@4/GetValue@5.) This cannot run on the Linux/macOS
+    // CI hosts (windows-gated) — the windows CI job runs it; that is the
+    // pin.
     use core::ffi::c_void;
     use core::mem::{offset_of, size_of};
     use obs_audio_monitor_wasapi::ffi::*;
@@ -91,28 +96,32 @@ fn vtable_field_order_pins_idl_slots() {
     assert_eq!(offset_of!(UnknownVtable, add_ref), P);
     assert_eq!(offset_of!(UnknownVtable, release), 2 * P);
 
-    // IMMDeviceEnumerator (mmdeviceapi.idl) — the round-1 bug lived here:
-    // GetDefaultAudioEndpoint@3, GetDevice@4, EnumAudioEndpoints@5.
-    assert_eq!(
-        offset_of!(ImmDeviceEnumeratorVtable, get_default_audio_endpoint),
-        3 * P
-    );
-    assert_eq!(offset_of!(ImmDeviceEnumeratorVtable, get_device), 4 * P);
+    // IMMDeviceEnumerator (winapi mmdeviceapi.rs:156): EnumAudioEndpoints@3,
+    // GetDefaultAudioEndpoint@4, GetDevice@5 — the round-1/round-2 bug
+    // lived here (round 1 "swapped" the original Default@3/Enum@4/
+    // GetDevice@5 into GetDefault@3/GetDevice@4/Enum@5 — both wrong
+    // against winapi).
     assert_eq!(
         offset_of!(ImmDeviceEnumeratorVtable, enum_audio_endpoints),
-        5 * P
+        3 * P
     );
+    assert_eq!(
+        offset_of!(ImmDeviceEnumeratorVtable, get_default_audio_endpoint),
+        4 * P
+    );
+    assert_eq!(offset_of!(ImmDeviceEnumeratorVtable, get_device), 5 * P);
 
-    // IMMDevice (mmdeviceapi.idl): Activate@3, OpenPropertyStore@4, GetId@5.
+    // IMMDevice (winapi mmdeviceapi.rs:121): Activate@3, OpenPropertyStore@4,
+    // GetId@5.
     assert_eq!(offset_of!(ImmDeviceVtable, activate), 3 * P);
     assert_eq!(offset_of!(ImmDeviceVtable, open_property_store), 4 * P);
     assert_eq!(offset_of!(ImmDeviceVtable, get_id), 5 * P);
 
-    // IMMDeviceCollection (mmdeviceapi.idl): GetCount@3, Item@4.
+    // IMMDeviceCollection (winapi mmdeviceapi.rs:140): GetCount@3, Item@4.
     assert_eq!(offset_of!(ImmDeviceCollectionVtable, get_count), 3 * P);
     assert_eq!(offset_of!(ImmDeviceCollectionVtable, item), 4 * P);
 
-    // IAudioClient (audioclient.idl): Initialize@3 … GetService@14.
+    // IAudioClient (winapi audioclient.rs:70): Initialize@3 … GetService@14.
     assert_eq!(offset_of!(AudioClientVtable, initialize), 3 * P);
     assert_eq!(offset_of!(AudioClientVtable, get_buffer_size), 4 * P);
     assert_eq!(offset_of!(AudioClientVtable, get_stream_latency), 5 * P);
@@ -126,12 +135,18 @@ fn vtable_field_order_pins_idl_slots() {
     assert_eq!(offset_of!(AudioClientVtable, set_event_handle), 13 * P);
     assert_eq!(offset_of!(AudioClientVtable, get_service), 14 * P);
 
-    // IAudioRenderClient (audioclient.idl): GetBuffer@3, ReleaseBuffer@4.
+    // IAudioRenderClient (winapi audioclient.rs:112): GetBuffer@3,
+    // ReleaseBuffer@4.
     assert_eq!(offset_of!(AudioRenderClientVtable, get_buffer), 3 * P);
     assert_eq!(offset_of!(AudioRenderClientVtable, release_buffer), 4 * P);
 
-    // IPropertyStore (propsys.idl): GetValue@3.
-    assert_eq!(offset_of!(PropertyStoreVtable, get_value), 3 * P);
+    // IPropertyStore (winapi propsys.rs:14): GetCount@3, GetAt@4,
+    // GetValue@5 — round 1 declared GetValue@3 (wrong: the real slot 3 is
+    // GetCount; a GetValue-signature call through it = UB). GetCount/GetAt
+    // are declared (never called) so GetValue sits at slot 5.
+    assert_eq!(offset_of!(PropertyStoreVtable, get_count), 3 * P);
+    assert_eq!(offset_of!(PropertyStoreVtable, get_at), 4 * P);
+    assert_eq!(offset_of!(PropertyStoreVtable, get_value), 5 * P);
 }
 
 // ------------------------------------------------ device-id matching
