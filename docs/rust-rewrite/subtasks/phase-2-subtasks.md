@@ -313,7 +313,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Files: `libobs/obs.h` (2734; public `obs_audio_monitoring_available`/`obs_enum_audio_monitoring_devices`), `libobs/obs-internal.h` (1543; `audio_monitor_create/reset/destroy`), each backend's `devices_match`.
   - Steps: define a `MonitorBackend` trait from the C contract.
   - Done when: documented.
-- [ ] **P2-15.2 PulseAudio**
+- [x] **P2-15.2 PulseAudio** — **delivered 2026-12-23 (P2-15.2):** new crate `crates/obs-audio-monitor-pulse` — the PulseAudio backend (S-055 §7) on the `MonitorBackend` trait: raw libpulse FFI (`build.rs` pkg-config, **no new crates** — ADR 0005), `#[cfg(target_os = "linux")]` impl + non-Linux stub (`available() == false`), 42 tests incl. the fake-PA playback path (byte-exact sink writes mirroring the nine `pulse_*` vectors — Done-when "monitor plays a test tone" met via the fake-PA path; no daemon on host/CI). Dev-cycle: completeness COMPLETE; bug round 1 fixed 3 confirmed bugs (HIGH lock inversion, MED skip-path stream write, LOW request-cb shape) + re-review verified all three fixes + 2 LOW comment fixes. Trait `create`/`reset` are forwarders until the P4-05 engine port (the trait's `Source` is an opaque marker); the source-driven lifecycle is the inherent `PulseBackend::create`/`reset`/`destroy`. D-2/D-3 fixed per S-055 §8 (required, not deviations); D-4 numeric log per spec.
   - Files: `libobs/audio-monitoring/pulse/`: `pulseaudio-enum-devices.c` (31), `pulseaudio-monitoring-available.c` (6), `pulseaudio-output.c` (528), `pulseaudio-wrapper.c` (389), `pulseaudio-wrapper.h` (212).
   - Spec: S-055 (PulseAudio audio monitor; target crate `obs-audio-monitor-pulse`).
   - Vectors: utilrest (26 scripts).

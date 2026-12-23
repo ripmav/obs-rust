@@ -472,6 +472,18 @@ fn write_reentrant_feed_during_write_is_skipped() {
         // immutable borrow of `source` — `feed` takes `&self` (a second
         // shared borrow: sound). The source outlives the hook (the hook is
         // cleared before the source dies).
+        // ALIASING (intentional, test-only): `SourceState::feed` re-borrows
+        // the monitor through its stored `NonNull` (`monitor.as_mut()`), so
+        // the nested feed creates a second unique borrow of the monitor
+        // while the outer feed's borrow is still live — overlapping unique
+        // borrows, UB under Stacked/Tree Borrows (Miri would flag it), with
+        // no product impact: the pattern deliberately models the engine
+        // firing the capture callback on another thread (the exact scenario
+        // bug 1's locking exists for) through a single-threaded fake, and
+        // the nested call only try-locks and returns. If this crate ever
+        // gains a Miri gate, route the nested fire through a busy-probe
+        // seam instead of a full `feed` (at some fidelity cost) rather than
+        // relying on this note.
         unsafe {
             (*source_ptr).feed(&AudioInput {
                 frames: 4,

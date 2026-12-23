@@ -649,7 +649,7 @@ fn do_stream_write(monitor: &mut PulseMonitor) {
 /// here; the locks are held by the caller).
 fn write_locked(pb: &mut Playback) {
     let Some(stream) = pb.stream else {
-        return; // unreachable: the write only runs for a connected monitor
+        return; // reachable while a free is in flight — the free routine took the stream under the lock; the intended no-op for that window
     };
     // (1) If the internal buffer grew past 2 × tlength, grow the stream's
     // buffer to match (C: all attrs but tlength → (uint32_t)-1, tlength → the
