@@ -77,6 +77,12 @@
 //! stay the C oracle (`run.sh check utilrest` — untouched by this crate);
 //! the Rust tests mirror what they pin. See `docs/tests/obs-audio-monitor-pulse-playback.md`
 //! and `docs/tests/obs-audio-monitor-pulse-contract.md`.
+//!
+//! The free routine's lock discipline (the stream teardown must run with the
+//! playback lock dropped — C's `pulseaudio_stop_playback` is lock-free) is
+//! pinned by a hidden test seam, `playback_lock_free`, probed from the fake
+//! server's disconnect hook (`free_teardown_runs_with_playback_lock_dropped`
+//! in the contract tests).
 
 #[cfg(target_os = "linux")]
 mod engine;
@@ -99,7 +105,7 @@ pub use engine::{
 #[cfg(target_os = "linux")]
 pub use log::{Level, set_log_handler};
 #[cfg(target_os = "linux")]
-pub use output::PulseMonitor;
+pub use output::{PulseMonitor, playback_lock_free};
 #[cfg(target_os = "linux")]
 pub use source::{AudioInput, SourceState};
 

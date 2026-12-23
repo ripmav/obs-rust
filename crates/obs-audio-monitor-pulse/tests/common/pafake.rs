@@ -114,12 +114,18 @@ struct FakeContext {
 }
 
 /// C `pa_stream_t` — the fake's boxed stream state.
-struct FakeStream {
+pub struct FakeStream {
     #[allow(dead_code)]
     refs: c_int,
     corked: bool,
     #[allow(dead_code)]
     connected: bool,
+    /// The registered write callback + userdata — the C
+    /// `pa_stream_request_cb_t` shape: `(stream, nbytes, userdata)` (3
+    /// params; stream.h). The monitor only ever clears it (`None`);
+    /// [`fire_write_callback`] exercises the stored/fired shape.
+    write_cb: Option<unsafe extern "C" fn(*mut FakeStream, usize, *mut c_void)>,
+    write_cb_ud: *mut c_void,
 }
 
 // Context states (def.h) — the fake's own copies (the crate's ffi module is
@@ -229,6 +235,18 @@ thread_local! {
     /// The captured `blog` lines (level + the "pulse-am: ..." text).
     static LOGS: RefCell<Vec<(Level, String)>> = const { RefCell::new(Vec::new()) };
     static RESAMPLER_FAIL: RefCell<bool> = const { RefCell::new(false) };
+    /// Per-`resample` failure (the C `audio_resampler_resample` returning
+    /// `false` — distinct from [`RESAMPLER_FAIL`], the CREATE failure).
+    static RESAMPLE_FAIL: RefCell<bool> = const { RefCell::new(false) };
+    /// The most recent stream (the write-callback shape pin fires its stored
+    /// callback — [`fire_write_callback`]).
+    static LAST_STREAM: RefCell<Option<*mut FakeStream>> = const { RefCell::new(None) };
+    /// The teardown probe hook (the lock-discipline test): fired inside
+    /// `pa_stream_disconnect` — see [`set_disconnect_hook`].
+    static DISCONNECT_HOOK: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    /// The reentrant-feed hook (the try-lock-busy test): fired inside
+    /// `pa_stream_begin_write` — see [`set_begin_write_hook`].
+    static BEGIN_WRITE_HOOK: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
 const WBUF_SIZE: usize = 1 << 16;
@@ -261,6 +279,10 @@ pub fn setup() -> MutexGuard<'static, ()> {
     WBUF.with(|w| w.borrow_mut().clear());
     LOGS.with(|l| l.borrow_mut().clear());
     RESAMPLER_FAIL.with(|f| *f.borrow_mut() = false);
+    RESAMPLE_FAIL.with(|f| *f.borrow_mut() = false);
+    LAST_STREAM.with(|s| *s.borrow_mut() = None);
+    DISCONNECT_HOOK.with(|h| *h.borrow_mut() = None);
+    BEGIN_WRITE_HOOK.with(|h| *h.borrow_mut() = None);
     obs_audio_monitor_pulse::reset();
     set_log_handler(Some(capture_log));
     obs_audio_monitor_pulse::set_resampler_factory(Some(fake_resampler_factory));
@@ -380,6 +402,61 @@ pub fn set_resampler_fail(fail: bool) {
     RESAMPLER_FAIL.with(|f| *f.borrow_mut() = fail);
 }
 
+/// Make the fake resampler's `resample` fail (the C
+/// `audio_resampler_resample` returning `false` — the playback path skips
+/// the packet, but the stream write still runs, S-055 R39). Distinct from
+/// [`set_resampler_fail`] (the CREATE failure — `audio_resampler_create`
+/// NULL). `setup()` clears it.
+pub fn set_resample_fail(fail: bool) {
+    RESAMPLE_FAIL.with(|f| *f.borrow_mut() = fail);
+}
+
+/// Install (or, with `None`, remove) the teardown probe hook — the callback
+/// the fake fires inside `pa_stream_disconnect`. The lock-discipline test
+/// probes the monitor's playback lock from here (the free routine's stream
+/// teardown must run with the lock DROPPED —
+/// `obs_audio_monitor_pulse::playback_lock_free`); `setup()` clears it. The
+/// hook runs on the test thread, synchronously inside the teardown call.
+pub fn set_disconnect_hook(hook: Option<Box<dyn Fn()>>) {
+    DISCONNECT_HOOK.with(|h| *h.borrow_mut() = hook);
+}
+
+/// Install (or, with `None`, remove) the reentrant-feed hook — the callback
+/// the fake fires inside `pa_stream_begin_write`, where `do_stream_write`
+/// holds the monitor's playback lock. The try-lock-busy test fires the
+/// source's capture callback from here (the engine firing on another thread
+/// — the fake fires it synchronously); `setup()` clears it.
+pub fn set_begin_write_hook(hook: Option<Box<dyn Fn()>>) {
+    BEGIN_WRITE_HOOK.with(|h| *h.borrow_mut() = hook);
+}
+
+/// The most recent stream's pointer (the write-callback shape pin; the
+/// stream is alive until the monitor unrefs it — fire before destroy).
+pub fn last_stream() -> Option<*mut FakeStream> {
+    LAST_STREAM.with(|s| *s.borrow())
+}
+
+/// Fire the most recent stream's stored write callback the way libpulse
+/// would: `cb(stream, nbytes, userdata)` — the C `pa_stream_request_cb_t`
+/// call shape (3 params, the byte count BEFORE the userdata; stream.h). The
+/// port itself only ever clears the callback (`None`); this exercises the
+/// shape the fake stores (the ABI pin — see the `PaStreamRequestCb` test).
+pub fn fire_write_callback(nbytes: usize) {
+    let Some(stream) = LAST_STREAM.with(|s| *s.borrow()) else {
+        return;
+    };
+    // SAFETY: `stream` is a live fake stream (created by
+    // pa_stream_new_with_proplist; the test fires before the monitor
+    // destroys it); `write_cb`/`write_cb_ud` were stored by
+    // pa_stream_set_write_callback.
+    let (cb, ud) = unsafe { ((*stream).write_cb, (*stream).write_cb_ud) };
+    if let Some(cb) = cb {
+        // SAFETY: `cb` is the valid extern fn the test registered; `stream`/
+        // `ud` are the live arguments (the C API's contract).
+        unsafe { cb(stream, nbytes, ud) };
+    }
+}
+
 /// Build FLOAT_PLANAR input planes from f32 slices (little-endian bytes —
 /// the fake resampler + the C reference reinterpret them natively on LE).
 pub fn float_planes(planes: &[&[f32]]) -> Vec<Vec<u8>> {
@@ -421,6 +498,10 @@ impl Resampler for FakeResampler {
         input: &[&[u8]],
         in_frames: u32,
     ) -> Result<ResampleOutcome<'_>, ResamplerError> {
+        if RESAMPLE_FAIL.with(|f| *f.borrow()) {
+            // The C: `audio_resampler_resample` returned `false`.
+            return Err(ResamplerError::Convert);
+        }
         let ch = get_audio_channels(self.to.speakers) as usize;
         let fch = get_audio_channels(self.from.speakers) as usize;
         self.buf.clear();
@@ -832,11 +913,15 @@ unsafe extern "C" fn pa_stream_new_with_proplist(
         map3: map.map[3],
         map4: map.map[4],
     });
-    Box::into_raw(Box::new(FakeStream {
+    let stream = Box::into_raw(Box::new(FakeStream {
         refs: 1,
         corked: false,
         connected: false,
-    }))
+        write_cb: None,
+        write_cb_ud: std::ptr::null_mut(),
+    }));
+    LAST_STREAM.with(|s| *s.borrow_mut() = Some(stream));
+    stream
 }
 
 #[unsafe(no_mangle)]
@@ -884,12 +969,21 @@ unsafe extern "C" fn pa_stream_connect_playback(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pa_stream_set_write_callback(
-    _s: *mut FakeStream,
-    cb: Option<unsafe extern "C" fn(*mut FakeStream, *mut c_void, usize, *mut c_void)>,
-    _d: *mut c_void,
+pub unsafe extern "C" fn pa_stream_set_write_callback(
+    s: *mut FakeStream,
+    cb: Option<unsafe extern "C" fn(*mut FakeStream, usize, *mut c_void)>,
+    d: *mut c_void,
 ) {
     record(PaEvent::WriteCallbackSet { set: cb.is_some() });
+    if !s.is_null() {
+        // SAFETY: `s` is a live fake stream (created by
+        // pa_stream_new_with_proplist, not yet unrefed); the crate holds the
+        // only reference.
+        unsafe {
+            (*s).write_cb = cb;
+            (*s).write_cb_ud = d;
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -899,6 +993,13 @@ unsafe extern "C" fn pa_stream_disconnect(s: *mut FakeStream) -> c_int {
         // SAFETY: `s` is a live fake stream; the crate holds the only reference.
         unsafe { (*s).connected = false };
     }
+    // The lock-discipline probe hook (if installed): it runs inside the
+    // teardown, where the free routine must hold NO playback lock.
+    DISCONNECT_HOOK.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook();
+        }
+    });
     0
 }
 
@@ -968,6 +1069,14 @@ unsafe extern "C" fn pa_stream_begin_write(
     data: *mut *mut c_void,
     nbytes: *mut usize,
 ) -> c_int {
+    // The reentrant-feed hook (if installed): it runs while `do_stream_write`
+    // holds the playback lock — a capture callback fired from here hits the
+    // try-lock-busy path (S-055 R39).
+    BEGIN_WRITE_HOOK.with(|h| {
+        if let Some(hook) = h.borrow().as_ref() {
+            hook();
+        }
+    });
     let (begin_ret, begin_size) = cfg(|c| (c.begin_ret, c.begin_size));
     if begin_ret != 0 {
         record(PaEvent::BeginWriteFail);

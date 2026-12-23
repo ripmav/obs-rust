@@ -21,7 +21,9 @@ mod common;
 
 use common::pafake::{self, PaEvent};
 use obs_audio_monitor::MonitorBackend;
-use obs_audio_monitor_pulse::{PulseBackend, SourceState, set_monitoring_device};
+use obs_audio_monitor_pulse::{
+    PulseBackend, PulseMonitor, SourceState, playback_lock_free, set_monitoring_device,
+};
 
 /// The vectors' `mon_play` input (planar float, L=v R=-v).
 fn tone(v0: f32, step: f32, frames: u32) -> Vec<Vec<u8>> {
@@ -620,4 +622,133 @@ fn destroy_null_is_a_noop() {
     // C `audio_monitor_destroy(NULL)`: a no-op.
     PulseBackend::destroy(None);
     assert_eq!(obs_audio_monitor_pulse::monitor_count(), 0);
+}
+
+// --------------------------------------- bug round 1: the free routine's lock discipline
+
+thread_local! {
+    /// The teardown-probe result: 0 = the hook never fired, 1 = it fired
+    /// with the playback lock HELD (the AB-BA inversion), 2 = it fired with
+    /// the lock dropped (the required discipline).
+    static TEARDOWN_PROBE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn free_teardown_runs_with_playback_lock_dropped() {
+    // Bug round 1 (bug 1): `monitor_free` must run the stream teardown
+    // (disconnect → write-callback clear → unref) with the playback lock
+    // DROPPED — C's `pulseaudio_stop_playback` takes no playback lock, and
+    // holding it across the mainloop-locking teardown would invert
+    // `do_stream_write`'s mainloop → playback ordering (an AB-BA deadlock
+    // the moment the playback path runs on its own thread — P4-05). The
+    // fake fires the disconnect hook inside `pa_stream_disconnect`; the hook
+    // probes the monitor's playback lock (the `playback_lock_free` seam).
+    //
+    // A genuine threaded deadlock test is not feasible through the safe API
+    // (the monitor/source types are !Send/!Sync and the fake's state is
+    // thread-local — see the bug-round report); this probe pins the lock
+    // discipline the threaded deadlock hinges on.
+    let _guard = pafake::setup();
+    pafake::set_server("pulse", "16.1", Some("alsa_output.a"));
+    pafake::add_sink("alsa_output.a", "A", "f32", 48000, 2);
+    set_monitoring_device(Some("alsa_output.a"));
+    let mut source = SourceState::new("src");
+    let mut monitor = PulseBackend::create(&mut source).expect("create succeeds");
+
+    let monitor_ptr: *const PulseMonitor = &*monitor;
+    pafake::set_disconnect_hook(Some(Box::new(move || {
+        // SAFETY: the hook runs synchronously inside `monitor_free`'s
+        // teardown (single-threaded test; the monitor Box is alive and not
+        // moved — the same back-pointer dance `source.rs`'s registration
+        // does). The probe only try-locks the playback mutex — well-defined
+        // even if the discipline regressed (try_lock on a held mutex is
+        // safe).
+        let free = unsafe { playback_lock_free(&*monitor_ptr) };
+        TEARDOWN_PROBE.set(if free { 2 } else { 1 });
+    })));
+
+    PulseBackend::destroy(Some(&mut monitor));
+    // The hook holds a pointer into the monitor — drop it before the Box.
+    pafake::set_disconnect_hook(None);
+
+    assert_eq!(
+        TEARDOWN_PROBE.with(|c| c.get()),
+        2,
+        "the teardown must run with the playback lock dropped (1 = the lock \n\
+         was held — the AB-BA inversion `do_stream_write` would hit)"
+    );
+    // The discipline fix must not drop cleanup steps: the full stop
+    // sequence + the counters still run.
+    let text: String = pafake::events()
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(
+        text.contains("Disconnect")
+            && text.contains("WriteCallbackSet { set: false }")
+            && text.contains("StreamUnref"),
+        "the teardown sequence is intact: {text}"
+    );
+    let logs = pafake::log_lines();
+    logs_contain(
+        &logs,
+        "info pulse-am: Stopped Monitoring in 'alsa_output.a'",
+    );
+    logs_contain(&logs, "info pulse-am: Got 0 packets with 0 frames");
+}
+
+// --------------------------------------- bug round 1: the request-callback shape
+
+thread_local! {
+    /// What the fired write callback saw: (stream, nbytes, userdata).
+    static CB_SEEN: std::cell::RefCell<
+        Option<(*mut std::os::raw::c_void, usize, *mut std::os::raw::c_void)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// The 3-param `pa_stream_request_cb_t` shape (stream.h): `(stream,
+/// nbytes, userdata)` — the byte count BEFORE the userdata.
+unsafe extern "C" fn request_cb(
+    s: *mut pafake::FakeStream,
+    nbytes: usize,
+    ud: *mut std::os::raw::c_void,
+) {
+    CB_SEEN.with(|c| *c.borrow_mut() = Some((s.cast(), nbytes, ud)));
+}
+
+#[test]
+fn stream_request_cb_call_shape() {
+    // Bug round 1 (bug 3): `pa_stream_request_cb_t` (stream.h) is
+    // `void (*)(pa_stream *p, size_t nbytes, void *userdata)` — 3 params,
+    // the byte count BEFORE the userdata. The crate's `PaStreamRequestCb`
+    // alias is pinned by the `stream_request_cb_shape_matches_c` unit test;
+    // this exercises the fake's stored/fired shape (the port itself only
+    // ever clears the callback — `None`, as in C — so nothing exercises the
+    // shape through the backend today).
+    let _guard = pafake::setup();
+    pafake::set_server("pulse", "16.1", Some("alsa_output.a"));
+    pafake::add_sink("alsa_output.a", "A", "f32", 48000, 2);
+    set_monitoring_device(Some("alsa_output.a"));
+    let mut source = SourceState::new("src");
+    let mut monitor = PulseBackend::create(&mut source).expect("create succeeds");
+    let stream = pafake::last_stream().expect("the create made a stream");
+
+    CB_SEEN.with(|c| *c.borrow_mut() = None);
+    let ud = 0x1234 as *mut std::os::raw::c_void;
+    // SAFETY: the fake's setter takes the crate's callback shape (the same
+    // `extern "C"` ABI the real `pa_stream_set_write_callback` declares);
+    // `stream` is the live fake stream (the monitor owns it — the test
+    // fires before destroy).
+    unsafe {
+        pafake::pa_stream_set_write_callback(stream, Some(request_cb), ud);
+    }
+    pafake::fire_write_callback(0x2468);
+
+    assert_eq!(
+        CB_SEEN.with(|c| *c.borrow()),
+        Some((stream.cast(), 0x2468, ud)),
+        "the callback receives (stream, nbytes, userdata) — the 3-param C shape"
+    );
+    PulseBackend::destroy(Some(&mut monitor));
 }

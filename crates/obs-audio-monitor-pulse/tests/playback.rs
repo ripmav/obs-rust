@@ -19,7 +19,9 @@
 mod common;
 
 use common::pafake::{self, PaEvent};
-use obs_audio_monitor_pulse::{PulseBackend, SourceState, set_monitoring_device};
+use obs_audio_monitor_pulse::{
+    AudioInput, PulseBackend, PulseMonitor, SourceState, set_monitoring_device,
+};
 
 /// The vectors' `mon_play <slot> <frames> <v0> <step>` input: planar float,
 /// `L[i] = v0 + i*step`, `R[i] = -L[i]` (`utilrest_runner.c`).
@@ -304,6 +306,197 @@ fn write_skipped_without_active_refs() {
     PulseBackend::destroy(Some(&mut monitor));
     assert!(
         pafake::log_lines().contains(&"info pulse-am: Got 0 packets with 0 frames".to_string())
+    );
+}
+
+// --------------------------------------- bug round 1: the skip paths still run the stream write
+//
+// C's `on_audio_playback` uses `goto unlock` for the skip paths, and the
+// `unlock:` label falls through to `do_stream_write(param)` — the stream
+// write runs on EVERY path after the try-lock succeeded (S-055 R39/R41,
+// single exit). Queued data parked at/above tlength (a transient
+// begin_write failure or a cancelled larger offer) therefore keeps its
+// drain/uncork retry on skipped packets; with the source deactivated (refs
+// 0) C plays the queued audio. The vectors do not cover the case (case 5
+// of pulse_monitor_write.script skips with an empty pending) — these tests
+// pin the oracle's fall-through.
+
+/// Park the queue at tlength: a failed begin_write after the first packet
+/// (the stream uncorks first — the buffered data reached tlength).
+fn park_queue_at_tlength(source: &mut SourceState) -> Box<PulseMonitor> {
+    pafake::set_begin_ret(-1);
+    let monitor = PulseBackend::create(source).expect("create succeeds");
+    let planes = tone(0.25, 0.0, 1200);
+    pafake::feed(source, 1200, &planes);
+    assert!(
+        pafake::events()
+            .iter()
+            .any(|e| matches!(e, PaEvent::BeginWriteFail)),
+        "the queued packet's write attempt failed: {:?}",
+        pafake::events()
+    );
+    assert!(pafake::writes().is_empty());
+    monitor
+}
+
+#[test]
+fn write_skipped_refs_zero_still_writes_queued() {
+    let _guard = pafake::setup();
+    let mut source = write_setup();
+    let mut monitor = park_queue_at_tlength(&mut source);
+    let queued_count = pafake::events().len();
+
+    // refs 0: the packet is skipped (not queued) — but the stream write
+    // still runs (C's fall-through): the failed begin_write shows up as a
+    // NEW event from the skipped feed (the early-return bug produced none).
+    source.set_activate_refs(0);
+    let second = tone(0.5, 0.0, 1200);
+    pafake::feed(&source, 1200, &second);
+    let events = pafake::events();
+    assert_eq!(
+        events.len(),
+        queued_count + 1,
+        "the skipped feed still ran the stream write: {events:?}"
+    );
+    assert!(matches!(events.last(), Some(PaEvent::BeginWriteFail)));
+    assert!(pafake::writes().is_empty());
+
+    // The next (still skipped) feed drains the queue: the written bytes are
+    // the FIRST packet's — the skipped packets were never queued.
+    pafake::set_begin_ret(0);
+    pafake::feed(&source, 1200, &second);
+    let writes = pafake::writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].len(), 9600);
+    let pair: [u8; 8] = [
+        f32le(0.25)[0],
+        f32le(0.25)[1],
+        f32le(0.25)[2],
+        f32le(0.25)[3],
+        f32le(-0.25)[0],
+        f32le(-0.25)[1],
+        f32le(-0.25)[2],
+        f32le(-0.25)[3],
+    ];
+    assert_eq!(
+        writes[0],
+        pair.iter().copied().cycle().take(9600).collect::<Vec<_>>(),
+        "the queued (first) packet drains — the skipped packets were not queued"
+    );
+
+    // only the first packet was accepted (the skips never queue).
+    PulseBackend::destroy(Some(&mut monitor));
+    assert!(
+        pafake::log_lines().contains(&"info pulse-am: Got 1 packets with 1200 frames".to_string())
+    );
+}
+
+#[test]
+fn write_skipped_resample_fail_still_writes_queued() {
+    let _guard = pafake::setup();
+    let mut source = write_setup();
+    let mut monitor = park_queue_at_tlength(&mut source);
+    let queued_count = pafake::events().len();
+
+    // The resampler fails (the C `audio_resampler_resample` returning
+    // `false`): the packet is skipped (not queued) — the stream write still
+    // runs (C's fall-through).
+    pafake::set_resample_fail(true);
+    let second = tone(0.5, 0.0, 1200);
+    pafake::feed(&source, 1200, &second);
+    let events = pafake::events();
+    assert_eq!(
+        events.len(),
+        queued_count + 1,
+        "the skipped feed still ran the stream write: {events:?}"
+    );
+    assert!(matches!(events.last(), Some(PaEvent::BeginWriteFail)));
+    assert!(pafake::writes().is_empty());
+
+    // A refs-0 feed (skipped again) drains the queue — the failed-resample
+    // packet was never queued (the written bytes are the first packet's).
+    pafake::set_resample_fail(false);
+    pafake::set_begin_ret(0);
+    source.set_activate_refs(0);
+    pafake::feed(&source, 1200, &second);
+    let writes = pafake::writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].len(), 9600);
+    let pair: [u8; 8] = [
+        f32le(0.25)[0],
+        f32le(0.25)[1],
+        f32le(0.25)[2],
+        f32le(0.25)[3],
+        f32le(-0.25)[0],
+        f32le(-0.25)[1],
+        f32le(-0.25)[2],
+        f32le(-0.25)[3],
+    ];
+    assert_eq!(
+        writes[0],
+        pair.iter().copied().cycle().take(9600).collect::<Vec<_>>()
+    );
+
+    // only the first packet was accepted (the resample failure never queues).
+    PulseBackend::destroy(Some(&mut monitor));
+    assert!(
+        pafake::log_lines().contains(&"info pulse-am: Got 1 packets with 1200 frames".to_string())
+    );
+}
+
+#[test]
+fn write_reentrant_feed_during_write_is_skipped() {
+    // Bug round 1 (bug 2): the try-lock-busy return is the ONLY early exit
+    // — a capture callback firing while `do_stream_write` holds the
+    // playback lock (the engine firing on another thread; the fake fires it
+    // synchronously from inside `pa_stream_begin_write`) returns without
+    // queueing or writing (C: `pthread_mutex_trylock(...) != 0` → return,
+    // S-055 R39). The nested feed's data never enters the queue: one write
+    // of the outer packet, `Got 1 packets`.
+    let _guard = pafake::setup();
+    let mut source = write_setup();
+    let mut monitor = PulseBackend::create(&mut source).expect("create succeeds");
+
+    let source_ptr: *const SourceState = &source;
+    let fired = std::rc::Rc::new(std::cell::Cell::new(false));
+    let fired_in_hook = fired.clone();
+    pafake::set_begin_write_hook(Some(Box::new(move || {
+        if fired_in_hook.get() {
+            return; // fire once (the outer write calls begin_write once)
+        }
+        fired_in_hook.set(true);
+        let plane = vec![0u8; 16];
+        let planes: [&[u8]; 1] = [&plane];
+        // SAFETY: the hook runs synchronously inside the fake's
+        // begin_write, on the test thread, while the outer `feed` holds an
+        // immutable borrow of `source` — `feed` takes `&self` (a second
+        // shared borrow: sound). The source outlives the hook (the hook is
+        // cleared before the source dies).
+        unsafe {
+            (*source_ptr).feed(&AudioInput {
+                frames: 4,
+                planes: &planes,
+            })
+        };
+    })));
+
+    let planes = tone(0.25, 0.0, 1200);
+    pafake::feed(&source, 1200, &planes);
+    // The hook holds a pointer into the source — drop it before the source dies.
+    pafake::set_begin_write_hook(None);
+
+    assert!(fired.get(), "the hook fired inside begin_write");
+    let writes = pafake::writes();
+    assert_eq!(
+        writes.len(),
+        1,
+        "the reentrant (busy) feed queued + wrote nothing: {writes:?}"
+    );
+    assert_eq!(writes[0].len(), 9600);
+    PulseBackend::destroy(Some(&mut monitor));
+    assert!(
+        pafake::log_lines().contains(&"info pulse-am: Got 1 packets with 1200 frames".to_string()),
+        "the busy feed never incremented the counters"
     );
 }
 

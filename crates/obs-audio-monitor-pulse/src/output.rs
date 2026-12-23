@@ -341,15 +341,22 @@ fn monitor_init(monitor: &mut PulseMonitor, source: &SourceState) -> bool {
     let flags = ffi::PA_STREAM_INTERPOLATE_TIMING
         | ffi::PA_STREAM_AUTO_TIMING_UPDATE
         | ffi::PA_STREAM_START_CORKED;
-    if !wrapper::connect_playback(
+    let connected = wrapper::connect_playback(
         pb.stream.expect("stream is set above"),
         monitor.device.as_deref().expect("device is set above"),
         &pb.attr,
         flags,
-    ) {
+    );
+    if !connected {
         // C: stop playback first (logs "Stopped Monitoring" + the counters),
-        // then the error.
-        stop_playback(&mut pb, monitor.device.as_deref());
+        // then the error. The teardown runs with NO playback lock held —
+        // the same inversion [`monitor_free`] avoids: drop the guard before
+        // it (the counters/log re-lock happens inside).
+        let stream = pb.stream.take();
+        drop(pb);
+        if let Some(stream) = stream {
+            stop_playback_monitor(monitor, stream);
+        }
         log::log(Level::Error, format_args!("Unable to connect to stream"));
         return false;
     }
@@ -385,16 +392,27 @@ fn monitor_free(monitor: &mut PulseMonitor) {
         // synchronous call.
         unsafe { source.as_mut() }.remove_audio_capture_callback();
     }
-    {
+    // C: audio_resampler_destroy + deque_free, then stop playback if a
+    // stream exists. The port takes the stream (and clears the resampler/
+    // queue) under the playback lock — the take is what serializes the free
+    // against `on_audio_playback`'s try-lock (the race the port's lock
+    // fixes) — then DROPS the lock before the teardown: C's
+    // `pulseaudio_stop_playback` takes no playback lock, and holding it
+    // across the mainloop-locking teardown would invert
+    // [`do_stream_write`]'s mainloop → playback ordering (an AB-BA deadlock
+    // the moment the playback path runs on its own thread — P4-05).
+    let stream = {
         let mut pb = monitor.playback.lock().expect("playback mutex poisoned");
-        // C: audio_resampler_destroy + deque_free.
         pb.resampler = None;
         pb.pending.clear();
-        // C: stop playback if a stream exists (stop_playback logs even
-        // without one).
-        if pb.stream.is_some() {
-            stop_playback(&mut pb, monitor.device.as_deref());
-        }
+        pb.stream.take()
+    };
+    // C: `if (monitor->stream) pulseaudio_stop_playback(monitor)` — the log
+    // + the counter reset run under a brief re-lock (see
+    // [`stop_playback_monitor`]); a streamless free never reaches them (as
+    // in C).
+    if let Some(stream) = stream {
+        stop_playback_monitor(monitor, stream);
     }
     // D-2 fix: only unref what init initialized (the C unrefs unconditionally
     // — the create-before-init failure wraps the counter).
@@ -404,6 +422,21 @@ fn monitor_free(monitor: &mut PulseMonitor) {
     }
     // C: bfree(monitor->device).
     monitor.device = None;
+}
+
+/// The lock-discipline probe for the tests (not part of the backend
+/// contract — `#[doc(hidden)]`): whether the monitor's playback lock is
+/// currently **free**. The free routine's stream teardown must run with the
+/// lock DROPPED (C's `pulseaudio_stop_playback` takes no playback lock;
+/// holding it across the mainloop-locking teardown would invert
+/// [`do_stream_write`]'s mainloop → playback ordering — see
+/// [`monitor_free`]); the fake server's disconnect hook
+/// (`tests/common/pafake.rs`) probes this from inside `pa_stream_disconnect`
+/// to pin the discipline (the `free_teardown_runs_with_playback_lock_dropped`
+/// test).
+#[doc(hidden)]
+pub fn playback_lock_free(monitor: &PulseMonitor) -> bool {
+    monitor.playback.try_lock().is_ok()
 }
 
 /// C `pulseaudio_server_info` — logs the server name/version (S-055 R37
@@ -490,26 +523,34 @@ unsafe extern "C" fn sink_info_cb(
 }
 
 /// C `pulseaudio_stop_playback` (S-055 R42): disconnect, clear the write
-/// callback, unref the stream; log "Stopped Monitoring" + the packet/frame
-/// counters and reset them. (Called with the playback lock held, from the
-/// free routine when a stream exists and from the init connect-failure path.)
-fn stop_playback(pb: &mut Playback, device: Option<&str>) {
-    if let Some(stream) = pb.stream.take() {
-        // C: disconnect under the mainloop lock.
-        wrapper::mainloop::lock();
-        // SAFETY: `stream` is the live stream (monitor-owned; taken above).
-        unsafe { ffi::pa_stream_disconnect(stream.as_ptr()) };
-        wrapper::mainloop::unlock();
-        // C: remove the write callback "to ensure we no longer try to do
-        // anything with this stream object".
-        wrapper::write_callback(stream, None, std::ptr::null_mut());
-        // C: unref under the mainloop lock ("PA will free it when it can").
-        wrapper::mainloop::lock();
-        // SAFETY: `stream` is live; unref drops the last reference.
-        unsafe { ffi::pa_stream_unref(stream.as_ptr()) };
-        wrapper::mainloop::unlock();
-    }
-    // C: the logs run even without a stream (the counters reset either way).
+/// callback, unref the stream. The mainloop-locked teardown runs with NO
+/// playback lock held — C's `pulseaudio_stop_playback` takes no playback
+/// lock, and holding it across this would invert [`do_stream_write`]'s
+/// mainloop → playback ordering (an AB-BA deadlock the moment the playback
+/// path runs on its own thread). Callers take the stream out of the guarded
+/// state under the lock first — that take is what serializes the free
+/// against `on_audio_playback`'s try-lock.
+fn stop_playback(stream: NonNull<ffi::PaStream>) {
+    // C: disconnect under the mainloop lock.
+    wrapper::mainloop::lock();
+    // SAFETY: `stream` is the live stream (monitor-owned; taken by the
+    // caller under the playback lock).
+    unsafe { ffi::pa_stream_disconnect(stream.as_ptr()) };
+    wrapper::mainloop::unlock();
+    // C: remove the write callback "to ensure we no longer try to do
+    // anything with this stream object".
+    wrapper::write_callback(stream, None, std::ptr::null_mut());
+    // C: unref under the mainloop lock ("PA will free it when it can").
+    wrapper::mainloop::lock();
+    // SAFETY: `stream` is live; unref drops the last reference.
+    unsafe { ffi::pa_stream_unref(stream.as_ptr()) };
+    wrapper::mainloop::unlock();
+}
+
+/// C's tail of `pulseaudio_stop_playback`: the "Stopped Monitoring" log +
+/// the packet/frame counters, then the reset. With the playback lock held
+/// (a brief re-lock after [`stop_playback`]).
+fn stop_playback_counters(pb: &mut Playback, device: Option<&str>) {
     log::log(
         Level::Info,
         format_args!("Stopped Monitoring in '{}'", device.unwrap_or("(null)")),
@@ -522,6 +563,17 @@ fn stop_playback(pb: &mut Playback, device: Option<&str>) {
     pb.frames = 0;
 }
 
+/// The C `pulseaudio_stop_playback` call from the monitor side (the free
+/// routine + the init connect-failure path): the stream is already taken
+/// (under the playback lock, which is DROPPED on entry — see
+/// [`stop_playback`]); run the lock-free teardown, then re-lock briefly for
+/// the counters/log tail.
+fn stop_playback_monitor(monitor: &mut PulseMonitor, stream: NonNull<ffi::PaStream>) {
+    stop_playback(stream);
+    let mut pb = monitor.playback.lock().expect("playback mutex poisoned");
+    stop_playback_counters(&mut pb, monitor.device.as_deref());
+}
+
 /// C `on_audio_playback` (S-055 R39/R40): the source's capture callback —
 /// resample, volume-scale, queue, then run the stream write. `muted` is
 /// ignored (the monitor plays regardless of source mute — S-055 R39).
@@ -532,40 +584,47 @@ pub(crate) fn on_audio_playback(
     muted: bool,
 ) {
     let _ = muted; // C: UNUSED_PARAMETER(muted)
-    // C: try-lock the monitor's mutex; return if busy.
+    // C: try-lock the monitor's mutex; return if busy — the ONLY early exit
+    // (every other path below reaches the stream write, as C's does).
     let Ok(mut pb) = monitor.playback.try_lock() else {
         return;
     };
-    // C: skip data while the source has no active references.
-    if source.activate_refs() == 0 {
-        return;
-    }
-    // C: resample the planar float input to the target format (failure: skip).
+    // C: the skip paths `goto unlock` — and the `unlock:` label falls
+    // through to `do_stream_write(param)`: C runs the stream write on every
+    // path after the try-lock succeeded (S-055 R39: "Unlock, then run the
+    // stream write (R41)" — a single exit). Queued data therefore keeps its
+    // drain/uncork retry on skipped packets: a transient begin_write failure
+    // or a cancelled larger offer parks the queue at/above tlength, and with
+    // the source deactivated (refs 0) C still plays the queued audio.
+    // C: skip data while the source has no active references; then resample
+    // the planar float input to the target format (failure: skip) — both
+    // are `goto unlock` paths in C (the stream write below still runs).
     // (After a successful init the resampler is always present.)
-    let Some(resampler) = pb.resampler.as_mut() else {
-        return;
-    };
-    let outcome = match resampler.resample(audio.planes, audio.frames) {
-        Ok(outcome) => outcome,
-        Err(_) => return, // C: success == false → skip
-    };
-    let frames = outcome.frames;
-    let bytes = monitor.bytes_per_frame as usize * frames as usize;
-    // C: `resample_data[0]` is the interleaved target buffer; the C scales it
-    // in place, the port scales the copy it queues — observably identical (the
-    // resampler's buffer is reused by the next call).
-    let mut data = outcome.planes[0][..bytes].to_vec();
-    // C: scale unless the volume is within EPSILON of 1.0.
-    let vol = source.user_volume();
-    if scales_volume(vol) {
-        process_volume(monitor.format, &mut data, vol);
+    if source.activate_refs() != 0
+        && let Some(resampler) = pb.resampler.as_mut()
+        && let Ok(outcome) = resampler.resample(audio.planes, audio.frames)
+    {
+        // C: `audio_resampler_resample` succeeded — queue the packet.
+        let frames = outcome.frames;
+        let bytes = monitor.bytes_per_frame as usize * frames as usize;
+        // C: `resample_data[0]` is the interleaved target buffer; the C
+        // scales it in place, the port scales the copy it queues —
+        // observably identical (the resampler's buffer is reused by the next
+        // call).
+        let mut data = outcome.planes[0][..bytes].to_vec();
+        // C: scale unless the volume is within EPSILON of 1.0.
+        let vol = source.user_volume();
+        if scales_volume(vol) {
+            process_volume(monitor.format, &mut data, vol);
+        }
+        // C: deque_push_back + the counters (accepted packets only — §7.4).
+        pb.pending.extend(data.iter().copied());
+        pb.packets += 1;
+        pb.frames += u64::from(frames);
     }
-    // C: deque_push_back + the counters (accepted packets only — §7.4).
-    pb.pending.extend(data.iter().copied());
-    pb.packets += 1;
-    pb.frames += u64::from(frames);
     drop(pb);
-    // C: run the stream write after the unlock.
+    // C: run the stream write after the unlock — the single exit (the skip
+    // paths included).
     do_stream_write(monitor);
 }
 

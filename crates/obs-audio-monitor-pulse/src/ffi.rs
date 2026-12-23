@@ -192,9 +192,14 @@ pub type PaSinkInfoCb =
 /// C `pa_server_info_cb_t`.
 pub type PaServerInfoCb =
     Option<unsafe extern "C" fn(*mut PaContext, *const PaServerInfo, *mut c_void)>;
-/// C `pa_stream_request_cb_t`.
-pub type PaStreamRequestCb =
-    Option<unsafe extern "C" fn(*mut PaStream, *mut c_void, usize, *mut c_void)>;
+/// C `pa_stream_request_cb_t` (stream.h): `void (*)(pa_stream *p, size_t
+/// nbytes, void *userdata)` — 3 params, the byte count BEFORE the userdata.
+/// Only `None` is ever passed today (the monitor clears the callback in
+/// `stop_playback`, as in C); the shape is pinned by the
+/// `stream_request_cb_shape_matches_c` test + the fake's
+/// `fire_write_callback` (a wrong shape would be silent ABI corruption for
+/// a future `Some(...)`).
+pub type PaStreamRequestCb = Option<unsafe extern "C" fn(*mut PaStream, usize, *mut c_void)>;
 /// C `pa_stream_success_cb_t`.
 pub type PaStreamSuccessCb = Option<unsafe extern "C" fn(*mut PaStream, c_int, *mut c_void)>;
 /// C `pa_free_cb_t`.
@@ -435,5 +440,20 @@ mod tests {
         // An invalid format returns NULL (glibc's printf renders "(null)").
         // SAFETY: PA_SAMPLE_INVALID is a valid enum value; the result is NULL.
         assert!(unsafe { pa_sample_format_to_string(PA_SAMPLE_INVALID) }.is_null());
+    }
+
+    #[test]
+    fn stream_request_cb_shape_matches_c() {
+        // The C ABI pin (stream.h: `typedef void (*pa_stream_request_cb_t)
+        // (pa_stream *p, size_t nbytes, void *userdata);`) — 3 params, the
+        // byte count BEFORE the userdata. A 4-param (or reordered)
+        // [`PaStreamRequestCb`] alias would not accept this fn item — the
+        // assignment below fails to compile. (The port itself only ever
+        // passes `None` — the write callback is cleared in `stop_playback`,
+        // as in C; the fake's `fire_write_callback` exercises the call shape
+        // — the `stream_request_cb_call_shape` test.)
+        unsafe extern "C" fn request_cb(_p: *mut PaStream, _nbytes: usize, _ud: *mut c_void) {}
+        let _cb: PaStreamRequestCb = Some(request_cb);
+        let _none: PaStreamRequestCb = None;
     }
 }
