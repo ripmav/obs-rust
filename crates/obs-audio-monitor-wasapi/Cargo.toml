@@ -1,0 +1,25 @@
+[package]
+name = "obs-audio-monitor-wasapi"
+description = "WASAPI audio-monitoring backend (Phase 2, P2-15.3; spec S-065 §4)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The merged backend contract (P2-15.1): the MonitorBackend trait this crate
+# implements.
+obs-audio-monitor = { path = "../obs-audio-monitor" }
+# The format enums (audio_format / speaker_layout / ResampleInfo) and the
+# resampler seam (P2-06.1) — the house pattern: the pulse backend (P2-15.2)
+# depends on obs-media-io for the same surfaces. The resampler NUMERICS are
+# out of scope here (S-065 §4: only the monitor logic around it); the engine
+# port (P4-05 / P2-06.2) installs the real factory.
+obs-media-io = { path = "../obs-media-io" }
+# `util_mul_div64` (S-024 M2, `util_uint64.h`) — the A/V delay loop's
+# frame-count ↔ nanosecond conversions (S-065-R10a). Workspace path dep
+# (no new external crate — ADR 0005 rule 4).
+obs-util-small = { path = "../obs-util-small" }

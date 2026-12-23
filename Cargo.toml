@@ -19,6 +19,7 @@ members = [
     "crates/obs-audio-mix",
     "crates/obs-audio-monitor",
     "crates/obs-audio-monitor-pulse",
+    "crates/obs-audio-monitor-wasapi",
     "crates/obs-video-bitstream",
     "crates/obs-caption",
     "crates/obs-output-caption",
