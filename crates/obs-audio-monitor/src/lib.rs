@@ -28,8 +28,8 @@
 //! | subtask | backend        | crate (future)                 | spec |
 //! | --------- | -------------- | ------------------------------ | ---- |
 //! | P2-15.2  | PulseAudio     | `obs-audio-monitor-pulse`      | S-055 §7 |
-//! | P2-15.3  | WASAPI (win32) | `obs-audio-monitor-win`        | S-065 §4 |
-//! | P2-15.4  | CoreAudio (osx)| `obs-audio-monitor-mac`        | S-065 §5 |
+//! | P2-15.3  | WASAPI (win32) | `obs-audio-monitor-wasapi`    | S-065 §4 |
+//! | P2-15.4  | CoreAudio (osx)| `obs-audio-monitor-coreaudio` | S-065 §5 |
 //! | P2-15.4  | null           | `obs-audio-monitor-null`       | S-065 §3 |
 //!
 //! Each is platform-gated (CMake/CI compile one backend per platform), so
