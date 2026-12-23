@@ -209,7 +209,11 @@ impl QueueBuffering {
         self.new_data.len()
     }
 
-    /// C `empty_buffers.size` (in bytes — the C deque's unit).
+    /// C `empty_buffers.size` — returned here as an **element count**:
+    /// the port's deque holds buffer tokens, not bytes (the C deque's
+    /// byte size is 3 × 8 B per pointer token; the starvation check
+    /// `size == sizeof(buf) * 3` is semantically the port's
+    /// `len() == BUFFER_COUNT`).
     pub fn empty_buffers_len(&self) -> usize {
         self.empty_buffers.len()
     }

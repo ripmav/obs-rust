@@ -64,7 +64,7 @@ impl QueueActions for FakeQueue {
 /// buffer_size`; the three buffers arrive as the init allocates them
 /// (R24 step 9).
 #[test]
-fn initial_wait_size_is_900ms() {
+fn initial_wait_size_is_3x_buffer_size() {
     let mut q = QueueBuffering::new(100);
     assert_eq!(q.wait_size(), 300);
     assert!(!q.paused());
@@ -76,7 +76,8 @@ fn initial_wait_size_is_900ms() {
 }
 
 /// R26: the first playback with **any** data fills immediately —
-/// `wait_size` starts at 900 ms but drops to 0 after the first refill,
+/// `wait_size` starts at 3 × `buffer_size` (90 ms in real terms — 3 ×
+/// the 30 ms buffer) but drops to 0 after the first refill,
 /// and every later push refills straight away (R28: it stays 0 until an
 /// underrun resets it).
 #[test]
@@ -86,10 +87,15 @@ fn first_playback_fills_immediately() {
     for token in 1..=BUFFER_COUNT {
         q.push_empty_buffer(token);
     }
-    // The C's initial wait_size is 3 × buffer_size (900 ms): below it,
-    // nothing is enqueued yet — the data just accumulates in `new_data`.
+    // The C's initial wait_size is 3 × buffer_size (90 ms in real terms):
+    // below it, nothing is enqueued yet — the data just accumulates in
+    // `new_data`.
     q.push(&[7u8; 150], &mut f);
-    assert_eq!(q.wait_size(), 300, "below the 900 ms threshold: no refill");
+    assert_eq!(
+        q.wait_size(),
+        300,
+        "below the 3 × buffer_size threshold: no refill"
+    );
     assert!(f.enqueued.is_empty());
     assert_eq!(q.new_data_len(), 150);
     // 150 more bytes → 300 total ≥ wait_size → refill: wait_size drops
@@ -135,7 +141,8 @@ fn fill_buffer_threshold_and_payloads() {
 
 /// R28: the completion callback returns the buffer to `empty_buffers` and
 /// refills; when **all three** buffers are back (the queue starved) the
-/// monitor pauses and `wait_size` resets to 900 ms.
+/// monitor pauses and `wait_size` resets to 3 × `buffer_size` (90 ms in
+/// real terms).
 #[test]
 fn starvation_pauses_and_resets_wait_size() {
     let mut q = QueueBuffering::new(100);
@@ -154,12 +161,15 @@ fn starvation_pauses_and_resets_wait_size() {
     assert_eq!(q.wait_size(), 300, "wait_size = 3 × buffer_size again");
     assert_eq!(f.pauses, 1);
     assert_eq!(f.enqueued.len(), 3, "nothing new to enqueue");
-    // Playback while paused: new audio accumulates; once 900 ms are
-    // queued, the refill + unpause run (R26).
+    // Playback while paused: new audio accumulates; once 3 × buffer_size
+    // (90 ms in real terms) are queued, the refill + unpause run (R26).
     q.push(&[6u8; 250], &mut f);
-    assert!(q.paused(), "below the 900 ms threshold: still paused");
+    assert!(
+        q.paused(),
+        "below the 3 × buffer_size threshold: still paused"
+    );
     q.push(&[6u8; 50], &mut f);
-    assert!(!q.paused(), "900 ms accumulated → the queue restarts");
+    assert!(!q.paused(), "wait_size accumulated → the queue restarts");
     assert_eq!(f.starts, 1);
     // The 300 accumulated bytes fill all three buffers; wait_size is 0
     // from here on.

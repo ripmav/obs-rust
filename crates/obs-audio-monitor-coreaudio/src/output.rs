@@ -217,6 +217,12 @@ fn monitor_init(monitor: &mut CoreAudioMonitor, source: &SourceState) -> bool {
     // path (the free routine's unconditional removal needs it).
     monitor.source = Some(NonNull::from(source));
     monitor.channels = channels;
+    // C: the reset's `memset(monitor, 0, …)` clears `ignore` before the
+    // re-init — the port's counterpart: an ignore→normal re-init (the
+    // source's device setting changed) must re-run the feedback check,
+    // not inherit the stale `true` (which would skip `init_final`'s
+    // callbacks and leave a running, silent queue).
+    monitor.ignore = false;
 
     // The AudioQueue's user-data callback param — the monitor's stable
     // heap address (computed BEFORE the state lock: the cast needs the
@@ -425,6 +431,14 @@ fn monitor_free(monitor: &mut CoreAudioMonitor) {
                 let _ = ffi::AudioQueueFreeBuffer(queue, *buffer);
             }
         }
+    }
+    // C: the reset's `memset(monitor, 0, …)` clears `buffers[3]` after
+    // `audio_monitor_free` — the port's counterpart: without it a failed
+    // re-init leaves the OLD (freed) buffer tokens in `inner.buffers`
+    // while `inner.queue` points at the NEW queue, and a later free would
+    // call `AudioQueueFreeBuffer` on the wrong queue (UAF-class).
+    for slot in inner.buffers.iter_mut() {
+        *slot = None;
     }
     // C: `if (monitor->queue) AudioQueueDispose(queue, true)`.
     if let Some(queue) = inner.queue.take() {
