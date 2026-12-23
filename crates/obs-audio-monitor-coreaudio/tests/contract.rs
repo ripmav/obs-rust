@@ -267,8 +267,10 @@ fn astrstri_is_case_insensitive_substring() {
 
 /// R23: `desktop_default_id` — the resolved system-default uid is kept
 /// unless it is an "input"; then the **first** device in system order
-/// whose uid contains a virtual substring wins; nothing → the empty
-/// string (C's `bzalloc(1)`).
+/// whose uid contains a virtual substring wins; a missing resolution or
+/// no match → the empty string (C's `bzalloc(1)` — the Q-6 fallback is
+/// guarded by `if (*p_id && device_is_input(*p_id))`, so a NULL
+/// resolution never reaches it).
 #[test]
 fn desktop_default_id_resolution_rules() {
     let devices = ["BuiltInOutput:1", "com.blackhole.2ch", "Soundflower 2ch"];
@@ -283,18 +285,17 @@ fn desktop_default_id_resolution_rules() {
         device::desktop_default_id(Some("BuiltInOutput:1"), devices.iter().copied()),
         "com.blackhole.2ch"
     );
-    // No resolution → the first virtual device in system order.
+    // No resolution (the query or the uid resolution failed) → the empty
+    // string: the C's Q-6 fallback is guarded by `if (*p_id && …)`, so
+    // the NULL resolution skips it (coreaudio-enum-devices.c:217) and
+    // `:224-225` yields `bzalloc(1)` — NOT the first virtual device.
     assert_eq!(
         device::desktop_default_id(None, devices.iter().copied()),
-        "com.blackhole.2ch"
+        ""
     );
     // No virtual device anywhere → the empty string (C's `bzalloc(1)`).
     assert_eq!(
         device::desktop_default_id(Some("BuiltInOutput:1"), ["BuiltInOutput:1"].iter().copied()),
-        ""
-    );
-    assert_eq!(
-        device::desktop_default_id(None, ["BuiltInOutput:1"].iter().copied()),
         ""
     );
 }
@@ -362,6 +363,24 @@ fn failure_line_matches_the_success_macro() {
     assert_eq!(
         log::failure_line("enum_audio_devices", "get data", 0),
         "enum_audio_devices: get data failed: 0"
+    );
+}
+
+/// R21/R23: the `success(stat, "AudioObjectGetPropertyData")` failure
+/// lines — mac-helpers.h:13 expands `__FUNCTION__` to the **enclosing**
+/// function name (coreaudio-enum-devices.c:120 `get_default_id`, :212
+/// `get_desktop_default_id`), so the func field is the C function name
+/// and the call name is the second `%s` — NOT
+/// `AudioObjectGetPropertyData: AudioObjectGetPropertyData …`.
+#[test]
+fn get_data_failure_lines_carry_the_enclosing_function_name() {
+    assert_eq!(
+        log::failure_line("get_default_id", "AudioObjectGetPropertyData", -10_868),
+        "get_default_id: AudioObjectGetPropertyData failed: -10868"
+    );
+    assert_eq!(
+        log::failure_line("get_desktop_default_id", "AudioObjectGetPropertyData", -50),
+        "get_desktop_default_id: AudioObjectGetPropertyData failed: -50"
     );
 }
 

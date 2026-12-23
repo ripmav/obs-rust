@@ -19,7 +19,11 @@ use crate::log;
 /// log lines stay byte-exact (S-065 §4.6-style pinning).
 const FUNC_ENUM_DEVICE: &str = "obs_enum_audio_monitoring_device";
 const FUNC_ENUM_DEVICES: &str = "enum_audio_devices";
-const FUNC_GET_DATA: &str = "AudioObjectGetPropertyData";
+// The `success(stat, "AudioObjectGetPropertyData")` sites (R21 :120, R23
+// :212): mac-helpers.h's macro expands `__FUNCTION__` — the func field is
+// the **enclosing** function name, the call name is the second `%s`.
+const FUNC_GET_DEFAULT_ID: &str = "get_default_id";
+const FUNC_GET_DESKTOP_DEFAULT_ID: &str = "get_desktop_default_id";
 
 /// C `obs_audio_monitoring_available`
 /// (coreaudio-monitoring-available.c, S-065-R17): `true`.
@@ -278,7 +282,7 @@ pub(crate) fn get_default_id() -> String {
         }
     } else {
         log::warn(&log::failure_line(
-            FUNC_GET_DATA,
+            FUNC_GET_DEFAULT_ID,
             "AudioObjectGetPropertyData",
             stat,
         ));
@@ -337,7 +341,7 @@ pub fn get_desktop_default_id() -> String {
     };
     if stat != ffi::NO_ERR {
         log::warn(&log::failure_line(
-            FUNC_GET_DATA,
+            FUNC_GET_DESKTOP_DEFAULT_ID,
             "AudioObjectGetPropertyData",
             stat,
         ));

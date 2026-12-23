@@ -68,15 +68,25 @@ pub fn device_is_input(uid: &str) -> bool {
 /// `None` = the property query or the uid resolution failed) is kept
 /// **unless** it is an "input" ([`device_is_input`]) — in which case the
 /// **first** device in system order whose uid contains one of the
-/// [`VIRTUAL_DEVICE_SUBSTRINGS`] wins (`find_loopback_cb`), and a list
-/// with no match yields the empty string (C's `bzalloc(1)`).
+/// [`VIRTUAL_DEVICE_SUBSTRINGS`] wins (`find_loopback_cb`).
+///
+/// C-aligned (coreaudio-enum-devices.c:212-225): the Q-6 fallback runs
+/// only for a **resolved** device that `device_is_input` — the C's guard
+/// is `if (*p_id && device_is_input(*p_id))`, and the whole block sits
+/// inside `if (success(...))`. A missing resolution (`None`: the query
+/// failed or the uid could not be resolved) therefore **never** reaches
+/// the fallback; the C's `:224-225` `bzalloc(1)` yields the **empty
+/// string** (S-065-R23: "Failure/no match: `*id =` empty string").
 pub fn desktop_default_id<'a>(
     resolved: Option<&'a str>,
     devices: impl Iterator<Item = &'a str>,
 ) -> String {
-    if let Some(uid) = resolved
-        && !device_is_input(uid)
-    {
+    // C: `if (*p_id && device_is_input(*p_id))` — a NULL resolution skips
+    // the Q-6 fallback entirely and falls through to `bzalloc(1)`.
+    let Some(uid) = resolved else {
+        return String::new();
+    };
+    if !device_is_input(uid) {
         return uid.to_owned();
     }
     // C: `enum_audio_devices(find_loopback_cb, p_id, false)` — the first
