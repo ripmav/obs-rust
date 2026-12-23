@@ -39,6 +39,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # obs-audio-monitor-pulse's build.rs links the system libpulse on Linux
+      # (ADR 0005 rule 5) — `clippy --workspace` builds it; the other OSes get
+      # the stub backend (build.rs is a no-op there).
+      - name: install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy
@@ -75,6 +82,14 @@ jobs:
         with:
           tool: nextest
           version: 0.9.151
+      # Ubuntu leg: obs-audio-monitor-pulse's build.rs links the system libpulse
+      # (ADR 0005 rule 5); windows/macos build the stub backend (build.rs is a
+      # no-op there), so only the ubuntu leg needs the package.
+      - name: install system deps (ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
       - name: nextest
         run: cargo nextest run --workspace --profile ci
       - name: upload test report
@@ -377,6 +392,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
+      # obs-audio-monitor-pulse's build.rs links the system libpulse on Linux
+      # (ADR 0005 rule 5) — llvm-cov builds the workspace.
+      - name: install system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpulse-dev
       # Summary is captured once here; the PR comment reuses the file instead
       # of re-running cargo llvm-cov.
       - name: collect coverage
