@@ -18,6 +18,7 @@ members = [
     "crates/obs-media-io",
     "crates/obs-audio-mix",
     "crates/obs-audio-monitor",
+    "crates/obs-audio-monitor-pulse",
     "crates/obs-video-bitstream",
     "crates/obs-caption",
     "crates/obs-output-caption",

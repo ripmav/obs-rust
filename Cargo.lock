@@ -578,6 +578,14 @@ name = "obs-audio-monitor"
 version = "0.1.0"
 
 [[package]]
+name = "obs-audio-monitor-pulse"
+version = "0.1.0"
+dependencies = [
+ "obs-audio-monitor",
+ "obs-media-io",
+]
+
+[[package]]
 name = "obs-bpm"
 version = "0.1.0"
 

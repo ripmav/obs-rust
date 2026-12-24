@@ -56,6 +56,13 @@ That is exactly the apt list of the conformance job in
 (`uuid-dev` is the `libuuid-dev` rename in Ubuntu 26.04). It covers the areas
 in `test/conformance/ci-areas.txt` (26 of the 60).
 
+`libpulse-dev` is also a **build** dependency of the `obs-audio-monitor-pulse`
+crate (P2-15.2): its `build.rs` resolves libpulse via `pkg-config` (ADR 0005
+rule 5 — a system package, nothing downloaded), and the crate is
+`#[cfg(target_os = "linux")]` (a stub backend elsewhere). It is already
+installed in the CI Rust jobs (`rust.yml`, `headless.yml`, `nightly.yml`), so
+no workflow change accompanies the crate.
+
 ### Extras for all 60 conformance areas (optional)
 
 `run.sh check` without an area argument builds every area; the ones outside
