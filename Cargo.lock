@@ -586,6 +586,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-audio-monitor-wasapi"
+version = "0.1.0"
+dependencies = [
+ "obs-audio-monitor",
+ "obs-media-io",
+ "obs-util-small",
+]
+
+[[package]]
 name = "obs-bpm"
 version = "0.1.0"
 
