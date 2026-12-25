@@ -43,10 +43,23 @@ fn main() {
         if let Some(dir) = token.strip_prefix("-L") {
             println!("cargo:rustc-link-search=native={dir}");
         } else if let Some(name) = token.strip_prefix("-l") {
-            // pkg-config may emit `-l:libfoo.so` or plain `-lfoo`; the
-            // bare-name form is the portable one for both linkers.
+            // pkg-config may emit the bare form (`-lswresample`) or the
+            // exact-filename form (`-l:libswresample.so` — NixOS-style
+            // .pc files). rustc's `-l` cannot express `-l:` (the `dylib=`
+            // form would make the linker search `liblibswresample.so` →
+            // link failure), so normalize `libX.so` / `libX.dylib` /
+            // `libX.a` to the bare name `X`: both forms then emit
+            // `dylib=X`, linking the same library.
             let name = name.trim_start_matches(':');
-            println!("cargo:rustc-link-lib=dylib={name}");
+            let bare = name
+                .strip_prefix("lib")
+                .and_then(|n| {
+                    [".so", ".dylib", ".a"]
+                        .iter()
+                        .find_map(|ext| n.strip_suffix(*ext))
+                })
+                .filter(|n| !n.is_empty());
+            println!("cargo:rustc-link-lib=dylib={}", bare.unwrap_or(name));
         }
     }
 }

@@ -430,15 +430,23 @@ fn creation_shape_is_destination_first_and_info_round_trips() {
     assert_eq!(rs.sample_info().format, src.format);
     assert_eq!(rs.sample_info().speakers, src.speakers);
     // The reverse order (src, dst) is a *different* resampler — the
-    // destination-first shape is observable: swapping the rates changes
-    // the produced frame count for the same input.
+    // destination-first shape is observable: swapping the rate pair flips
+    // the conversion direction, so 512 input frames yield different output
+    // frame counts on the two.
     let mut swapped = audio_resampler_create(&src, &dst).expect("swapped creates");
-    // A deterministic input matching the *src* geometry (stereo S16
-    // 44100) — the same input into both resamplers.
+    // Each resampler must be fed input matching *its own* src geometry:
+    // `rs` takes the pair's src (stereo S16 44100 — 2 ch × 2 B per frame,
+    // a deterministic pattern); `swapped` takes the pair's dst (Point51 /
+    // Float / 48000 — 6 interleaved channels × 4 B per frame), so it gets
+    // its own zero buffer sized to that geometry. (Feeding `swapped` the
+    // stereo-S16 buffer would make `swr_convert` read 512×6×4 = 12 288 B
+    // from a 2 048 B allocation — out of bounds.)
     let input: Vec<u8> = (0..512u32 * 2 * 2).map(|i| (i * 7 % 251) as u8).collect();
+    let input_swapped: Vec<u8> = vec![0u8; 512 * 6 * 4];
     let refs: &[&[u8]] = &[&input];
+    let refs_swapped: &[&[u8]] = &[&input_swapped];
     let out = rs.resample(refs, 512).unwrap();
-    let out_swapped = swapped.resample(refs, 512).unwrap();
+    let out_swapped = swapped.resample(refs_swapped, 512).unwrap();
     assert_ne!(
         out.frames, out_swapped.frames,
         "(dst, src) and (src, dst) must not be the same resampler"
