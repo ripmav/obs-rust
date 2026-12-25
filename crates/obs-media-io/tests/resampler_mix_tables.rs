@@ -6,8 +6,8 @@
 //! - the `matrix` lines are the **verbatim** copy of the file-local
 //!   mono-upmix matrix constant of `audio-resampler-ffmpeg.c`
 //!   (`audio_resampler_create`; the dumper can't compile that file — it
-//!   needs the libswresample/libavutil headers, the P2-06.2 deferral —
-//!   same verbatim-copy precedent as the `mix_audio` section),
+//!   needs the libswresample/libavutil headers — same verbatim-copy
+//!   precedent as the `mix_audio` section),
 //! - the `layout` lines are a name-mirror of `convert_speaker_layout`
 //!   (the C returns `AV_CH_LAYOUT_*` masks; the dumper prints the mask
 //!   symbols the C switch names — the OBS-side mapping is what is pinned;
@@ -16,8 +16,9 @@
 //! The coefficients are exact 0/1 doubles, so this test compares **bit
 //! for bit** (like `golden_refdump.rs` for the colour matrices). The
 //! general up-/down-mix coefficients (stereo↔5.1↔7.1) are computed inside
-//! libswresample and are deliberately NOT in the golden — they land with
-//! P2-06.2 (deferred).
+//! libswresample and are deliberately NOT in the golden — P2-06.2 (landed
+//! behind the `swresample` feature, off by default) unblocks tabulating
+//! them, but that remains a P2-06.3 follow-up.
 //!
 //! Gating: the golden is committed to the repo, so the test always runs.
 

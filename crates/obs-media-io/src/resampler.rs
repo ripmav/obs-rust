@@ -37,7 +37,7 @@
 //! - `src: &[`crate::enums::ResampleInfo`]` — the source sample info (same
 //!   shape).
 //!
-//! The deferred factory has the shape
+//! The factory has the shape
 //! `audio_resampler_create(dst: &ResampleInfo, src: &ResampleInfo) ->
 //! Result<Box<dyn Resampler>, ResamplerError>` — a `Resampler` is a trait
 //! object (S-032 §9: the resampler algorithm is out of scope for the hook

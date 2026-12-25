@@ -175,11 +175,12 @@ pub type AudioOutputCallback = extern "C" fn(param: usize, mix_idx: usize, data:
 /// `audio_resampler_create(dst, src)`; spec S-044 §9: "the resampler … [is
 /// a] trait injected at construction"). Called with **`(dst, src)`** —
 /// destination first (R76: `dst` = the input's conversion, `src` = the
-/// output's info). The returned object carries the `Arc<Mutex<…>>` wrapper
-/// the input list stores (C returns a bare object; the port's seam carries
-/// the object-safety + sharing wrapper — the deferred P2-06.2 factory
-/// builds `Arc::new(Mutex::new(…))` around the swresample context). The
-/// default (P2-06.2 deferred) always fails, driving the R76 failure path.
+/// output's info). The landed P2-06.2 factory (`audio_resampler_create`,
+/// behind the `swresample` feature) returns a `Box<dyn Resampler>`; the
+/// `Arc<Mutex<…>>` object-safety + sharing wrapper the input list stores
+/// (C returns a bare object) is applied by the consumer at wiring time
+/// (see the test `FactoryStub` below). The default factory is still the
+/// always-fail stub, driving the R76 failure path.
 ///
 /// # Lock discipline — non-reentrancy requirement
 ///
@@ -451,8 +452,10 @@ pub struct AudioOutputOptions {
     /// `os_gettime_ns`/`os_sleepto_ns_fast`).
     pub clock: Option<Arc<dyn Clock>>,
     /// The resampler creation factory; `None` → a factory that always fails
-    /// with [`ResamplerError::Create`] (P2-06.2 deferred — the real
-    /// swresample factory lands there; until then an input whose conversion
+    /// with [`ResamplerError::Create`] (the real swresample factory —
+    /// `audio_resampler_create` — landed with P2-06.2 behind the
+    /// `swresample` feature, off by default; wiring it into the default is
+    /// a deliberate follow-up — until then an input whose conversion
     /// differs from the output cannot connect, R76's failure path).
     pub resampler_factory: Option<ResamplerFactory>,
     /// The `blog(LOG_ERROR, …)` sink (R76); `None` → the message is dropped.
@@ -1979,8 +1982,10 @@ mod tests {
         }
     }
 
-    /// A stand-in resampler (P2-06.2 deferred): enough for the creation-
-    /// condition tests (never ticks here — `todo!` would fail loudly).
+    /// A stand-in resampler (a test double — P2-06.2 has landed; the real
+    /// factory is feature-gated and not exercised here): enough for the
+    /// creation-condition tests (never ticks here — `todo!` would fail
+    /// loudly).
     struct StubResampler;
 
     impl Resampler for StubResampler {
