@@ -51,6 +51,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Pitfalls: output bytes depend on the exact flags/colour setup; replicate the C `get_flags` mapping — do not "improve" it.
   - Done when: output hash for 8 conversions equals C.
   - **DEFERRED (2026-12-12):** libswscale is not available on the dev host (aarch64) nor in the conformance CI (headless.yml builds FFmpeg from source for obs-ffmpeg only, no `libav*-dev`); the `sws_*` FFI cannot be built/verified here. The P2-03.1 `Scaler` trait + documented contract is the seam P2-03.2 lands on when swscale is available.
+  - **UNBLOCKED (2026-12-24):** libswscale/libswresample/libavformat/libavcodec/libavutil dev packages installed on the dev host (FFmpeg 7.1.5, Debian 13; verified end-to-end compile+link+run) — the `sws_*` FFI can now be built + run here. Task in progress (P2-03.2, branch `feat/p2-03-2-swscale`). CI wiring + the golden-version alignment (host 7.1.5 vs CI FFmpeg 8) deferred to implementation.
 - [x] **P2-03.3 Frame helpers** — **delivered 2026-12-12 (P2-03):** `VideoFrame` repr(C) mirror (96 B, asserted vs vector 01) + `video_frame_get_linesizes` (R20) / `get_plane_heights` (R22) / `init` (R23 single 32-aligned block; D-1 → `Err(ZeroFrameSize)`, no abort) / `free` (R25) / `copy` (R26) in `crates/obs-media-io/src/frame.rs`; 14 tests replay mediaconv vectors 04–08 byte-identical (incl. the forked D-1 `result crash` lines). Done-when (size table equal for all formats) met.
   - Files: `libobs/media-io/video-frame.c` (263), `libobs/media-io/video-frame.h` (64).
   - Steps: port `video_frame_init` (32-byte-aligned block from linesizes × plane heights), `video_frame_free`, `video_frame_copy` (R26), `video_frame_get_linesizes` (R20), `video_frame_get_plane_heights` (R22) to `crates/obs-media` module `frame`.
@@ -58,7 +59,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Vectors: mediaconv `linesizes`, `heights`, `frame_init`, `frame_copy`, `frame_free`, `frame_fill`, `frame_dump`.
   - Pitfalls: R21 (Q-2) — V210 `a = (w+47)&~47` evaluated on `u32` (wraps for huge widths); linesize can be smaller than a real V210 row. D-1 — `size == 0` must not abort (C crashes); return an error, frame left zeroed.
   - Done when: size table equal for all formats.
-- [ ] **P2-03.4 Hash tests** — **deferred (2026-12-12):** needs the P2-03.2 swscale wrapper (libswscale not available — see P2-03.2).
+- [ ] **P2-03.4 Hash tests** — **deferred (2026-12-12):** needs the P2-03.2 swscale wrapper (libswscale not available — see P2-03.2). **Update (2026-12-24):** libswscale now available on the host (FFmpeg 7.1.5) — unblocked once P2-03.2 lands; the hash Done-when needs the FFmpeg-version/golden-alignment decision (host 7.1.5 vs CI FFmpeg 8).
   - Files: `test/golden/` (P0-14).
   - Steps: run 8 format conversions through the wrapper plus `video_frame_copy` of every planar and 10-bit format; hash-compare with the C build.
   - Vectors: mediaconv `frame_*` commands.
@@ -114,7 +115,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Steps: define a `Resampler` trait in `crates/obs-media` with `resample(&mut self, data) -> u64` (ts offset) and a sample-info accessor.
   - Spec: S-032 R02/R03 (resampler is a trait; the conformance harness uses a zero-order-hold stand-in).
   - Done when: documented.
-- [ ] **P2-06.2 swresample wrapper** — **DEFERRED 2026-12-13 (P2-06):** `libswresample` is not available on the dev host (aarch64) nor in CI (same as libswscale for P2-03.2); the `swr_convert` FFI cannot be built/verified here. The P2-06.1 trait is the seam it lands on later. Also blocks the general stereo↔5.1↔7.1 up/down-mix coefficients in P2-06.3 (swresample-computed).
+- [ ] **P2-06.2 swresample wrapper** — **DEFERRED 2026-12-13 (P2-06):** `libswresample` is not available on the dev host (aarch64) nor in CI (same as libswscale for P2-03.2); the `swr_convert` FFI cannot be built/verified here. The P2-06.1 trait is the seam it lands on later. Also blocks the general stereo↔5.1↔7.1 up/down-mix coefficients in P2-06.3 (swresample-computed). **Update (2026-12-24):** libswresample now available on the host (FFmpeg 7.1.5) — unblocked for local dev; CI wiring + version alignment pending.
   - Files: `libobs/media-io/audio-resampler-ffmpeg.c` (218).
   - Steps: wrap `swr_convert` behind FFI; copy the speaker-layout → swr channel mapping, the format mapping, and the ts-offset arithmetic exactly.
   - Vectors: avio (S-044) drives the trait with fakes; the swresample output itself is checked by the 1-LSB comparison.
