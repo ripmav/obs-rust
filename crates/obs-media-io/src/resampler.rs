@@ -211,9 +211,10 @@ pub struct ResampleOutcome<'a> {
 ///
 /// Object-safe by design — S-032 §9 exposes the resampler as a trait (the
 /// algorithm is out of scope for the hook conformance, which drives it
-/// with a zero-order-hold stand-in); the deferred swresample
-/// implementation (P2-06.2) is one implementation behind `Box<dyn
-/// Resampler>`.
+/// with a zero-order-hold stand-in); the swresample implementation
+/// (P2-06.2) is one implementation behind `Box<dyn Resampler>` — it
+/// landed behind the `swresample` feature (off by default): available on
+/// the dev host (FFmpeg 7.1.5), not yet in CI's default build.
 ///
 /// # Threading
 ///
@@ -306,8 +307,11 @@ pub trait Resampler {
 /// This is the **only** fixed mix matrix in the pinned C source. The
 /// general up-/down-mix coefficients (stereo↔5.1↔7.1 etc.) are computed
 /// inside libswresample's default rematrixing, not present in the pinned
-/// source — they land with P2-06.2 (deferred: libswresample is unavailable
-/// on this host or in CI; faking them here is explicitly out of scope).
+/// source — P2-06.2 (landed behind the `swresample` feature, off by
+/// default: available on the dev host, FFmpeg 7.1.5, not yet in CI's
+/// default build) unblocks tabulating/goldening them, but that remains a
+/// P2-06.3 follow-up (not delivered by P2-06.2; faking them here is
+/// explicitly out of scope).
 pub const MONO_UPMIX_MATRIX: [[f64; MAX_AUDIO_CHANNELS]; MAX_AUDIO_CHANNELS] = [
     [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // C row 0: {1}
     [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // C row 1: {1, 1}

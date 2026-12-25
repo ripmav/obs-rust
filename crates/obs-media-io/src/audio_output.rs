@@ -29,10 +29,12 @@
 //! - **Resampler** (P2-06.1): the per-input resampler (R76) is the
 //!   [`Resampler`] trait object; the creation factory is injected at
 //!   [`open`] ([`AudioOutputOptions::resampler_factory`]). The swresample-
-//!   backed factory is **deferred** (P2-06.2 — libswresample is not
-//!   available on this host or in CI); the default factory fails, which
-//!   drives the R76 failure path (ERROR `audio_input_init: Failed to create
-//!   resampler`, `connect` returns `false`). The conformance harness uses a
+//!   backed implementation landed with P2-06.2 behind the `swresample`
+//!   feature (off by default): available on the dev host (FFmpeg 7.1.5),
+//!   not yet in CI's default build; the default factory is still an
+//!   always-fail stub, which drives the R76 failure path (ERROR
+//!   `audio_input_init: Failed to create resampler`, `connect` returns
+//!   `false`). The conformance harness uses a
 //!   stand-in (the avio fake: output = input × 0.5, scripted frame count and
 //!   `ts_offset` — `test/conformance/gen/avio_stubs.c`).
 //! - **Logging**: the one `blog(LOG_ERROR, …)` in `audio-io.c` is reported

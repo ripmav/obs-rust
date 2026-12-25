@@ -59,6 +59,21 @@
 //! parameters, so the honest expectation is byte-identical output; the
 //! harness reports which it actually is (byte-identical vs genuinely
 //! ≤ 1 LSB) — see the P2-06.2 implementer report.
+//!
+//! ## Dropped C diagnostics (`blog()`) — documented deviation
+//!
+//! The pinned C emits four `blog()` diagnostics that this port does
+//! **not** emit: C:134 `blog(LOG_ERROR, "swr_alloc_set_opts failed")`,
+//! C:156 `blog(LOG_DEBUG, "swr_set_matrix failed for mono upmix")`,
+//! C:161 `blog(LOG_ERROR, "avresample_open failed: error code %d")` and
+//! C:209 `blog(LOG_ERROR, "swr_convert failed: %d")`. The frozen P2-06.1
+//! [`Resampler`] trait carries no log sink (the trait is frozen — adding
+//! one would expand its scope), so there is nothing to report the lines
+//! through. The failure *outcomes* are preserved verbatim —
+//! `Err(ResamplerError::Create)` for the two creation failures, the
+//! ignored non-fatal mono-upmix result (C: the DEBUG log is the only
+//! effect), and `Err(ResamplerError::Convert)` for the `swr_convert`
+//! failure — only the log lines are dropped.
 
 use std::ffi::{c_int, c_void};
 use std::ptr;
@@ -634,12 +649,31 @@ impl Resampler for SwresampleResampler {
             self.output_size = estimated as c_int;
         }
 
-        let in_ptrs: Vec<*const u8> = input.iter().map(|plane| plane.as_ptr()).collect();
+        // Stack-array input plane pointers — the phase-2 RT rule (no
+        // allocation on the hot path; the C hot path allocates nothing
+        // per call either — its only allocation is av_samples_alloc on
+        // buffer growth, above). The plane count is compile-time bounded:
+        // C's `input` is `const uint8_t *const input[]` backed by the
+        // caller's `const uint8_t *data[MAX_AV_PLANES]` (obs.h
+        // `obs_source_audio`), and the trait contract bounds it by
+        // `get_audio_planes(src.format, src.speakers)` ≤ MAX_AV_PLANES;
+        // the guard makes the bound explicit (a longer slice violates the
+        // contract — there is no C behaviour to mirror, so the closest
+        // conversion error is reported rather than overflowing the stack
+        // array).
+        if input.len() > MAX_AV_PLANES {
+            return Err(ResamplerError::Convert);
+        }
+        let mut in_ptrs: [*const u8; MAX_AV_PLANES] = [ptr::null(); MAX_AV_PLANES];
+        for (slot, &plane) in in_ptrs.iter_mut().zip(input) {
+            *slot = plane.as_ptr();
+        }
         // SAFETY: `self.context` is live; `out` is the [MAX_AV_PLANES]
         // plane-pointer array (capacity output_size frames per channel —
-        // swr_convert writes at most out_count frames); `in` is the
-        // caller's input-plane pointer array (valid for the call); the
-        // counts are the creation geometry cast to int, as C.
+        // swr_convert writes at most out_count frames); `in` is the stack
+        // copy of the caller's input-plane pointers (input.len() ≤
+        // MAX_AV_PLANES, the same pointers in the same order, valid for
+        // the call); the counts are the creation geometry cast to int, as C.
         let ret = unsafe {
             ffi::swr_convert(
                 self.context,
