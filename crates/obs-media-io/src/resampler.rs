@@ -16,12 +16,14 @@
 //! reports `avio_resampler_offset`); S-044 R76 (the audio-io creation
 //! site).
 //!
-//! **No swresample FFI here (P2-06.2 is deferred).** libswresample is not
-//! available on this host or in CI (the same situation as libswscale for
-//! P2-03.2); this module is the pure-Rust contract only (trait + error +
-//! documented creation shape + the fixed tables). The numerical resampler
-//! lands with P2-06.2 (the `swr_convert` wrapper) — this trait is the seam
-//! it lands on.
+//! **No swresample FFI here (the swresample-backed implementation lives in
+//! [`crate::resampler_swresample`](crate::resampler_swresample), behind the
+//! `swresample` Cargo feature — P2-06.2).** libswresample is optional:
+//! `obs-media-io` is a CORE crate and the default build must stay portable;
+//! the feature-gated build pkg-configs it (build.rs). This module is the
+//! pure-Rust contract only (trait + error + documented creation shape + the
+//! fixed tables). The numerical resampler landed with P2-06.2 (the
+//! `swr_convert` wrapper) — this trait is the seam it landed on.
 //!
 //! ## Creation (S-032 R02; S-044 R76; C `audio_resampler_create`)
 //!

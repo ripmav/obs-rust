@@ -15,6 +15,15 @@ harness = false
 [lints]
 workspace = true
 
+[features]
+# P2-06.2: the swresample-backed `Resampler` (src/resampler_swresample.rs —
+# the audio-resampler-ffmpeg.c port). OFF by default: obs-media-io is a CORE
+# crate and the default build must stay portable (no libswresample
+# requirement — build.rs early-returns when the feature is off). The block
+# is self-contained so it reconciles trivially with the in-flight P2-03.2
+# `swscale` feature (PR #177) at merge time.
+swresample = []
+
 [dependencies]
 # P2-04.3 (D-40 option b, ADR 0005 admitted-deps log): the portable SIMD
 # crate for the six format-conversion converters' 4-pixel-group loops.

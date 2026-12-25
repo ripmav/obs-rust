@@ -18,3 +18,6 @@
 
 # Python (P0-18 corpus tooling: anonymise.py / generate_corpus.py)
 __pycache__/
+
+# P2-06.2: the swresample-ref C dumper binary (built by run-compare.sh)
+/test/swresample-ref/swr_ref_dump
