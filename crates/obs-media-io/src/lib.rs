@@ -56,8 +56,9 @@
 //!   cache ring, the worker loop, the inputs (the `ScalerFactory` /
 //!   `LogSink` seams), the counters and the frame-rate-divisor children
 //!   (P2-09.1/.2/.3/.4/.5, S-044 R01–R62; Q-1/Q-4/Q-7/Q-10 reproduced,
-//!   D-1/D-2/D-3 moot by construction). The swscale-backed scaler is the
-//!   deferred P2-03.2 (the seam is the P2-03.1 `Scaler` trait).
+//!   D-1/D-2/D-3 moot by construction). The swscale-backed scaler is P2-03.2
+//!   ([`scaler_ffmpeg`](crate::scaler_ffmpeg), feature-gated; the seam is the
+//!   P2-03.1 `Scaler` trait).
 //! - [`clock`]: the `Clock { now_ns(), sleep_until(ns) }` seam (S-044 §9)
 //!   with the `SystemClock` and the conformance `FakeClock` (P2-10.1); all
 //!   timing code takes `&dyn Clock`.

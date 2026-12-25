@@ -83,7 +83,7 @@ fn main() {
     eprintln!(
         "scaler_ref_compare needs the `swscale` feature: \
          cargo run -p obs-media-io --features swscale --example scaler_ref_compare \
-         (requires libswscale-dev/libavutil-dev — see test/scaler-ref/README)"
+         (requires libswscale-dev/libavutil-dev — see test/scaler-ref/build.sh)"
     );
     std::process::exit(2);
 }

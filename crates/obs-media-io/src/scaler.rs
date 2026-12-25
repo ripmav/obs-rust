@@ -6,7 +6,7 @@
 //! `_FAILED`, `video_scaler_create`/`_destroy`/`_scale`) — and the swscale-
 //! backed implementation `video-scaler-ffmpeg.c`. Spec S-044 §5.4 R34/R35
 //! (when a scaler is needed and how it is created); S-013-R57 (the FFmpeg
-//! mapping — deferred with the implementation).
+//! mapping — landed with the implementation, P2-03.2).
 //!
 //! This module is the pure-Rust contract only (trait + status +
 //! documented creation shape). The swscale-backed implementation landed
@@ -102,7 +102,7 @@ impl From<ScalerStatus> for i32 {
 /// `Success` is the only code a [`Scaler::scale`] returns for a completed
 /// conversion (C `video_scaler_scale` signals failure as `false` + an ERROR
 /// log); `BadConversion`/`Failed` are the creation-time codes of C
-/// `video_scaler_create` (see the module docs — the deferred factory maps
+/// `video_scaler_create` (see the module docs — the `scaler_ffmpeg` factory maps
 /// them onto the creation `Result`).
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -127,8 +127,8 @@ pub enum ScalerStatus {
 /// range and colour space as configured at creation.
 ///
 /// Object-safe by design — the conformance vectors (S-044 avio) drive the
-/// trait with logging fakes; the deferred swscale implementation (P2-03.2)
-/// is one implementation behind `Box<dyn Scaler>`.
+/// trait with logging fakes; the `scaler_ffmpeg` swscale implementation
+/// (P2-03.2, feature-gated) is one implementation behind `Box<dyn Scaler>`.
 ///
 /// # Threading
 ///

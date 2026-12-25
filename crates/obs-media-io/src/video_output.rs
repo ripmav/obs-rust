@@ -12,10 +12,12 @@
 //! threading/lock-discipline scenarios live in
 //! `tests/video_output_thread.rs` / `tests/video_output_loom.rs`).
 //!
-//! # Seams (the crate is dependency-free and FFI-free)
+//! # Seams (the crate is dependency-free and FFI-free by default; the
+//! `swscale` feature adds the [`scaler_ffmpeg`](crate::scaler_ffmpeg) FFI module)
 //!
 //! - **[`ScalerFactory`]** — C hard-calls `video_scaler_create` (libswscale;
-//!   deferred with P2-03.2). The factory is injected at [`open`] with the
+//!   supplied by the feature-gated [`scaler_ffmpeg`](crate::scaler_ffmpeg) factory,
+//!   P2-03.2). The factory is injected at [`open`] with the
 //!   C creation shape `(dst, src, FAST_BILINEAR)` and returns the P2-03.1
 //!   [`Scaler`](crate::scaler::Scaler) trait object (the avio vectors drive
 //!   it with logging fakes whose creation arguments are part of the
@@ -152,8 +154,8 @@ pub type LogSink = Arc<dyn Fn(LogLevel, &str) + Send + Sync>;
 /// **`(dst, src, flags)`** — `dst` = the input's conversion, `src` = the
 /// output's info, `flags` = `FAST_BILINEAR` (R35) — returning the P2-03.1
 /// [`Scaler`] behind the same `Arc<Mutex<…>>` sharing wrapper P2-08 uses
-/// for the resampler (C returns a bare object; the deferred swscale factory
-/// — P2-03.2 — will build the wrapper around the swscale context).
+/// for the resampler (C returns a bare object; the `scaler_ffmpeg` factory —
+/// P2-03.2 — builds the wrapper around the swscale context).
 /// `Err(ScalerStatus::BadConversion)` → ERROR `video_input_init: Bad scale
 /// conversion type` (Q-10), any other `Err` → ERROR `video_input_init:
 /// Failed to create scaler`; either way the connect fails and nothing
@@ -168,8 +170,9 @@ pub type LogSink = Arc<dyn Fn(LogLevel, &str) + Send + Sync>;
 /// (the P2-08 `ResamplerFactory` requirement, verbatim). The factory must
 /// be a pure constructor.
 ///
-/// The default (no factory injected; P2-03.2 deferred) always fails with
-/// [`ScalerStatus::Failed`], driving the R35 failure path.
+/// The default (no factory injected) always fails with
+/// [`ScalerStatus::Failed`], driving the R35 failure path; the `scaler_ffmpeg`
+/// factory (P2-03.2) replaces it when injected at [`open`].
 pub type ScalerFactory = Arc<
     dyn Fn(
             &VideoScaleInfo,
@@ -491,8 +494,8 @@ fn frame_time_ns(fps_den: u32, fps_num: u32) -> u64 {
 }
 
 /// The default scaler factory: always [`ScalerStatus::Failed`] (the
-/// P2-03.2 swscale factory is deferred; the P2-08 deferred-resampler
-/// pattern).
+/// feature-gated `scaler_ffmpeg` swscale factory, P2-03.2, is injected at
+/// [`open`]; the P2-08 deferred-resampler pattern).
 fn default_scaler_factory() -> ScalerFactory {
     Arc::new(|_dst, _src, _flags| Err(ScalerStatus::Failed))
 }
