@@ -23,6 +23,14 @@ workspace = true
 # is self-contained so it reconciles trivially with the in-flight P2-03.2
 # `swscale` feature (PR #177) at merge time.
 swresample = []
+# P2-03.2: the swscale-backed scaler (src/scaler_ffmpeg.rs) — raw FFI to
+# libswscale + libavutil (ADR 0005 rule 5: system packages via pkg-config,
+# no `-sys`/`ffmpeg` crate). Off by default: obs-media-io is a core crate
+# (the whole workspace — and CI's lint/test/conformance jobs — must build on
+# machines without libswscale), so the FFI module and the build.rs link are
+# both gated on this feature. Enable it where libswscale-dev/libavutil-dev
+# are installed: `cargo test -p obs-media-io --features swscale`.
+swscale = []
 
 [dependencies]
 # P2-04.3 (D-40 option b, ADR 0005 admitted-deps log): the portable SIMD

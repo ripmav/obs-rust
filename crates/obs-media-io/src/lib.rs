@@ -35,8 +35,11 @@
 //!   and never writes outside the given planes).
 //! - [`scaler`]: the `Scaler` trait, the `VIDEO_SCALER_*` status codes and
 //!   the creation-argument shape from `video-scaler.h` (P2-03.1, S-044
-//!   R34/R35). The swscale-backed implementation is **deferred** (P2-03.2:
-//!   libswscale is not available on this host or in CI).
+//!   R34/R35). The swscale-backed implementation is [`scaler_ffmpeg`
+//!   (P2-03.2)](crate::scaler_ffmpeg) — **feature-gated** (Cargo feature
+//!   `swscale`: raw FFI to the system libswscale/libavutil, ADR 0005 rule
+//!   5; off by default so this core crate stays portable — build.rs links
+//!   the libraries only with the feature on).
 //! - [`hdr`]: the SMPTE ST 2084 PQ and BT.2100 HLG transfer-function
 //!   reference maths (pure Rust — libobs has no CPU-side PQ/HLG; the
 //!   curves live in `libobs/data/color.effect`, S-053 R40/R41) plus the
@@ -59,8 +62,9 @@
 //!   cache ring, the worker loop, the inputs (the `ScalerFactory` /
 //!   `LogSink` seams), the counters and the frame-rate-divisor children
 //!   (P2-09.1/.2/.3/.4/.5, S-044 R01–R62; Q-1/Q-4/Q-7/Q-10 reproduced,
-//!   D-1/D-2/D-3 moot by construction). The swscale-backed scaler is the
-//!   deferred P2-03.2 (the seam is the P2-03.1 `Scaler` trait).
+//!   D-1/D-2/D-3 moot by construction). The swscale-backed scaler is P2-03.2
+//!   ([`scaler_ffmpeg`](crate::scaler_ffmpeg), feature-gated; the seam is the
+//!   P2-03.1 `Scaler` trait).
 //! - [`clock`]: the `Clock { now_ns(), sleep_until(ns) }` seam (S-044 §9)
 //!   with the `SystemClock` and the conformance `FakeClock` (P2-10.1); all
 //!   timing code takes `&dyn Clock`.
@@ -76,8 +80,14 @@
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
-//! `resolve_video_range`, …), the scaler's numerical implementation
-//! (P2-03.2 — deferred with libswscale).
+//! `resolve_video_range`, …).
+//!
+//! The scaler's numerical implementation ([`scaler_ffmpeg`], P2-03.2) and the
+//! resampler's numerical implementation ([`resampler_swresample`], P2-06.2) are
+//! ported but **feature-gated** (`swscale`/`swresample` — the system
+//! libswscale/libswresample/libavutil are not a default dependency of this
+//! core crate); the hash goldens vs the C (P2-03.4) and the resampler's
+//! 1-LSB comparison carry the FFmpeg-version/CI-alignment decision.
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/media-io/` (tag 33.0.1). The
@@ -100,6 +110,8 @@ pub mod resampler;
 #[cfg(feature = "swresample")]
 pub mod resampler_swresample;
 pub mod scaler;
+#[cfg(feature = "swscale")]
+pub mod scaler_ffmpeg;
 pub mod spsc;
 pub mod video_output;
 

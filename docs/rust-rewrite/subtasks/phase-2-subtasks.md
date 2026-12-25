@@ -43,7 +43,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Steps: define a `Scaler` trait in `crates/media-io` (S-044 target crate) with `scale(&mut self, dst, src) -> ScalerStatus`; document the error type and the creation-argument shape (dst info, src info, flags).
   - Spec: S-044 §5.4 (R34/R35 — when a scaler is needed and how it is created).
   - Done when: documented.
-- [ ] **P2-03.2 swscale wrapper**
+- [x] **P2-03.2 swscale wrapper** — **delivered 2026-12-25 (P2-03):** raw-FFI swscale scaler `crates/obs-media-io/src/scaler_ffmpeg.rs` behind Cargo feature `swscale` (off by default — the core crate stays portable; `build.rs` pkg-configs libswscale+libavutil only when on): the four C mapping functions transcribed verbatim (`get_ffmpeg_scale_type` incl. the pinned DEFAULT→`SWS_FAST_BILINEAR` table + the broken `BILINEAR→SWS_BILINEAR|SWS_AREA` pair copied not "fixed", `get_ffmpeg_coeffs`, `get_ffmpeg_range_type`, `get_ffmpeg_video_format` incl. the NONE/AYUV/V210/R10L rejections) + `VideoScaler` (C `struct video_scaler` mirror) implementing the P2-03.1 `Scaler` trait + the `video_scaler_create`/`factory` seams; the R35/Q-10 error paths + the five blog lines verbatim. Done-when (output hash for 8 conversions equals C) **met — host-verified** (pinned C + wrapper built + run against FFmpeg 7.1.5; 8/8 FNV-1a-64 hashes byte-identical, valgrind-clean; the replay is an example not a CI test — the goldens are FFmpeg-version/arch-specific, P2-03.4's alignment decision). Review: completeness INCOMPLETE → 2 doc-only gaps fixed by the orchestrator (`1d72077`); bug review **CLEAN** (round 1).
   - Files: `libobs/media-io/video-scaler-ffmpeg.c` (270).
   - Steps: wrap `sws_getContext`/`sws_scale` behind FFI in `crates/obs-media`; create the context from `video_scale_info`; copy the C's format/colour-space/range mapping and flag set exactly — the pinned 33.0.1 `get_ffmpeg_scale_type` maps `VIDEO_SCALE_DEFAULT` → `SWS_FAST_BILINEAR` (the old `SWS_BICUBIC` parenthetical matched the pre-30 scaler; S-044 R35 agrees with the pinned C).
   - Spec: S-044 R34/R35 (creation args and error paths).
@@ -51,6 +51,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Pitfalls: output bytes depend on the exact flags/colour setup; replicate the C `get_flags` mapping — do not "improve" it.
   - Done when: output hash for 8 conversions equals C.
   - **DEFERRED (2026-12-12):** libswscale is not available on the dev host (aarch64) nor in the conformance CI (headless.yml builds FFmpeg from source for obs-ffmpeg only, no `libav*-dev`); the `sws_*` FFI cannot be built/verified here. The P2-03.1 `Scaler` trait + documented contract is the seam P2-03.2 lands on when swscale is available.
+  - **UNBLOCKED (2026-12-24):** libswscale/libswresample/libavformat/libavcodec/libavutil dev packages installed on the dev host (FFmpeg 7.1.5, Debian 13; verified end-to-end compile+link+run) — the `sws_*` FFI can now be built + run here. Task in progress (P2-03.2, branch `feat/p2-03-2-swscale`). CI wiring + the golden-version alignment (host 7.1.5 vs CI FFmpeg 8) deferred to implementation.
 - [x] **P2-03.3 Frame helpers** — **delivered 2026-12-12 (P2-03):** `VideoFrame` repr(C) mirror (96 B, asserted vs vector 01) + `video_frame_get_linesizes` (R20) / `get_plane_heights` (R22) / `init` (R23 single 32-aligned block; D-1 → `Err(ZeroFrameSize)`, no abort) / `free` (R25) / `copy` (R26) in `crates/obs-media-io/src/frame.rs`; 14 tests replay mediaconv vectors 04–08 byte-identical (incl. the forked D-1 `result crash` lines). Done-when (size table equal for all formats) met.
   - Files: `libobs/media-io/video-frame.c` (263), `libobs/media-io/video-frame.h` (64).
   - Steps: port `video_frame_init` (32-byte-aligned block from linesizes × plane heights), `video_frame_free`, `video_frame_copy` (R26), `video_frame_get_linesizes` (R20), `video_frame_get_plane_heights` (R22) to `crates/obs-media` module `frame`.
@@ -58,7 +59,7 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
   - Vectors: mediaconv `linesizes`, `heights`, `frame_init`, `frame_copy`, `frame_free`, `frame_fill`, `frame_dump`.
   - Pitfalls: R21 (Q-2) — V210 `a = (w+47)&~47` evaluated on `u32` (wraps for huge widths); linesize can be smaller than a real V210 row. D-1 — `size == 0` must not abort (C crashes); return an error, frame left zeroed.
   - Done when: size table equal for all formats.
-- [ ] **P2-03.4 Hash tests** — **deferred (2026-12-12):** needs the P2-03.2 swscale wrapper (libswscale not available — see P2-03.2).
+- [ ] **P2-03.4 Hash tests** — **deferred (2026-12-12):** needs the P2-03.2 swscale wrapper (libswscale not available — see P2-03.2). **Update (2026-12-24):** libswscale now available on the host (FFmpeg 7.1.5) — unblocked once P2-03.2 lands; the hash Done-when needs the FFmpeg-version/golden-alignment decision (host 7.1.5 vs CI FFmpeg 8).
   - Files: `test/golden/` (P0-14).
   - Steps: run 8 format conversions through the wrapper plus `video_frame_copy` of every planar and 10-bit format; hash-compare with the C build.
   - Vectors: mediaconv `frame_*` commands.
