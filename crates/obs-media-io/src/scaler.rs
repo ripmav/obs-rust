@@ -8,10 +8,13 @@
 //! (when a scaler is needed and how it is created); S-013-R57 (the FFmpeg
 //! mapping — deferred with the implementation).
 //!
-//! **No swscale FFI here (P2-03.2 is deferred).** libswscale is not
-//! available on this host or in CI; this module is the pure-Rust contract
-//! only (trait + status + documented creation shape). The numerical scaler
-//! lands with P2-03.2 (wrapper) and P2-03.4 (hash goldens).
+//! This module is the pure-Rust contract only (trait + status +
+//! documented creation shape). The swscale-backed implementation landed
+//! with P2-03.2 as [`scaler_ffmpeg`](crate::scaler_ffmpeg) — **feature-
+//! gated** (Cargo feature `swscale`; raw FFI to the system libswscale/
+//! libavutil per ADR 0005 rule 5, off by default so this core crate stays
+//! portable) — and the 8-conversion hash goldens vs the C are P2-03.4
+//! (their FFmpeg-version/CI-alignment decision).
 //!
 //! ## Creation (S-044 R35; C `video_scaler_create`)
 //!
@@ -22,12 +25,15 @@
 //! - `src: &[`crate::enums::VideoScaleInfo`]` — the source geometry (same shape),
 //! - `flags: `[`crate::enums::VideoScaleType`]` — the scale type (C `enum video_scale_type`).
 //!
-//! The deferred factory has the shape
+//! The factory has the shape
 //! `video_scaler_create(dst: &VideoScaleInfo, src: &VideoScaleInfo, flags:
 //! VideoScaleType) -> Result<Box<dyn Scaler>, ScalerStatus>` — a `Scaler`
 //! is a trait object (S-044 §9: the scaler is an *injected dependency*; the
 //! avio vectors drive the trait with logging fakes whose creation arguments
-//! are part of the expectations).
+//! are part of the expectations). [`scaler_ffmpeg::video_scaler_create`]
+//! (P2-03.2, feature `swscale`) is that factory; its [`scaler_ffmpeg::factory`]
+//! wraps it for the [`ScalerFactory`](crate::video_output::ScalerFactory)
+//! seam.
 //!
 //! The caller (video-io, S-044 R35) creates the scaler with
 //! `(dst = conv, src = {out.format, out.width, out.height, out.range,
@@ -41,8 +47,9 @@
 //!
 //! ### The flag set (C `get_ffmpeg_scale_type`, video-scaler-ffmpeg.c)
 //!
-//! The P2-03.2 implementation must copy the C mapping **exactly** (the
-//! output bytes depend on it — do not "improve" it):
+//! The P2-03.2 implementation copies the C mapping **exactly** (the
+//! output bytes depend on it — do not "improve" it) —
+//! [`scaler_ffmpeg`](crate::scaler_ffmpeg) does:
 //!
 //! | `VideoScaleType`     | swscale flags (C)        |
 //! | -------------------- | ------------------------ |

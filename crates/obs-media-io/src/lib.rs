@@ -34,8 +34,11 @@
 //!   and never writes outside the given planes).
 //! - [`scaler`]: the `Scaler` trait, the `VIDEO_SCALER_*` status codes and
 //!   the creation-argument shape from `video-scaler.h` (P2-03.1, S-044
-//!   R34/R35). The swscale-backed implementation is **deferred** (P2-03.2:
-//!   libswscale is not available on this host or in CI).
+//!   R34/R35). The swscale-backed implementation is [`scaler_ffmpeg`
+//!   (P2-03.2)](crate::scaler_ffmpeg) — **feature-gated** (Cargo feature
+//!   `swscale`: raw FFI to the system libswscale/libavutil, ADR 0005 rule
+//!   5; off by default so this core crate stays portable — build.rs links
+//!   the libraries only with the feature on).
 //! - [`hdr`]: the SMPTE ST 2084 PQ and BT.2100 HLG transfer-function
 //!   reference maths (pure Rust — libobs has no CPU-side PQ/HLG; the
 //!   curves live in `libobs/data/color.effect`, S-053 R40/R41) plus the
@@ -70,9 +73,14 @@
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
-//! `resolve_video_range`, …), the resampler's and the scaler's numerical
-//! implementations (P2-06.2 / P2-03.2 — both deferred with their FFmpeg
-//! libs).
+//! `resolve_video_range`, …), the resampler's numerical implementation
+//! (P2-06.2 — deferred with libswresample).
+//!
+//! The scaler's numerical implementation ([`scaler_ffmpeg`], P2-03.2) is
+//! ported but **feature-gated** (`swscale` — the system libswscale/libavutil
+//! are not a default dependency of this core crate); the 8-conversion hash
+//! goldens vs the C (P2-03.4) carry the FFmpeg-version/CI-alignment
+//! decision.
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/media-io/` (tag 33.0.1). The
@@ -93,6 +101,8 @@ pub mod hdr;
 pub mod matrices;
 pub mod resampler;
 pub mod scaler;
+#[cfg(feature = "swscale")]
+pub mod scaler_ffmpeg;
 pub mod spsc;
 pub mod video_output;
 
