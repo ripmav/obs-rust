@@ -11,9 +11,10 @@
 //!   mixes, the per-input buffering and the live input modification
 //!   (P2-08.1/.2/.3/.4, S-044 R70–R90; Q-2/Q-3/Q-5/Q-6 reproduced, D-4/D-5
 //!   required). The `Clock` seam is minimal by design (P2-10.1 promotes it);
-//!   the resampler is the P2-06.1 trait (the swresample factory is deferred
-//!   with P2-06.2); the RT audit is deferred (P2-08.5, blocked on the P2-12
-//!   harness).
+//!   the resampler is the P2-06.1 trait (the swresample-backed factory is
+//!   [`resampler_swresample`](crate::resampler_swresample), behind the
+//!   `swresample` feature); the RT audit is deferred (P2-08.5, blocked on
+//!   the P2-12 harness).
 //! - [`fourcc`]: `video_format_from_fourcc` from `video-fourcc.c`
 //!   (P2-01.3, S-013 R06).
 //! - [`matrices`]: the 54 YUV→RGB conversion tables and the
@@ -48,8 +49,13 @@
 //!   creation-argument shape from `audio-resampler.h` (P2-06.1, S-032
 //!   R02/R03 + §9), plus the fixed mono-upmix matrix and the
 //!   speaker-layout mapping from `audio-resampler-ffmpeg.c` (P2-06.3).
-//!   The swresample-backed implementation is **deferred** (P2-06.2:
-//!   libswresample is not available on this host or in CI).
+//! - [`resampler_swresample`]: the swresample-backed `Resampler` — the
+//!   `audio-resampler-ffmpeg.c` port (P2-06.2, S-032 R02 / S-044 R76):
+//!   the new-API (`swr_alloc_set_opts2`) layout path, the verbatim format
+//!   mapping + ts-offset arithmetic, the mono-upmix `swr_set_matrix`.
+//!   Behind the `swresample` Cargo feature (build.rs pkg-configs
+//!   libswresample + libavutil); OFF by default — the core crate's default
+//!   build stays portable.
 //! - [`audio_math`]: the `audio-math.h` static-inline dB helpers
 //!   `mul_to_db` / `db_to_mul` (P2-07.1, S-013 R10).
 //! - [`video_output`]: the `video-io.c` core — `video_output_open`, the
@@ -74,14 +80,14 @@
 //!
 //! Not ported yet (later Phase-2 subtasks): the SIMD converter loops (P2-04.3),
 //! the name functions (`format_is_yuv`, `get_video_format_name`,
-//! `resolve_video_range`, …), the resampler's numerical implementation
-//! (P2-06.2 — deferred with libswresample).
+//! `resolve_video_range`, …).
 //!
-//! The scaler's numerical implementation ([`scaler_ffmpeg`], P2-03.2) is
-//! ported but **feature-gated** (`swscale` — the system libswscale/libavutil
-//! are not a default dependency of this core crate); the 8-conversion hash
-//! goldens vs the C (P2-03.4) carry the FFmpeg-version/CI-alignment
-//! decision.
+//! The scaler's numerical implementation ([`scaler_ffmpeg`], P2-03.2) and the
+//! resampler's numerical implementation ([`resampler_swresample`], P2-06.2) are
+//! ported but **feature-gated** (`swscale`/`swresample` — the system
+//! libswscale/libswresample/libavutil are not a default dependency of this
+//! core crate); the hash goldens vs the C (P2-03.4) and the resampler's
+//! 1-LSB comparison carry the FFmpeg-version/CI-alignment decision.
 //!
 //! The reference sources are the pinned checkout
 //! `/home/ripmav/projects/obs-studio/libobs/media-io/` (tag 33.0.1). The
@@ -101,6 +107,8 @@ pub mod graphics_loop;
 pub mod hdr;
 pub mod matrices;
 pub mod resampler;
+#[cfg(feature = "swresample")]
+pub mod resampler_swresample;
 pub mod scaler;
 #[cfg(feature = "swscale")]
 pub mod scaler_ffmpeg;

@@ -16,12 +16,14 @@
 //! reports `avio_resampler_offset`); S-044 R76 (the audio-io creation
 //! site).
 //!
-//! **No swresample FFI here (P2-06.2 is deferred).** libswresample is not
-//! available on this host or in CI (the same situation as libswscale for
-//! P2-03.2); this module is the pure-Rust contract only (trait + error +
-//! documented creation shape + the fixed tables). The numerical resampler
-//! lands with P2-06.2 (the `swr_convert` wrapper) — this trait is the seam
-//! it lands on.
+//! **No swresample FFI here (the swresample-backed implementation lives in
+//! [`crate::resampler_swresample`](crate::resampler_swresample), behind the
+//! `swresample` Cargo feature — P2-06.2).** libswresample is optional:
+//! `obs-media-io` is a CORE crate and the default build must stay portable;
+//! the feature-gated build pkg-configs it (build.rs). This module is the
+//! pure-Rust contract only (trait + error + documented creation shape + the
+//! fixed tables). The numerical resampler landed with P2-06.2 (the
+//! `swr_convert` wrapper) — this trait is the seam it landed on.
 //!
 //! ## Creation (S-032 R02; S-044 R76; C `audio_resampler_create`)
 //!
@@ -35,7 +37,7 @@
 //! - `src: &[`crate::enums::ResampleInfo`]` — the source sample info (same
 //!   shape).
 //!
-//! The deferred factory has the shape
+//! The factory has the shape
 //! `audio_resampler_create(dst: &ResampleInfo, src: &ResampleInfo) ->
 //! Result<Box<dyn Resampler>, ResamplerError>` — a `Resampler` is a trait
 //! object (S-032 §9: the resampler algorithm is out of scope for the hook
@@ -209,9 +211,10 @@ pub struct ResampleOutcome<'a> {
 ///
 /// Object-safe by design — S-032 §9 exposes the resampler as a trait (the
 /// algorithm is out of scope for the hook conformance, which drives it
-/// with a zero-order-hold stand-in); the deferred swresample
-/// implementation (P2-06.2) is one implementation behind `Box<dyn
-/// Resampler>`.
+/// with a zero-order-hold stand-in); the swresample implementation
+/// (P2-06.2) is one implementation behind `Box<dyn Resampler>` — it
+/// landed behind the `swresample` feature (off by default): available on
+/// the dev host (FFmpeg 7.1.5), not yet in CI's default build.
 ///
 /// # Threading
 ///
@@ -304,8 +307,11 @@ pub trait Resampler {
 /// This is the **only** fixed mix matrix in the pinned C source. The
 /// general up-/down-mix coefficients (stereo↔5.1↔7.1 etc.) are computed
 /// inside libswresample's default rematrixing, not present in the pinned
-/// source — they land with P2-06.2 (deferred: libswresample is unavailable
-/// on this host or in CI; faking them here is explicitly out of scope).
+/// source — P2-06.2 (landed behind the `swresample` feature, off by
+/// default: available on the dev host, FFmpeg 7.1.5, not yet in CI's
+/// default build) unblocks tabulating/goldening them, but that remains a
+/// P2-06.3 follow-up (not delivered by P2-06.2; faking them here is
+/// explicitly out of scope).
 pub const MONO_UPMIX_MATRIX: [[f64; MAX_AUDIO_CHANNELS]; MAX_AUDIO_CHANNELS] = [
     [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // C row 0: {1}
     [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // C row 1: {1, 1}

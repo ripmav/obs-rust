@@ -16,6 +16,13 @@ harness = false
 workspace = true
 
 [features]
+# P2-06.2: the swresample-backed `Resampler` (src/resampler_swresample.rs —
+# the audio-resampler-ffmpeg.c port). OFF by default: obs-media-io is a CORE
+# crate and the default build must stay portable (no libswresample
+# requirement — build.rs early-returns when the feature is off). The block
+# is self-contained so it reconciles trivially with the in-flight P2-03.2
+# `swscale` feature (PR #177) at merge time.
+swresample = []
 # P2-03.2: the swscale-backed scaler (src/scaler_ffmpeg.rs) — raw FFI to
 # libswscale + libavutil (ADR 0005 rule 5: system packages via pkg-config,
 # no `-sys`/`ffmpeg` crate). Off by default: obs-media-io is a core crate
