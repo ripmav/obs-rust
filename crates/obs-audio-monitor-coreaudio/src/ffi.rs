@@ -157,7 +157,7 @@ impl AudioStreamBasicDescription {
 
 // ------------------------------------------------------------- CoreAudio
 
-#[link(name = "CoreAudio")]
+#[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
     /// C `AudioObjectGetPropertyDataSize` (CAAudioObject.h).
     pub fn AudioObjectGetPropertyDataSize(
@@ -186,7 +186,7 @@ pub const K_AUDIO_QUEUE_PARAM_VOLUME: AudioQueueParameterID = 1;
 /// C `kAudioQueueProperty_CurrentDevice` (CAAudioQueueProperties.h).
 pub const K_AUDIO_QUEUE_PROPERTY_CURRENT_DEVICE: AudioQueuePropertyID = 1;
 
-#[link(name = "AudioToolbox")]
+#[link(name = "AudioToolbox", kind = "framework")]
 unsafe extern "C" {
     /// C `AudioQueueNewOutput` (CAudioQueue.h).
     pub fn AudioQueueNewOutput(
@@ -250,7 +250,7 @@ unsafe extern "C" {
 
 // --------------------------------------------------------- CoreFoundation
 
-#[link(name = "CoreFoundation")]
+#[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     /// C `CFStringCreateWithBytes` (CFString.h).
     pub fn CFStringCreateWithBytes(
