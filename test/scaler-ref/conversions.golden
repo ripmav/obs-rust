@@ -2,6 +2,7 @@
 # C reference: libobs/media-io/video-scaler-ffmpeg.c (pinned OBS 33.0.1, read-only)
 # arch: aarch64
 # libswscale 0x080364 / libavutil 0x3b2764
+# ffmpeg 7.1.5-0+deb13u1+rpt2
 # regen: LIBOBS=<libobs> test/scaler-ref/build.sh && test/scaler-ref/scaler_ref > test/scaler-ref/conversions.golden
 # buffers: natural strides, LCG fill (seed 0x2545F4914F6CDD1D + case index, byte = state >> 33);
 #          hash: FNV-1a 64 over output plane bytes (plane order, linesize*height each)

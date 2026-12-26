@@ -7,8 +7,17 @@
  * one line per conversion with an FNV-1a 64 hash of the output plane bytes.
  *
  * The Rust side replays the same conversions through the feature-gated
- * wrapper (crates/obs-media-io/src/scaler_ffmpeg.rs) with the
- * `scaler_ref_compare` example — the two line streams are diff-able:
+ * wrapper (crates/obs-media-io/src/scaler_ffmpeg.rs):
+ *
+ *  - automatically, behind the `swscale` feature, in
+ *    crates/obs-media-io/tests/scaler_golden.rs (P2-03.4) — which gates the
+ *    comparison on an exact FFmpeg-version match against this golden's
+ *    provenance header (the ffmpeg/libswscale/libavutil lines below, read
+ *    at runtime via av_version_info/swscale_version/avutil_version): a
+ *    mismatch loud-skips (CI's ubuntu leg links a different FFmpeg), an
+ *    exact match runs the real 8/8 hash comparison;
+ *  - manually, as a line stream, with the `scaler_ref_compare` example —
+ *    the two line streams are diff-able (the golden-regen workflow):
  *
  *   test/scaler-ref/build.sh
  *   test/scaler-ref/scaler_ref > /tmp/c-lines.txt
@@ -55,10 +64,14 @@
 
 #include "video-scaler.h"
 
-#include <libavutil/version.h>
-#include <libswscale/version.h>
+#include <libavutil/avutil.h>
+#include <libswscale/swscale.h>
 
-/* The version macros (AV_VERSION_INT-packed ints) — printed as 0xMMmmuu. */
+/* The linked-library versions the P2-03.4 golden test gates on (P2-03.2
+ * recorded the compile-time macros; the runtime functions return exactly
+ * what the linked .so reports — the same source the Rust gate reads via
+ * FFI, so a header/library mismatch on the build host shows up here rather
+ * than as a silently mis-attributed golden). Printed as 0xMMmmuu. */
 
 /* ---- libobs platform stubs (the scaler's only external calls) ---- */
 
@@ -390,8 +403,11 @@ int main(void)
 #else
 	printf("# arch: other\n");
 #endif
-	printf("# libswscale 0x%06x / libavutil 0x%06x\n", LIBSWSCALE_VERSION_INT,
-	       LIBAVUTIL_VERSION_INT);
+	printf("# libswscale 0x%06x / libavutil 0x%06x\n", swscale_version(), avutil_version());
+	/* The exact linked FFmpeg version string (av_version_info — e.g. the
+	 * Debian package version of an upstream release; compared verbatim, not
+	 * parsed, by the P2-03.4 golden test's version gate). */
+	printf("# ffmpeg %s\n", av_version_info());
 	printf("# regen: LIBOBS=<libobs> test/scaler-ref/build.sh && test/scaler-ref/scaler_ref > test/scaler-ref/conversions.golden\n");
 	printf("# buffers: natural strides, LCG fill (seed 0x2545F4914F6CDD1D + case index, byte = state >> 33);\n");
 	printf("#          hash: FNV-1a 64 over output plane bytes (plane order, linesize*height each)\n");
