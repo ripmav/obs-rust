@@ -6,8 +6,10 @@
 - Golden files: `test/golden/ref-dump/media.golden`, section
   `# media/resampler` (P2-06.3 — the mono-upmix matrix + the
   speaker-layout mapping). The trait contract itself has no golden
-  (P2-06.1 — contract only, like `media-scaler.md`; the swresample output
-  goldens land with P2-06.2).
+  (P2-06.1 — contract only, like `media-scaler.md`). The general
+  up/down-mix coefficients (swresample-computed) are goldened separately:
+  `test/swr-mix-ref/mix-coefficients.golden` (P2-06.3 follow-up — see
+  `media-resampler-mix-coefficients.md`).
 
 Spec: S-032 §5.1 R02/R03 + §9 (the resampler is a trait returning
 `(frames, ts_offset)`; the conformance harness uses a zero-order-hold
@@ -25,13 +27,15 @@ stand-in), S-044 R76 (the audio-io creation site). Crate:
 
 Notes:
 
-- **P2-06.2 is deferred** (libswresample is not available on this host or
-  in CI — the same situation as libswscale for P2-03.2): no FFI, no
-  numerical goldens; the trait is the seam the `swr_convert` wrapper lands
-  on. The general up-/down-mix coefficients (stereo↔5.1↔7.1 etc.) are
+- **P2-06.2 landed 2026-12-25** (the `swresample` wrapper,
+  `resampler_swresample.rs`, behind the feature — host-local 1-LSB
+  comparison, no committed golden; see `media-resampler-swresample.md`).
+  The general up-/down-mix coefficients (stereo↔5.1↔7.1 etc.) are
   computed inside libswresample's default rematrixing — they are **not**
   present in the pinned C source and are deliberately not tabulated here
-  (faking them is explicitly out of scope); they land with P2-06.2.
+  (faking them was explicitly out of scope); the P2-06.3 follow-up
+  (2026-12-26) goldened them observationally: see
+  `media-resampler-mix-coefficients.md`.
 - The dumper cannot compile `audio-resampler-ffmpeg.c` (it needs the
   libswresample/libavutil headers), so the `# media/resampler` section is
   a **verbatim copy** of the file-local mono-upmix matrix constant + a

@@ -21,3 +21,7 @@ __pycache__/
 
 # P2-06.2: the swresample-ref C dumper binary (built by run-compare.sh)
 /test/swresample-ref/swr_ref_dump
+
+# P2-06.3 follow-up: the swr-mix-ref golden generator binary (built by
+# test/swr-mix-ref/run-compare.sh)
+/test/swr-mix-ref/swr_mix_ref

@@ -16,9 +16,10 @@
 //! The coefficients are exact 0/1 doubles, so this test compares **bit
 //! for bit** (like `golden_refdump.rs` for the colour matrices). The
 //! general up-/down-mix coefficients (stereo↔5.1↔7.1) are computed inside
-//! libswresample and are deliberately NOT in the golden — P2-06.2 (landed
-//! behind the `swresample` feature, off by default) unblocks tabulating
-//! them, but that remains a P2-06.3 follow-up.
+//! libswresample and are deliberately NOT in this golden — they are
+//! goldened separately (version-gated, behind the `swresample` feature):
+//! `test/swr-mix-ref/mix-coefficients.golden` +
+//! `tests/resampler_mix_coefficients.rs` (the P2-06.3 follow-up).
 //!
 //! Gating: the golden is committed to the repo, so the test always runs.
 
