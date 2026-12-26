@@ -428,6 +428,9 @@ int main(int argc, char *argv[])
 	obs_source_t *sources[2] = {NULL, NULL};
 	size_t n_sources = 0;
 	obs_source_t *clock_text = NULL;
+	obs_source_t *vid = NULL; /* sync scene only — the add loop below
+				    * scales its item (one scene item per
+				    * source, vid included) */
 
 	if (!strcmp(scene, "clock")) {
 		obs_data_t *color_settings = obs_data_create();
@@ -462,7 +465,7 @@ int main(int argc, char *argv[])
 		 * (the 32x32 source scaled 60x — 1920 wide, taller than the 1080
 		 * canvas, so the visible frame is fully white), the audio source
 		 * beeps 261.63 Hz on the same odd seconds. */
-		obs_source_t *vid = obs_source_create("sync_video", "sync_video", NULL, NULL);
+		vid = obs_source_create("sync_video", "sync_video", NULL, NULL);
 		obs_source_t *aud = obs_source_create("sync_audio", "sync_audio", NULL, NULL);
 		if (!vid || !aud) {
 			if (vid)
@@ -472,17 +475,25 @@ int main(int argc, char *argv[])
 			shutdown_and_fail("sync-pair sources (is --test-input the built test-input module?)", exe_dir);
 			return 1;
 		}
-		obs_sceneitem_t *item = obs_scene_add(scene_handle, vid);
-		struct vec2 scale;
-		scale.x = 60.0f;
-		scale.y = 60.0f;
-		obs_sceneitem_set_scale(item, &scale);
 		sources[n_sources++] = vid;
 		sources[n_sources++] = aud;
 	}
 
-	for (size_t i = 0; i < n_sources; i++)
-		obs_scene_add(scene_handle, sources[i]);
+	/* the ONE obs_scene_add call site — every source lands in the scene
+	 * exactly once (vid added here AND in the sync branch above would
+	 * leave sync_video two scene items drawing the same texture); the
+	 * 60x scale rides the item this loop returns. Teardown releases
+	 * each creation-ref once (the sources[] loop) — the scene items
+	 * hold their own refs. */
+	for (size_t i = 0; i < n_sources; i++) {
+		obs_sceneitem_t *item = obs_scene_add(scene_handle, sources[i]);
+		if (sources[i] == vid && item) {
+			struct vec2 scale;
+			scale.x = 60.0f;
+			scale.y = 60.0f;
+			obs_sceneitem_set_scale(item, &scale);
+		}
+	}
 	obs_set_output_source(0, obs_scene_get_source(scene_handle));
 
 	/* 6. record: ffmpeg_muxer -> MKV, obs_x264 (the smoke's encoder

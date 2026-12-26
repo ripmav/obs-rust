@@ -92,6 +92,20 @@ ABSOLUTE offsets therefore carry ~±20 ms of quantisation; two runs of the
 SAME pipeline quantise identically, so their delta is exact — which is why
 the gate is on the delta.
 
+One known startup race is the exception — the pinned sync-pair sources
+(`test/test-input/sync-pair-{vid,aud}.c`, upstream, not modified here)
+compute the odd-second schedule as `(ts - starting_time) / interval` in
+uint64, with `starting_time` set by `sync_video`'s FIRST render. A 10 ms
+audio batch straddling that render can carry `ts` earlier than
+`starting_time`, wrapping the subtraction to a huge count and beeping on
+the wrong parity — a stray beep at t≈0–20 ms (~0.5% of runs; loud, and
+self-mitigating — only the first batch is affected). Signature: an
+implausible +1 s absolute offset (onset at t≈0 against the first flash at
+t≈1 s), or a beep-only recording. If it lands on only one of the two
+recordings the delta gate fails spuriously — re-run that recording (same
+pipeline, same command — the Run section's re-run guidance applies) before
+believing the delta.
+
 ## Recording the result (P2-27.2/.3)
 
 Commit the measurement output as the report: paste the two

@@ -92,15 +92,19 @@ clock | sync) ;;
 	;;
 esac
 
-# duration -> seconds (24h / 5m / 90s / bare seconds)
+# duration -> seconds (24h / 5m / 90s / bare seconds). 10# forces decimal —
+# a leading zero (08h) would otherwise parse as octal in $((...)) and kill the
+# script under set -e; the bare branch normalises the same way so every
+# downstream arithmetic use of $seconds (the validate section's want_rows)
+# stays decimal-safe too.
 if [[ "$duration" =~ ^([0-9]+)([hms])$ ]]; then
 	case "${BASH_REMATCH[2]}" in
-	h) seconds=$((BASH_REMATCH[1] * 3600)) ;;
-	m) seconds=$((BASH_REMATCH[1] * 60)) ;;
-	s) seconds=$((BASH_REMATCH[1])) ;;
+	h) seconds=$((10#${BASH_REMATCH[1]} * 3600)) ;;
+	m) seconds=$((10#${BASH_REMATCH[1]} * 60)) ;;
+	s) seconds=$((10#${BASH_REMATCH[1]})) ;;
 	esac
 elif [[ "$duration" =~ ^[0-9]+$ ]]; then
-	seconds="$duration"
+	seconds=$((10#$duration))
 else
 	echo "--duration must be like 24h / 5m / 90s / <seconds> (got $duration)" >&2
 	exit 2
@@ -231,7 +235,12 @@ host="$run_dir/bin/obs-soak-host"
 # --- test-input module path (sync scene only) --------------------------------
 test_input=""
 if [ "$scene" = sync ]; then
-	for cand in "$run_dir/obs-modules/core/test-input"* "$builddir/test/test-input/test-input"*; do
+	# the rundir copy of a MODULE target lands at
+	# rundir/<CONFIG>/${CMAKE_INSTALL_LIBDIR}/obs-modules/core (pinned
+	# cmake/linux/defaults.cmake OBS_PLUGIN_DESTINATION + helpers.cmake
+	# MODULE_LIBRARY) — lib* covers lib/lib64; the build-tree path is the
+	# fallback (it always worked — candidate 1 below never matched).
+	for cand in "$run_dir"/lib*/obs-modules/core/test-input* "$builddir/test/test-input/test-input"*; do
 		if [ -f "$cand" ]; then test_input="$cand"; break; fi
 	done
 	[ -n "$test_input" ] || {
