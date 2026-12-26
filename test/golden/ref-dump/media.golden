@@ -1934,3 +1934,125 @@ db_to_mul 770: 3.16227774e+38
 db_to_mul 771: inf
 db_to_mul 800: inf
 db_to_mul 900: inf
+# media/frame_copy
+# P2-03.4: video_frame_copy (S-013 R26) goldens — the pinned OBS 33.0.1 C
+# itself (libobs/media-io/video-frame.c, linked into the dumper; the
+# copy semantics are FFmpeg-independent).
+# format set: every planar format + every 10-bit format of enum
+# video_format (video-io.h), in enum order: i420 nv12 i444 i422 i40a
+# i42a yuva i010 p010 i210 i412 ya2l p216 p416 (planar, incl. the
+# 4-plane i40a/i42a/yuva/ya2l) + v210 r10l (packed 10-bit); packed
+# uncompressed formats are out of scope (single plane).
+# cases per format (the mediaconv/07-frame-copy.script edge semantics):
+# same (block copy), dst_wider / dst_narrower (row-wise min-linesize
+# copy), odd_height (HALF chroma rows), smaller_height (copy height <
+# frame height), height_zero (nothing copied); the plane set comes
+# from the format argument (R22), not from the frames.
+# frames: video_frame_init (R23) both sides; src planes LCG-filled
+# (seed 0x2545F4914F6CDD1D + case number, byte = state >> 33 — the
+# scaler-ref convention), one continuous stream over the plane bytes
+# in plane order (linesize*plane_height of the SRC frame each); dst
+# planes pre-filled with the 0xCD sentinel (untouched dst bytes are
+# pinned too).
+# hash: FNV-1a 64, one continuous stream over the DST plane bytes in
+# plane order (linesize*plane_height of the DST frame each — the
+# whole allocated plane region, copied or sentinel bytes).
+# regen: test/ref-dump/build.sh && test/ref-dump/obs-ref-dump media >
+# test/golden/ref-dump/media.golden (this section is appended after the
+# existing ones — verify the existing sections stay byte-identical).
+case 1 i420_same src=32x8 dst=32x8 copy=8 fnv=83d05984f88df936
+case 2 i420_dst_wider src=32x8 dst=64x8 copy=8 fnv=8e2ecfcafe1084ac
+case 3 i420_dst_narrower src=32x8 dst=8x8 copy=8 fnv=b29de0565a9d5a34
+case 4 i420_odd_height src=32x5 dst=32x5 copy=5 fnv=117b6fca9a5da31d
+case 5 i420_smaller_height src=32x8 dst=32x8 copy=3 fnv=69e2f0b9d76d739c
+case 6 i420_height_zero src=32x8 dst=32x8 copy=0 fnv=455d828dd2c909a5
+case 7 nv12_same src=32x8 dst=32x8 copy=8 fnv=4ae8770c4c531c93
+case 8 nv12_dst_wider src=32x8 dst=64x8 copy=8 fnv=35a95c253e7f633d
+case 9 nv12_dst_narrower src=32x8 dst=8x8 copy=8 fnv=5cdee921cefd307f
+case 10 nv12_odd_height src=32x5 dst=32x5 copy=5 fnv=0e0d7c0fe0e879b7
+case 11 nv12_smaller_height src=32x8 dst=32x8 copy=3 fnv=3dc8e0672697a1cc
+case 12 nv12_height_zero src=32x8 dst=32x8 copy=0 fnv=455d828dd2c909a5
+case 13 i444_same src=32x8 dst=32x8 copy=8 fnv=398587407949df45
+case 14 i444_dst_wider src=32x8 dst=64x8 copy=8 fnv=84aca951478619f8
+case 15 i444_dst_narrower src=32x8 dst=8x8 copy=8 fnv=8049bfa9ecabefca
+case 16 i444_odd_height src=32x5 dst=32x5 copy=5 fnv=7d98292d3a86c3ed
+case 17 i444_smaller_height src=32x8 dst=32x8 copy=3 fnv=71f98ca1d90608b6
+case 18 i444_height_zero src=32x8 dst=32x8 copy=0 fnv=9bd1bb273b543225
+case 19 i422_same src=32x8 dst=32x8 copy=8 fnv=d6026c8e7823a037
+case 20 i422_dst_wider src=32x8 dst=64x8 copy=8 fnv=8937a2f977928bff
+case 21 i422_dst_narrower src=32x8 dst=8x8 copy=8 fnv=06e42a7c97251635
+case 22 i422_odd_height src=32x5 dst=32x5 copy=5 fnv=8c2fed47bca7d8a4
+case 23 i422_smaller_height src=32x8 dst=32x8 copy=3 fnv=70db5635c9fb75f8
+case 24 i422_height_zero src=32x8 dst=32x8 copy=0 fnv=3cf51dc4e3da2d25
+case 25 i40a_same src=32x8 dst=32x8 copy=8 fnv=b73d61ae2f075ec5
+case 26 i40a_dst_wider src=32x8 dst=64x8 copy=8 fnv=67de8ddb15ada964
+case 27 i40a_dst_narrower src=32x8 dst=8x8 copy=8 fnv=e0bf4f0b31c72e93
+case 28 i40a_odd_height src=32x5 dst=32x5 copy=5 fnv=6049b2dca2e63fc5
+case 29 i40a_smaller_height src=32x8 dst=32x8 copy=3 fnv=d6165468e70b7f78
+case 30 i40a_height_zero src=32x8 dst=32x8 copy=0 fnv=601bd02905b90ea5
+case 31 i42a_same src=32x8 dst=32x8 copy=8 fnv=8b29ae1299739846
+case 32 i42a_dst_wider src=32x8 dst=64x8 copy=8 fnv=687ce4bad70b2e21
+case 33 i42a_dst_narrower src=32x8 dst=8x8 copy=8 fnv=e7212fe590e5f398
+case 34 i42a_odd_height src=32x5 dst=32x5 copy=5 fnv=f50645d83c429991
+case 35 i42a_smaller_height src=32x8 dst=32x8 copy=3 fnv=4591da12a8983411
+case 36 i42a_height_zero src=32x8 dst=32x8 copy=0 fnv=9bd1bb273b543225
+case 37 yuva_same src=32x8 dst=32x8 copy=8 fnv=f22bba7bfcf9112b
+case 38 yuva_dst_wider src=32x8 dst=64x8 copy=8 fnv=066d447c50c5a46d
+case 39 yuva_dst_narrower src=32x8 dst=8x8 copy=8 fnv=4639c109bf848841
+case 40 yuva_odd_height src=32x5 dst=32x5 copy=5 fnv=c06940a66119fbb6
+case 41 yuva_smaller_height src=32x8 dst=32x8 copy=3 fnv=578b0ff58f8f7d8e
+case 42 yuva_height_zero src=32x8 dst=32x8 copy=0 fnv=5710867617e23725
+case 43 i010_same src=32x8 dst=32x8 copy=8 fnv=9d0090c04d0ba247
+case 44 i010_dst_wider src=32x8 dst=64x8 copy=8 fnv=db9a6e2d6e9053cb
+case 45 i010_dst_narrower src=32x8 dst=8x8 copy=8 fnv=3205c355a5b61b5c
+case 46 i010_odd_height src=32x5 dst=32x5 copy=5 fnv=e40e9c6d499742b4
+case 47 i010_smaller_height src=32x8 dst=32x8 copy=3 fnv=87f354c1f5bb5f7c
+case 48 i010_height_zero src=32x8 dst=32x8 copy=0 fnv=9bd1bb273b543225
+case 49 p010_same src=32x8 dst=32x8 copy=8 fnv=9410721d24366910
+case 50 p010_dst_wider src=32x8 dst=64x8 copy=8 fnv=1b7decbeefbc0359
+case 51 p010_dst_narrower src=32x8 dst=8x8 copy=8 fnv=61655c4ce0512607
+case 52 p010_odd_height src=32x5 dst=32x5 copy=5 fnv=2a3e7a55e5f0509a
+case 53 p010_smaller_height src=32x8 dst=32x8 copy=3 fnv=c5f8413661ad4642
+case 54 p010_height_zero src=32x8 dst=32x8 copy=0 fnv=9bd1bb273b543225
+case 55 i210_same src=32x8 dst=32x8 copy=8 fnv=a1f2cb26c7092167
+case 56 i210_dst_wider src=32x8 dst=64x8 copy=8 fnv=31d09b24ecb17a5b
+case 57 i210_dst_narrower src=32x8 dst=8x8 copy=8 fnv=0b97e8cb7c9f89b3
+case 58 i210_odd_height src=32x5 dst=32x5 copy=5 fnv=49edaa86764e00c4
+case 59 i210_smaller_height src=32x8 dst=32x8 copy=3 fnv=d6d86a3997d68c8b
+case 60 i210_height_zero src=32x8 dst=32x8 copy=0 fnv=5710867617e23725
+case 61 i412_same src=32x8 dst=32x8 copy=8 fnv=ef501da79a038ee7
+case 62 i412_dst_wider src=32x8 dst=64x8 copy=8 fnv=c5b43b7338f4863c
+case 63 i412_dst_narrower src=32x8 dst=8x8 copy=8 fnv=4144aa45cbefe5b8
+case 64 i412_odd_height src=32x5 dst=32x5 copy=5 fnv=2cf672efc630fabe
+case 65 i412_smaller_height src=32x8 dst=32x8 copy=3 fnv=f5ffbd920a913cd1
+case 66 i412_height_zero src=32x8 dst=32x8 copy=0 fnv=bf961e3aa03a4125
+case 67 ya2l_same src=32x8 dst=32x8 copy=8 fnv=9fac3f922f2c5f99
+case 68 ya2l_dst_wider src=32x8 dst=64x8 copy=8 fnv=b188e3524937563e
+case 69 ya2l_dst_narrower src=32x8 dst=8x8 copy=8 fnv=085faceea75c8a68
+case 70 ya2l_odd_height src=32x5 dst=32x5 copy=5 fnv=5b1036f1d63525d6
+case 71 ya2l_smaller_height src=32x8 dst=32x8 copy=3 fnv=1eed3507fcb15e2b
+case 72 ya2l_height_zero src=32x8 dst=32x8 copy=0 fnv=ed564054fce24b25
+case 73 p216_same src=32x8 dst=32x8 copy=8 fnv=68195b3a88bb0804
+case 74 p216_dst_wider src=32x8 dst=64x8 copy=8 fnv=fe8d20f5ee71a6d9
+case 75 p216_dst_narrower src=32x8 dst=8x8 copy=8 fnv=94266ece5effa9df
+case 76 p216_odd_height src=32x5 dst=32x5 copy=5 fnv=fe37bdcb4b385952
+case 77 p216_smaller_height src=32x8 dst=32x8 copy=3 fnv=72b0832a7afc3efc
+case 78 p216_height_zero src=32x8 dst=32x8 copy=0 fnv=5710867617e23725
+case 79 p416_same src=32x8 dst=32x8 copy=8 fnv=fbb854224406209e
+case 80 p416_dst_wider src=32x8 dst=64x8 copy=8 fnv=eb432652eb20fdb7
+case 81 p416_dst_narrower src=32x8 dst=8x8 copy=8 fnv=74009635f8281205
+case 82 p416_odd_height src=32x5 dst=32x5 copy=5 fnv=5ed0ad432a127020
+case 83 p416_smaller_height src=32x8 dst=32x8 copy=3 fnv=3b854c947469ffe9
+case 84 p416_height_zero src=32x8 dst=32x8 copy=0 fnv=bf961e3aa03a4125
+case 85 v210_same src=32x8 dst=32x8 copy=8 fnv=9a97e59eff12fee6
+case 86 v210_dst_wider src=32x8 dst=64x8 copy=8 fnv=0569cbd836a8f1cf
+case 87 v210_dst_narrower src=32x8 dst=8x8 copy=8 fnv=e9ecea7ee0b7cc13
+case 88 v210_odd_height src=32x5 dst=32x5 copy=5 fnv=29192e6e4bfa64f9
+case 89 v210_smaller_height src=32x8 dst=32x8 copy=3 fnv=846778fb6b07c102
+case 90 v210_height_zero src=32x8 dst=32x8 copy=0 fnv=901fbb9e0d011da5
+case 91 r10l_same src=32x8 dst=32x8 copy=8 fnv=a501af4d57a5c2e7
+case 92 r10l_dst_wider src=32x8 dst=64x8 copy=8 fnv=942c1026c0218c4c
+case 93 r10l_dst_narrower src=32x8 dst=8x8 copy=8 fnv=a9fa9424b9b9a5ea
+case 94 r10l_odd_height src=32x5 dst=32x5 copy=5 fnv=ef16ef8cb7e250af
+case 95 r10l_smaller_height src=32x8 dst=32x8 copy=3 fnv=7568d3b87d69cf5d
+case 96 r10l_height_zero src=32x8 dst=32x8 copy=0 fnv=5710867617e23725

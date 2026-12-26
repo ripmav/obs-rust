@@ -77,12 +77,15 @@
 //! The Done-when ("output hash for 8 conversions equals C") was verified on
 //! the dev host against the pinned C itself: `test/scaler-ref/` builds
 //! `video-scaler-ffmpeg.c` into a dumper harness and `conversions.golden`
-//! holds the C's FNV-1a 64 output hashes for the 8 conversions; the
-//! `scaler_ref_compare` example replays them through this wrapper
-//! (`cargo run -p obs-media-io --features swscale --example scaler_ref_compare`).
+//! holds the C's FNV-1a 64 output hashes for the 8 conversions; the replay
+//! is automated in `tests/scaler_golden.rs` (P2-03.4) — behind an exact
+//! FFmpeg-version-match gate against the golden's provenance header (loud
+//! skip on a mismatch, so CI links any FFmpeg) — and shared with the
+//! `scaler_ref_compare` example (`cargo run -p obs-media-io --features
+//! swscale --example scaler_ref_compare`, the manual regen-diff workflow).
 //! The goldens are FFmpeg-version-specific (host 7.1.5 vs the conformance
-//! CI's FFmpeg 8) — the version/CI alignment is P2-03.4's decision, not
-//! this subtask's.
+//! CI's FFmpeg 8) — the version/CI alignment decision is recorded in
+//! P2-03.4 (`docs/tests/media-scaler-golden.md`).
 //!
 //! # Threading
 //!
@@ -1077,8 +1080,9 @@ mod tests {
         crate::frame::video_frame_init(&mut dst_frame, VideoFormat::I420 as i32, 4, 4)
             .expect("dst allocates");
         // Fill the source with a deterministic pattern (any bytes work —
-        // the golden comparison against the C lives in the
-        // `scaler_ref_compare` example). ALL planes: an uninitialized chroma
+        // the golden comparison against the C lives in the version-gated
+        // `tests/scaler_golden.rs` + the `scaler_ref_compare` example).
+        // ALL planes: an uninitialized chroma
         // plane would make the YUV→YUV output vary with garbage (the C
         // scaler runs the colourspace matrix even for a same-format
         // conversion).

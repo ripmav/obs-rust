@@ -9,10 +9,12 @@
 //! `video_input_init: …` log lines the video-output seam emits), and the
 //! scaler's own `blog` lines through the injected [`LogSink`].
 //!
-//! The exact output bytes vs the pinned C are the golden comparison
-//! (`examples/scaler_ref_compare.rs` + `test/scaler-ref/` — the hashes are
-//! FFmpeg-version-specific, so they are NOT a `#[test]`; the version/CI
-//! alignment is P2-03.4's decision). The mapping tables themselves are
+//! The exact output bytes vs the pinned C are the golden comparison —
+//! automated in `scaler_golden.rs` (P2-03.4: an exact FFmpeg-version-match
+//! gate against the golden's provenance header, loud skip on a mismatch;
+//! the hashes are FFmpeg-version-specific, hence the gate) and shared with
+//! the `examples/scaler_ref_compare.rs` manual line-diff workflow (the
+//! `test/scaler-ref/` goldens). The mapping tables themselves are
 //! pinned by the inline unit tests in `src/scaler_ffmpeg.rs`.
 //!
 //! Note: `VIDEO_SCALE_BILINEAR` (the C's `SWS_BILINEAR | SWS_AREA`) is

@@ -15,6 +15,10 @@
  *    #included not linked) over the mediaconv/42-audio-db edge set plus a
  *    sample grid — the first libm-derived section in this dump (see the
  *    determinism note below for why that is deliberate here).
+ *  - media-io/video-frame.c (P2-03.4): video_frame_copy (R26) over every
+ *    planar + 10-bit format — the linked C itself (video-frame.c is on the
+ *    build.sh link line), FFmpeg-independent; the `# media/frame_copy`
+ *    section carries its own provenance header (see the section).
  *
  * Determinism: the "sine" waves are pure-arithmetic (fixed-point triangle
  * ramps), NOT libm sinf — libm sinf differs by ULPs across glibc/musl/
@@ -41,7 +45,14 @@
 #include "media-io/audio-io.h"
 #include "media-io/audio-math.h"
 #include "media-io/format-conversion.h"
+#include "media-io/video-frame.h"
 #include "util/util_uint64.h"
+
+/* Exported by video-frame.c but not declared in the public header (the
+ * Rust port's R22 note) — declare it here so the dumper calls the linked
+ * C reference directly. */
+void video_frame_get_plane_heights(uint32_t heights[MAX_AV_PLANES], enum video_format format,
+				   uint32_t height);
 
 /* P2-02.3: video-matrices.c is #included instead of linked (build.sh drops
  * it from the link line): the dumper must reach the file-static
@@ -550,6 +561,177 @@ static void rd_dump_audio_math(void)
 	}
 }
 
+/* ------------------------------------------------------------------------- P2-03.4: video_frame_copy
+ *
+ * The `# media/frame_copy` section (appended after the existing ones):
+ * video_frame_copy (S-013 R26) over every planar + 10-bit format, with the
+ * edge semantics of mediaconv/07-frame-copy.script (wider/narrower dst
+ * linesize, odd height, smaller copy height, height 0, packed vs planar).
+ * The C is the linked video-frame.c itself (authoritative); the Rust replay
+ * is crates/obs-media-io/tests/frame_copy_golden.rs (always on — the copy
+ * semantics are FFmpeg-independent). The section prints its own provenance
+ * header (fill + hash conventions) — the golden file is the record. */
+
+/* Deterministic fill — the scaler-ref convention (test/scaler-ref/
+ * scaler_ref.c), so all three sides (C scaler harness, this dumper, the
+ * Rust replays) share one stream definition. */
+static uint64_t rd_lcg_state;
+
+static uint8_t rd_lcg_byte(void)
+{
+	rd_lcg_state = rd_lcg_state * 6364136223846793005ULL + 1442695040888963407ULL;
+	return (uint8_t)(rd_lcg_state >> 33);
+}
+
+/* FNV-1a 64, continued across planes (one stream over all dst plane bytes). */
+static uint64_t fnv1a64_continue(uint64_t h, const uint8_t *data, size_t len)
+{
+	for (size_t i = 0; i < len; i++) {
+		h ^= data[i];
+		h *= 0x100000001b3ULL;
+	}
+	return h;
+}
+
+/* The format set: every planar format + every 10-bit format of enum
+ * video_format (video-io.h), in enum order — the plane tables of
+ * video_frame_get_linesizes / _plane_heights are the enumeration source.
+ * Packed uncompressed formats (RGBA/BGRA/BGRX/Y800/BGR3/AYUV) are out of
+ * scope (single plane, no subsampling/height semantics to pin). */
+static const struct rd_fmt_name
+{
+	enum video_format fmt;
+	const char *name;
+} rd_frame_copy_formats[] = {
+    {VIDEO_FORMAT_I420, "i420"}, /* three-plane */
+    {VIDEO_FORMAT_NV12, "nv12"}, /* two-plane, packed chroma */
+    {VIDEO_FORMAT_I444, "i444"},
+    {VIDEO_FORMAT_I422, "i422"},
+    {VIDEO_FORMAT_I40A, "i40a"}, /* four-plane */
+    {VIDEO_FORMAT_I42A, "i42a"}, /* four-plane */
+    {VIDEO_FORMAT_YUVA, "yuva"}, /* four-plane */
+    {VIDEO_FORMAT_I010, "i010"}, /* 10 bpp three-plane */
+    {VIDEO_FORMAT_P010, "p010"}, /* 10 bpp two-plane */
+    {VIDEO_FORMAT_I210, "i210"}, /* 10 bpp three-plane */
+    {VIDEO_FORMAT_I412, "i412"}, /* 12 bpp three-plane */
+    {VIDEO_FORMAT_YA2L, "ya2l"}, /* 12 bpp four-plane */
+    {VIDEO_FORMAT_P216, "p216"}, /* 16 bpp two-plane */
+    {VIDEO_FORMAT_P416, "p416"}, /* 16 bpp two-plane */
+    {VIDEO_FORMAT_V210, "v210"}, /* packed 10 bpp */
+    {VIDEO_FORMAT_R10L, "r10l"}, /* packed 10 bpp */
+};
+
+/* The 07-frame-copy.script edge semantics, per format: same geometry (the
+ * one-block copy path), wider / narrower dst linesize (the row-wise
+ * min-linesize path), odd height (HALF chroma rows), a copy height smaller
+ * than the frames, and height 0 (nothing copied). Widths 32→64/8 keep
+ * every format's linesizes ordered EXCEPT V210 — its formula in
+ * video_frame_get_linesizes (`align_uint32(&width, 48)`, i.e.
+ * `(w + 47) & ~47` in u32, then `((a + 5) / 6) * 16`) collapses the 32 and
+ * 64 widths to the same value: 32→176, 64→176, 8→48 — so the V210
+ * dst_wider case has equal src/dst linesizes (the one-block copy path) and
+ * only dst_narrower exercises the row-wise min-linesize path for V210. */
+static const struct rd_copy_geo
+{
+	const char *tag;
+	uint32_t src_w, src_h;
+	uint32_t dst_w, dst_h;
+	uint32_t copy_h;
+} rd_frame_copy_geos[] = {
+    {"same", 32, 8, 32, 8, 8},
+    {"dst_wider", 32, 8, 64, 8, 8},
+    {"dst_narrower", 32, 8, 8, 8, 8},
+    {"odd_height", 32, 5, 32, 5, 5},
+    {"smaller_height", 32, 8, 32, 8, 3},
+    {"height_zero", 32, 8, 32, 8, 0},
+};
+
+static void rd_dump_frame_copy(void)
+{
+	printf("# media/frame_copy\n");
+	printf("# P2-03.4: video_frame_copy (S-013 R26) goldens — the pinned OBS 33.0.1 C\n");
+	printf("# itself (libobs/media-io/video-frame.c, linked into the dumper; the\n");
+	printf("# copy semantics are FFmpeg-independent).\n");
+	printf("# format set: every planar format + every 10-bit format of enum\n");
+	printf("# video_format (video-io.h), in enum order: i420 nv12 i444 i422 i40a\n");
+	printf("# i42a yuva i010 p010 i210 i412 ya2l p216 p416 (planar, incl. the\n");
+	printf("# 4-plane i40a/i42a/yuva/ya2l) + v210 r10l (packed 10-bit); packed\n");
+	printf("# uncompressed formats are out of scope (single plane).\n");
+	printf("# cases per format (the mediaconv/07-frame-copy.script edge semantics):\n");
+	printf("# same (block copy), dst_wider / dst_narrower (row-wise min-linesize\n");
+	printf("# copy), odd_height (HALF chroma rows), smaller_height (copy height <\n");
+	printf("# frame height), height_zero (nothing copied); the plane set comes\n");
+	printf("# from the format argument (R22), not from the frames.\n");
+	printf("# frames: video_frame_init (R23) both sides; src planes LCG-filled\n");
+	printf("# (seed 0x2545F4914F6CDD1D + case number, byte = state >> 33 — the\n");
+	printf("# scaler-ref convention), one continuous stream over the plane bytes\n");
+	printf("# in plane order (linesize*plane_height of the SRC frame each); dst\n");
+	printf("# planes pre-filled with the 0xCD sentinel (untouched dst bytes are\n");
+	printf("# pinned too).\n");
+	printf("# hash: FNV-1a 64, one continuous stream over the DST plane bytes in\n");
+	printf("# plane order (linesize*plane_height of the DST frame each — the\n");
+	printf("# whole allocated plane region, copied or sentinel bytes).\n");
+	printf("# regen: test/ref-dump/build.sh && test/ref-dump/obs-ref-dump media >\n");
+	printf("# test/golden/ref-dump/media.golden (this section is appended after the\n");
+	printf("# existing ones — verify the existing sections stay byte-identical).\n");
+
+	int n = 0;
+	for (size_t f = 0; f < sizeof(rd_frame_copy_formats) / sizeof(rd_frame_copy_formats[0]); f++) {
+		for (size_t g = 0; g < sizeof(rd_frame_copy_geos) / sizeof(rd_frame_copy_geos[0]); g++) {
+			const struct rd_copy_geo *geo = &rd_frame_copy_geos[g];
+			n++;
+
+			struct video_frame src, dst;
+			memset(&src, 0, sizeof(src));
+			memset(&dst, 0, sizeof(dst));
+			video_frame_init(&src, rd_frame_copy_formats[f].fmt, geo->src_w, geo->src_h);
+			video_frame_init(&dst, rd_frame_copy_formats[f].fmt, geo->dst_w, geo->dst_h);
+
+			uint32_t src_heights[MAX_AV_PLANES] = {0};
+			uint32_t dst_heights[MAX_AV_PLANES] = {0};
+			video_frame_get_plane_heights(src_heights, rd_frame_copy_formats[f].fmt,
+						    geo->src_h);
+			video_frame_get_plane_heights(dst_heights, rd_frame_copy_formats[f].fmt,
+						    geo->dst_h);
+
+			/* LCG fill of the src plane regions — one continuous stream
+			 * in plane order (the convention above). */
+			rd_lcg_state = 0x2545F4914F6CDD1DULL + (uint64_t)n;
+			for (int i = 0; i < MAX_AV_PLANES; i++) {
+				if (!src.data[i] || !src_heights[i])
+					continue;
+				size_t bytes = (size_t)src.linesize[i] * src_heights[i];
+				for (size_t k = 0; k < bytes; k++)
+					src.data[i][k] = rd_lcg_byte();
+			}
+			/* Sentinel pre-fill of the dst plane regions. */
+			for (int i = 0; i < MAX_AV_PLANES; i++) {
+				if (!dst.data[i] || !dst_heights[i])
+					continue;
+				memset(dst.data[i], 0xCD,
+				       (size_t)dst.linesize[i] * dst_heights[i]);
+			}
+
+			video_frame_copy(&dst, &src, rd_frame_copy_formats[f].fmt, geo->copy_h);
+
+			uint64_t h = 0xcbf29ce484222325ULL;
+			for (int i = 0; i < MAX_AV_PLANES; i++) {
+				if (!dst.data[i] || !dst_heights[i])
+					continue;
+				h = fnv1a64_continue(h, dst.data[i],
+						      (size_t)dst.linesize[i] * dst_heights[i]);
+			}
+
+			printf("case %d %s_%s src=%ux%u dst=%ux%u copy=%u fnv=%016llx\n", n,
+			       rd_frame_copy_formats[f].name, geo->tag, geo->src_w, geo->src_h,
+			       geo->dst_w, geo->dst_h, geo->copy_h, (unsigned long long)h);
+
+			video_frame_free(&src);
+			video_frame_free(&dst);
+		}
+	}
+}
+
 void obs_ref_dump_media(void)
 {
 	rd_dump_audio();
@@ -559,4 +741,5 @@ void obs_ref_dump_media(void)
 	rd_dump_params();
 	rd_dump_resampler();
 	rd_dump_audio_math();
+	rd_dump_frame_copy();
 }
