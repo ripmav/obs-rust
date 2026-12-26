@@ -307,11 +307,12 @@ pub trait Resampler {
 /// This is the **only** fixed mix matrix in the pinned C source. The
 /// general up-/down-mix coefficients (stereo↔5.1↔7.1 etc.) are computed
 /// inside libswresample's default rematrixing, not present in the pinned
-/// source — P2-06.2 (landed behind the `swresample` feature, off by
-/// default: available on the dev host, FFmpeg 7.1.5, not yet in CI's
-/// default build) unblocks tabulating/goldening them, but that remains a
-/// P2-06.3 follow-up (not delivered by P2-06.2; faking them here is
-/// explicitly out of scope).
+/// source — P2-06.2 (landed behind the `swresample` feature) unblocked
+/// tabulating them, and the P2-06.3 follow-up (2026-12-26) goldened them:
+/// `test/swr-mix-ref/mix-coefficients.golden` +
+/// `tests/resampler_mix_coefficients.rs` (version-gated; the delivered
+/// resampler keeps using swr's internal conversion — these coefficients
+/// pin/verify it, they are not consumed here).
 pub const MONO_UPMIX_MATRIX: [[f64; MAX_AUDIO_CHANNELS]; MAX_AUDIO_CHANNELS] = [
     [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // C row 0: {1}
     [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], // C row 1: {1, 1}
