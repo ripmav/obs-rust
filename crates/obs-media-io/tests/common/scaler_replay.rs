@@ -54,23 +54,35 @@ use obs_media_io::scaler_ffmpeg::video_scaler_create;
 /// caller's comparison).
 pub fn replay_case(rest: &str) -> Result<String, String> {
     let mut it = rest.split_whitespace();
-    let index: usize = it.next().expect("case index").parse().expect("index");
-    let name = it.next().expect("case name").to_owned();
+    // Every malformed-token path returns `Err` — the documented contract
+    // above (no `.expect()`s: a malformed golden line is a replay problem,
+    // not a crash). The index is parsed first so the later messages can
+    // carry it.
+    let index_token = it
+        .next()
+        .ok_or_else(|| "malformed case line: missing index".to_owned())?;
+    let index: usize = index_token
+        .parse()
+        .map_err(|_| format!("malformed case line: non-numeric index {index_token:?}"))?;
+    let name = it
+        .next()
+        .ok_or_else(|| format!("case {index}: missing name"))?
+        .to_owned();
     let src = parse_side(
         it.next()
-            .expect("src=")
+            .ok_or_else(|| format!("case {index}: missing src token"))?
             .strip_prefix("src=")
             .ok_or_else(|| format!("case {index}: malformed src token"))?,
     )?;
     let dst = parse_side(
         it.next()
-            .expect("dst=")
+            .ok_or_else(|| format!("case {index}: missing dst token"))?
             .strip_prefix("dst=")
             .ok_or_else(|| format!("case {index}: malformed dst token"))?,
     )?;
     let type_name = it
         .next()
-        .expect("type=")
+        .ok_or_else(|| format!("case {index}: missing type token"))?
         .strip_prefix("type=")
         .ok_or_else(|| format!("case {index}: malformed type token"))?;
     // The trailing `fnv=<hex>` token is the expected value — checked by the
@@ -295,5 +307,51 @@ fn cs_name(cs: VideoColorspace) -> &'static str {
         VideoColorspace::Cs601 => "601",
         VideoColorspace::Cs709 => "709",
         _ => "?",
+    }
+}
+
+/// Bug-review regression (P2-03.4 round 1): the documented contract of
+/// [`replay_case`] — "`Err` is a replay problem (malformed line, …)" —
+/// must hold for **every** malformed-token path. Each line below is
+/// missing a token or carries a non-numeric index; every one must return
+/// `Err` (a panic fails this test — before the fix these five positions
+/// were `.expect()`s). The lines fail at parse time, before any scaler is
+/// created, so this needs no FFmpeg at runtime — the module's feature
+/// gate (at both `#[path]` declaration sites) is the only gate.
+///
+/// Placement: inside the shared module (not `tests/scaler_golden.rs`) so
+/// the contract is pinned next to the function it documents; `cfg(test)`
+/// is false in the example build, so the test runs exactly once — in the
+/// test binary that includes this module.
+#[cfg(test)]
+mod tests {
+    use super::replay_case;
+
+    #[test]
+    fn malformed_case_lines_return_err_never_panic() {
+        let malformed = [
+            // missing index (empty line)
+            "",
+            // non-numeric index
+            "x name src=i420:8x8:default:default dst=i420:8x8:default:default type=default fnv=0",
+            // missing name — the dst token is swallowed as the name, so the
+            // src lookup fails on the type token (still Err, never a panic)
+            "1 dst=i420:8x8:default:default type=default fnv=0",
+            // missing src token (the dst token lands in the src slot)
+            "1 name dst=i420:8x8:default:default type=default fnv=0",
+            // missing dst token (the type token lands in the dst slot)
+            "1 name src=i420:8x8:default:default type=default fnv=0",
+            // missing type token (the line ends after dst)
+            "1 name src=i420:8x8:default:default dst=i420:8x8:default:default",
+            // wrong token prefixes — the strip_prefix paths (already Err
+            // before the fix; pinned together)
+            "1 name srcX=i420:8x8:default:default dstY=i420:8x8:default:default typeZ=default",
+        ];
+        for line in malformed {
+            assert!(
+                replay_case(line).is_err(),
+                "a malformed line must return Err, not panic or succeed: {line:?}"
+            );
+        }
     }
 }

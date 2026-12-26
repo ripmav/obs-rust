@@ -39,9 +39,11 @@ Notes:
 - **The edge geometries** (the `07-frame-copy.script` semantics, as the C
   dump defines them — src 32x8 unless noted): `same` (equal linesizes — the
   one-block copy path), `dst_wider` (dst 64x8 — row-wise min-linesize copy,
-  the dst row tails keep the sentinel), `dst_narrower` (dst 8x8 — the src
-  row tails dropped; the widths keep every format's linesizes strictly
-  ordered, V210's Q-2 formula included: 176 → 224/48), `odd_height`
+  the dst row tails keep the sentinel — except V210, whose Q-2 formula
+  collapses widths 32/64 to the same linesize (176/176), so its dst_wider
+  is a block copy with no sentinel tails), `dst_narrower` (dst 8x8 — the src
+  row tails dropped; every format is strictly narrower here, V210's Q-2
+  formula included: 176 → 48), `odd_height`
   (32x5 — HALF chroma rows = 3), `smaller_height` (copy 3 into 8-row frames
   — the untouched dst rows keep the sentinel), `height_zero` (copy 0 —
   nothing copied, the dst stays sentinel; the sentinel hashes agree exactly

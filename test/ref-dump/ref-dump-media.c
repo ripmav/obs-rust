@@ -624,8 +624,13 @@ static const struct rd_fmt_name
 /* The 07-frame-copy.script edge semantics, per format: same geometry (the
  * one-block copy path), wider / narrower dst linesize (the row-wise
  * min-linesize path), odd height (HALF chroma rows), a copy height smaller
- * than the frames, and height 0 (nothing copied). Widths 32→64/8 keep every
- * format's linesizes strictly ordered (V210 included: 176→224/48). */
+ * than the frames, and height 0 (nothing copied). Widths 32→64/8 keep
+ * every format's linesizes ordered EXCEPT V210 — its formula in
+ * video_frame_get_linesizes (`align_uint32(&width, 48)`, i.e.
+ * `(w + 47) & ~47` in u32, then `((a + 5) / 6) * 16`) collapses the 32 and
+ * 64 widths to the same value: 32→176, 64→176, 8→48 — so the V210
+ * dst_wider case has equal src/dst linesizes (the one-block copy path) and
+ * only dst_narrower exercises the row-wise min-linesize path for V210. */
 static const struct rd_copy_geo
 {
 	const char *tag;
