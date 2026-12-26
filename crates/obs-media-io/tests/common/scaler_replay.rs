@@ -310,14 +310,18 @@ fn cs_name(cs: VideoColorspace) -> &'static str {
     }
 }
 
-/// Bug-review regression (P2-03.4 round 1): the documented contract of
-/// [`replay_case`] — "`Err` is a replay problem (malformed line, …)" —
-/// must hold for **every** malformed-token path. Each line below is
-/// missing a token or carries a non-numeric index; every one must return
-/// `Err` (a panic fails this test — before the fix these five positions
-/// were `.expect()`s). The lines fail at parse time, before any scaler is
-/// created, so this needs no FFmpeg at runtime — the module's feature
-/// gate (at both `#[path]` declaration sites) is the only gate.
+/// Bug-review regression (P2-03.4 bug review, rounds 1–2): the documented
+/// contract of [`replay_case`] — "`Err` is a replay problem (malformed
+/// line, …)" — must hold for **every** malformed-token path. The first
+/// six lines each reach one of the six positions that were `.expect()`
+/// panics before the round-1 fix — one line per position: missing index,
+/// non-numeric index, missing name, missing src token, missing dst token,
+/// missing type token. The remaining lines reach the `strip_prefix`
+/// positions that already returned `Err` before the fix (wrong or absent
+/// token prefixes). Every line must return `Err` (a panic fails this
+/// test). The lines fail at parse time, before any scaler is created, so
+/// this needs no FFmpeg at runtime — the module's feature gate (at both
+/// `#[path]` declaration sites) is the only gate.
 ///
 /// Placement: inside the shared module (not `tests/scaler_golden.rs`) so
 /// the contract is pinned next to the function it documents; `cfg(test)`
@@ -330,22 +334,37 @@ mod tests {
     #[test]
     fn malformed_case_lines_return_err_never_panic() {
         let malformed = [
+            // --- the six positions that were `.expect()` panics before the
+            // --- round-1 fix — one line per position:
             // missing index (empty line)
             "",
             // non-numeric index
             "x name src=i420:8x8:default:default dst=i420:8x8:default:default type=default fnv=0",
-            // missing name — the dst token is swallowed as the name, so the
-            // src lookup fails on the type token (still Err, never a panic)
-            "1 dst=i420:8x8:default:default type=default fnv=0",
-            // missing src token (the dst token lands in the src slot)
-            "1 name dst=i420:8x8:default:default type=default fnv=0",
-            // missing dst token (the type token lands in the dst slot)
-            "1 name src=i420:8x8:default:default type=default fnv=0",
+            // missing name (the line ends after the index)
+            "1",
+            // missing src token (the line ends after the name)
+            "1 name",
+            // missing dst token (the line ends after src — the src value
+            // parses, so the dst lookup is reached and finds no token)
+            "1 name src=i420:8x8:default:default",
             // missing type token (the line ends after dst)
             "1 name src=i420:8x8:default:default dst=i420:8x8:default:default",
-            // wrong token prefixes — the strip_prefix paths (already Err
-            // before the fix; pinned together)
+            // --- the `strip_prefix` positions, which already returned Err
+            // --- before the round-1 fix — pinned together:
+            // no src token in the line — the dst token is swallowed as the
+            // name, so the src lookup fails on the type token (malformed
+            // src token)
+            "1 dst=i420:8x8:default:default type=default fnv=0",
+            // wrong prefix — the dst token lands in the src slot (malformed
+            // src token)
+            "1 name dst=i420:8x8:default:default type=default fnv=0",
+            // wrong prefix — the type token lands in the dst slot (malformed
+            // dst token)
+            "1 name src=i420:8x8:default:default type=default fnv=0",
+            // wrong prefixes — srcX/dstY/typeZ (malformed src token)
             "1 name srcX=i420:8x8:default:default dstY=i420:8x8:default:default typeZ=default",
+            // wrong prefix — typeZ after valid src/dst (malformed type token)
+            "1 name src=i420:8x8:default:default dst=i420:8x8:default:default typeZ=default",
         ];
         for line in malformed {
             assert!(
