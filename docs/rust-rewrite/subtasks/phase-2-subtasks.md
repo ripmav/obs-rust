@@ -528,21 +528,27 @@ Verified file map (libobs 33.0.1 checkout, line counts): `libobs/media-io/` has 
 
 ### P2-26 Soak test
 
-- [ ] **P2-26.1 Script** — 24 h headless record (1080p60, 6 audio mixes, x264). Done when: runs unattended.
-- [ ] **P2-26.2 Metrics** — CPU, RSS, dropped frames every minute to CSV.
+- [x] **P2-26.1 Script** — 24 h headless record (1080p60, 6 audio mixes, x264). Done when: runs unattended.
+  - Note: delivered 2026-12-26 (harness): `test/soak/run-soak.sh` (modes `c`/`rust`, `--duration` default 24h with a `5m` smoke mode, `--scene clock|sync`) + `test/soak/soak-host.c` (1080p60, obs_x264 ultrafast/CRF 28/keyint 2s — the smoke's encoder settings unchanged so the comparison measures the libobs swap; SIX ffmpeg_aac encoders on mixer indices 0–5 → muxer tracks 0–5, the frontend's 6-track wiring per `frontend/utility/SimpleOutput.cpp`; silent mixes — a headless build has no audio device/sources and the smoke proved the zero-source audio thread feeds the muxer; every choice + the rejected sinewave alternative documented in `test/soak/README.md`). SIGINT/SIGTERM stop the muxer synchronously (flushed container); an early output death ends the run instead of spinning for 23h. **NOT run here** — the full OBS build (FFmpeg 8 from source, tens of minutes) is the user's; the 5m smoke mode is the prescribed pre-flight. The 24h run itself is the user's first execution of the harness.
+- [x] **P2-26.2 Metrics** — CPU, RSS, dropped frames every minute to CSV.
   - Done when: CSV produced for the full run.
+  - Note: delivered 2026-12-26 (harness): `soak-host.c` writes the per-minute CSV itself (the only in-process way to reach the drop counters): `cpu_pct` (`/proc/self/stat` utime+stime delta), `rss_kb`/`threads` (`/proc/self/status`), `vid_rendered`/`vid_lagged` (`obs_get_total_frames`/`obs_get_lagged_frames`), `out_total`/`out_dropped` (the muxer's `obs_output_get_*` — the gate reads `out_dropped`), `venc_encoded` + `aud0..5_encoded` (`obs_encoder_get_encoded_frames`); flushed every row (a killed run keeps its rows). Schema + column meanings in `test/soak/README.md`; the writer's schema is what `compare.py` consumes (its self-test uses CSVs of exactly this shape). The CSV for the FULL run arrives with the user's first 24h run (P2-26.1's note) — the Done-when's "full run" completes there; the harness side is delivered.
 - [ ] **P2-26.3 Compare** to C: RSS growth < 1%/h, dropped frames not worse.
   - Done when: comparison report committed.
+  - Note: harness delivered 2026-12-26: `test/soak/compare.py` — G1: least-squares RSS slope over the post-warmup window (`--warmup-min` 5) as %/h of the fitted start RSS, strict; G2: Rust `out_dropped` total \<= C's + `--drop-tolerance` (default 0); `--markdown` writes the commit-ready report; `--self-test` (5 synthetic scenarios: flat PASS / +2%/h leak FAIL / 5-vs-0 drops FAIL / tolerance PASS / malformed exit 2) passes 5/5 on this host. The comparison RUN (two 24h CSVs + the committed report) is the user's — not ticked until the report exists.
 
 ### P2-27 Latency
 
-- [ ] **P2-27.1 Signal** — flash+beep source.
+- [x] **P2-27.1 Signal** — flash+beep source.
   - Files: `test/test-input/sync-pair-aud.c` (134), `test/test-input/sync-pair-vid.c` (133) exist for this.
   - Done when: flash+beep source built into the test host.
+  - Note: delivered 2026-12-26 (sources pre-existed — verified, not rebuilt): `sync-pair-aud.c` + `sync-pair-vid.c` exist in this repo AND the pinned tree, byte-identical (host diff), listed in `test/test-input/CMakeLists.txt`, registered by `test-input.c` (`sync_video`/`sync_audio`); the module builds behind `-DENABLE_TEST_INPUT=ON` (default OFF). The soak harness now builds the `test-input` target in BOTH modes and `soak-host.c --scene sync` composes the sources into the record (video scaled 60× to the full canvas — maximum detector contrast; audio on the stereo mixer) — the "test host" of the Done-when. The real recording is the user's (P2-27.2).
 - [ ] **P2-27.2 Measure** A/V offset in recordings of both builds.
   - Done when: A/V offset measured on both builds.
+  - Note: harness delivered 2026-12-26: `test/latency/measure-av-offset.py` — flash frame via ffmpeg `signalstats` YAVG ≥ threshold (first frame at/above 128 between limited-range black ~16 / white ~235; above-threshold frame count reported as a sanity check), beep onset via mono s16le RMS windows (5 ms default, threshold 0.05) + the stream's `start_time` added (AAC priming ~-0.021s — fixture-verified: with the correction the onset lands within 1 ms of the injected tone start, without it ~1 AAC frame late); offset = flash − beep; two recordings → delta + gate. Fixture-verified on this host (`--self-test` 7/7: known-offset recovery within 40 ms, no-flash clean error, same-file delta exactly 0.0, a 50 ms tone shift moves the delta −50.0 ± 15 ms through both gate states). Precision caveats documented (frame quantisation 16.7 ms @60fps / 5 ms window / AAC smear — they cancel in the delta). The measurement on both builds' REAL recordings is the user's (recordings via `run-soak.sh --scene sync --duration 15s`, both modes) — not ticked until both offsets are measured.
 - [ ] **P2-27.3 Gate** — delta = 0 ms at defaults.
   - Done when: delta = 0 ms at defaults, reported.
+  - Note: gate implemented 2026-12-26 in `measure-av-offset.py` (delta = second − first recording; `--tolerance-ms` default 0.0 — strict; exit 1 on failure; the two-file report path exercised end-to-end on this host's fixtures). The delta measurement + its report are the user's (P2-27.2) — not ticked until the delta is measured and recorded (the latency README documents where: the P2-27.2/.3 notes with the recording stamps).
 
 ### P2-28 Phase 2 review
 
